@@ -1,0 +1,19 @@
+// Trevize: the hosted web app at https://v2.trevize.dev, served as a
+// Cloudflare Workers static-assets project (no Worker script). Deployed by
+// .github/workflows/deploy-web.yml from `apps/web/dist` after a hosted build
+// (VITE_HOSTED_APP_URL=https://v2.trevize.dev). The trevize.dev zone is on
+// the same Cloudflare account, so the custom domain also creates its DNS record.
+{
+  "name": "trevize-web",
+  "compatibility_date": "2026-11-15",
+  "assets": {
+    "directory": "./dist",
+    // Client-side routes (TanStack Router) fall back to index.html.
+    "not_found_handling": "single-page-application",
+  },
+  "routes": [{ "pattern": "v2.trevize.dev", "custom_domain": true }],
+  // Only the custom domain serves the app: `isHostedStaticApp` matches on the
+  // baked-in origin, so a workers.dev URL would not boot as the hosted app.
+  "workers_dev": false,
+  "preview_urls": false,
+}
