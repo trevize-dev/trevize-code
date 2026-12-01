@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -54,6 +54,7 @@ import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
+import { HostedSignInGate } from "../trevize/HostedSignIn";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
@@ -173,9 +174,16 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
+  // Trevize: the hosted web app is only usable signed in to Trevize. Keyed on the
+  // hosted build, not `hosted-static`, which desktop also reaches with its local
+  // environment turned off.
+  const signInGated = authGateState.status === "hosted-static" && isHostedStaticApp();
+  const gate = (content: ReactNode) =>
+    signInGated ? <HostedSignInGate>{content}</HostedSignInGate> : content;
+
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
-    return hostedPromptLinkLanding;
+    return gate(hostedPromptLinkLanding);
   }
 
   const isWelcome = pathname === "/welcome";
@@ -219,7 +227,7 @@ function RootRouteBranch() {
     </CommandPalette>
   );
 
-  return (
+  return gate(
     <>
       <ChatGptWelcomeCoordinator />
       {isWelcome ? (
@@ -241,7 +249,7 @@ function RootRouteBranch() {
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-    </>
+    </>,
   );
 }
 

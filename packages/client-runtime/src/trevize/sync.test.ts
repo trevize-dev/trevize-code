@@ -94,6 +94,23 @@ describe("TrevizeClientSettings", () => {
   });
 });
 
+describe("managedTrevizeEnvironmentIds", () => {
+  it("returns saved environments at managed origins and leaves manual ones out", () => {
+    const saved = [
+      savedEntry(T3_A, origin("env_a")),
+      savedEntry(T3_B, origin("env_b")),
+      savedEntry(T3_MANUAL, "https://my-box.example.test"),
+    ];
+    expect(
+      TrevizeSync.managedTrevizeEnvironmentIds(saved, [
+        origin("env_a"),
+        origin("env_b"),
+        origin("env_gone"),
+      ]),
+    ).toEqual([T3_A, T3_B]);
+  });
+});
+
 describe("planTrevizeSync", () => {
   const plan = (input: Partial<TrevizeSync.TrevizeSyncInput>) =>
     TrevizeSync.planTrevizeSync({
@@ -513,6 +530,29 @@ describe("TrevizeCloudSync", () => {
         expect(harness.requests.filter((request) => request.endsWith("/env_a/connect"))).toEqual(
           [],
         );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("forgets the environments it manages and keeps manually added ones", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        saved: [
+          savedEntry(T3_A, origin("env_a")),
+          savedEntry(T3_MANUAL, "https://my-box.example.test"),
+        ],
+        environments: [trevizeEnvironment("env_a", "running")],
+        managedOrigins: [origin("env_a")],
+      });
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.lastSyncedAt !== null);
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        yield* sync.forgetManagedEnvironments;
+
+        expect(harness.removed).toEqual([T3_A]);
+        expect((yield* Ref.get(harness.settings)).managedOrigins).toEqual([]);
+        expect((yield* SubscriptionRef.get(sync.state)).signedIn).toBe(false);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
