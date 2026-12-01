@@ -1,0 +1,95 @@
+name: Deploy Trevize web
+
+# Trevize: builds the hosted web app and deploys it to Cloudflare at
+# https://v2.trevize.dev (see apps/web/wrangler.jsonc). Production deploys run
+# from release tags, like the desktop release; run it by hand to redeploy.
+#
+# Required secrets: CLOUDFLARE_API_TOKEN (Workers Scripts: Edit, plus
+# Zone: DNS: Edit and Workers Routes: Edit on trevize.dev, for the custom
+# domain) and CLOUDFLARE_ACCOUNT_ID.
+# Optional variables: TREVIZE_API_URL (the private Trevize API origin,
+# defaults to https://app.trevize.dev until it moves to api.trevize.dev) and
+# TREVIZE_RELAY_URL (T3 Connect relay; omit to leave relay features off).
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "!v*-nightly.*"
+      - "!v*-preview.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy v2.trevize.dev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production-web
+      url: https://v2.trevize.dev
+    env:
+      HOSTED_APP_URL: https://v2.trevize.dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --ignore-scripts
+              - --filter=@t3tools/scripts...
+              - --filter=@t3tools/web...
+
+      - name: Build hosted web app
+        env:
+          VITE_HOSTED_APP_URL: ${{ env.HOSTED_APP_URL }}
+          VITE_TREVIZE_API_URL: ${{ vars.TREVIZE_API_URL || 'https://app.trevize.dev' }}
+          VITE_T3CODE_RELAY_URL: ${{ vars.TREVIZE_RELAY_URL }}
+        run: |
+          set -euo pipefail
+          vp run --filter @t3tools/web build
+          node scripts/apply-web-brand-assets.ts production apps/web/dist
+          cp apps/web/cloudflare/_headers apps/web/dist/_headers
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID." >&2
+            exit 1
+          fi
+          vp dlx wrangler@4.165.0 deploy --config apps/web/wrangler.jsonc
+
+      - name: Smoke check
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS "$HOSTED_APP_URL/" -o /tmp/index.html \
+              && curl -fsS "$HOSTED_APP_URL/settings/general" -o /dev/null \
+              && grep -q '<div id="root"' /tmp/index.html; then
+              echo "v2.trevize.dev serves the app"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "v2.trevize.dev did not serve the app after deploy." >&2
+          exit 1
