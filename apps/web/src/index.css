@@ -1146,7 +1146,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 :root {
   color-scheme: light;
   --radius: 0.5rem;
-  --background: var(--color-zinc-25);
+  --background: #fcfbfb;
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
   --toolbar-foreground: var(--foreground);
@@ -1155,35 +1155,36 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --toolbar-control-foreground: var(--foreground);
   --toolbar-control-hover: var(--accent);
   --surface-raised: color-mix(in srgb, var(--card) 20%, transparent);
-  --foreground: var(--color-zinc-900);
+  --foreground: #171615;
   --card: var(--color-white);
-  --card-foreground: var(--color-zinc-900);
+  --card-foreground: var(--foreground);
   --popover: var(--color-white);
-  --popover-foreground: var(--color-zinc-900);
-  --primary: oklch(0.488 0.217 264);
+  --popover-foreground: var(--foreground);
+  /* Trevize emerald, a step darker so white labels on it pass WCAG AA. */
+  --primary: oklch(0.53 0.15 160);
   --primary-foreground: var(--color-white);
-  --secondary: var(--color-zinc-50);
-  --secondary-foreground: var(--color-zinc-800);
-  --muted: var(--color-zinc-50);
-  --muted-foreground: var(--color-zinc-500);
+  --secondary: #f8f6f5;
+  --secondary-foreground: var(--foreground);
+  --muted: #f8f6f5;
+  --muted-foreground: #545251;
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
   /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
+  --message-surface: #eae9e9;
   --message-foreground: var(--foreground);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
-  --accent: var(--color-zinc-100);
-  --accent-foreground: var(--color-zinc-900);
+  --accent: #f1f0f0;
+  --accent-foreground: var(--foreground);
   --error: var(--color-red-500);
   --error-foreground: var(--color-red-700);
   --tool-error-icon: var(--error);
   --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
   --destructive: var(--error);
-  --border: var(--color-zinc-200);
-  --input: var(--color-zinc-300);
+  --border: #e7e6e6;
+  --input: #d8d7d6;
   --ring: var(--primary);
   --destructive-foreground: var(--error-foreground);
   --info: var(--color-blue-500);
@@ -1201,112 +1202,109 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --update-foreground: var(--primary);
   /* Keep every sidebar primitive on the same light surface hierarchy, including
      portaled mobile sheets and settings navigation outside the app sidebar. */
-  --sidebar: var(--color-zinc-50);
-  --sidebar-foreground: var(--foreground);
+  --sidebar: #f8f6f5;
+  --sidebar-foreground: #1b1a1a;
   --sidebar-muted-foreground: var(--muted-foreground);
-  --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
-  --sidebar-border: var(--border);
+  --sidebar-control-surface: #ebe9e9;
+  --sidebar-row-hover: #ebe9e9;
+  --sidebar-row-active: #e4e2e1;
+  --sidebar-row-selected: #e4e2e1;
+  --sidebar-border: #e6e4e4;
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
-  --terminal-cursor: rgb(38 56 78);
-  --terminal-selection-background: rgb(37 63 99 / 20%);
+  --terminal-cursor: #05623f;
+  --terminal-selection-background: #cee2d4;
 
   @variant dark {
     color-scheme: dark;
-    /* The canvas is true black, matching the sidebar. Raised surfaces keep the tone they had
-       over neutral-950, so cards, popovers, and the composer still lift. Borders and hover
-       states provide separation without milky gray fills. */
-    --background: #000;
-    --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --foreground: var(--color-neutral-100);
-    --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --card-foreground: var(--color-neutral-100);
-    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --popover-foreground: var(--color-neutral-100);
-    --primary: oklch(0.571 0.21 264);
-    --secondary: --alpha(var(--color-white) / 3%);
-    --secondary-foreground: var(--color-neutral-100);
-    --muted: --alpha(var(--color-white) / 3%);
-    --muted-foreground: var(--color-neutral-400);
-    --accent: --alpha(var(--color-white) / 4%);
-    --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    /* Trevize's dark stone surfaces: a near-black canvas with raised cards a step lighter. */
+    --background: #0a0a0a;
+    --surface-raised: #141212;
+    --foreground: #e5e4e3;
+    --card: #0e0e0e;
+    --card-foreground: var(--foreground);
+    --popover: #141212;
+    --popover-foreground: var(--foreground);
+    --secondary: #060605;
+    --secondary-foreground: var(--foreground);
+    --muted: #060605;
+    --muted-foreground: #a09e9c;
+    --accent: #141414;
+    --accent-foreground: var(--foreground);
+    --message-surface: #191919;
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
     --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
-    --border: --alpha(var(--color-white) / 8%);
-    --input: --alpha(var(--color-white) / 11%);
+    --border: #1b1b1b;
+    --input: #282828;
     --info-foreground: var(--color-blue-400);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
-    --update-foreground: var(--color-blue-400);
-    --sidebar: var(--card);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: var(--accent);
-    --sidebar-row-active: var(--accent);
-    --sidebar-row-selected: var(--muted);
-    --sidebar-stage-fade: var(--card);
-    --terminal-cursor: rgb(180 203 255);
-    --terminal-selection-background: rgb(180 203 255 / 25%);
+    --update-foreground: #7dcba2;
+    --sidebar: #0a0908;
+    --sidebar-foreground: #dfdedd;
+    --sidebar-control-surface: #141312;
+    --sidebar-row-hover: #141312;
+    --sidebar-row-active: #191817;
+    --sidebar-row-selected: #191817;
+    --sidebar-border: #191817;
+    --sidebar-stage-fade: var(--sidebar);
+    --terminal-cursor: #7dcba2;
+    --terminal-selection-background: #122318;
   }
 }
 
-/* Keep both sidebar implementations (default and legacy) on the same quiet
-   zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
-   surfaces. */
+/* Keep both sidebar implementations (default and legacy) on the same stone
+   hierarchy: a sidebar a step below the canvas, with darker hover and selected rows. */
 [data-app-sidebar] {
-  --background: var(--color-zinc-25);
-  --foreground: var(--color-zinc-900);
+  --background: #fcfbfb;
+  --foreground: #171615;
   --card: var(--color-white);
-  --card-foreground: var(--color-zinc-900);
-  --accent: var(--color-zinc-100);
-  --accent-foreground: var(--color-zinc-900);
-  --muted: var(--color-zinc-50);
-  --muted-foreground: var(--color-zinc-500);
-  --border: var(--color-zinc-200);
-  --input: var(--color-zinc-300);
-  --sidebar: var(--color-zinc-50);
-  --sidebar-foreground: var(--color-zinc-900);
-  --sidebar-muted-foreground: var(--color-zinc-500);
-  --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
-  --sidebar-border: var(--color-zinc-200);
+  --card-foreground: var(--foreground);
+  --accent: #f1f0f0;
+  --accent-foreground: var(--foreground);
+  --muted: #f8f6f5;
+  --muted-foreground: #545251;
+  --border: #e7e6e6;
+  --input: #d8d7d6;
+  --sidebar: #f8f6f5;
+  --sidebar-foreground: #1b1a1a;
+  --sidebar-muted-foreground: var(--muted-foreground);
+  --sidebar-control-surface: #ebe9e9;
+  --sidebar-row-hover: #ebe9e9;
+  --sidebar-row-active: #e4e2e1;
+  --sidebar-row-selected: #e4e2e1;
+  --sidebar-border: #e6e4e4;
   --sidebar-stage-fade: var(--sidebar);
 
   @variant dark {
-    --background: #000;
-    --foreground: #f1f3f7;
-    --card: #000;
+    --background: #0a0a0a;
+    --foreground: #e5e4e3;
+    --card: #0a0908;
     --card-foreground: var(--foreground);
-    --accent: #191a1d;
-    --accent-foreground: #f7f9ff;
-    --muted: #0a0a0a;
-    --muted-foreground: #a3a3a3;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 18%);
+    --accent: #141414;
+    --accent-foreground: var(--foreground);
+    --muted: #060605;
+    --muted-foreground: #a09e9c;
+    --border: #1b1b1b;
+    --input: #282828;
     --sidebar: var(--card);
-    --sidebar-foreground: var(--foreground);
+    --sidebar-foreground: #dfdedd;
     --sidebar-muted-foreground: var(--muted-foreground);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
-    --sidebar-row-active: color-mix(in srgb, var(--contrast-foreground) 11%, transparent);
-    --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
-    --sidebar-border: var(--border);
+    --sidebar-control-surface: #141312;
+    --sidebar-row-hover: #141312;
+    --sidebar-row-active: #191817;
+    --sidebar-row-selected: #191817;
+    --sidebar-border: #191817;
     --sidebar-stage-fade: var(--card);
-    /* Row metadata sits a step below read titles (75% white). */
-    --secondary-label: #8f8f8f;
+    /* Row metadata sits a step below read titles. */
+    --secondary-label: #8a8886;
   }
 }
 
