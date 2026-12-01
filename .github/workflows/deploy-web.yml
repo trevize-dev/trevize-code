@@ -1,8 +1,9 @@
 name: Deploy Trevize web
 
 # Trevize: builds the hosted web app and deploys it to Cloudflare at
-# https://v2.trevize.dev (see apps/web/wrangler.jsonc). Production deploys run
-# from release tags, like the desktop release; run it by hand to redeploy.
+# https://v2.trevize.dev (see apps/web/wrangler.jsonc). Deploys every push to
+# main that can change the web build. Run it by hand to redeploy, or to roll
+# back by running it on a branch or tag at an older commit.
 #
 # Required secrets: CLOUDFLARE_API_TOKEN (Workers Scripts: Edit, plus
 # Zone: DNS: Edit and Workers Routes: Edit on trevize.dev, for the custom
@@ -13,10 +14,15 @@ name: Deploy Trevize web
 
 on:
   push:
-    tags:
-      - "v*.*.*"
-      - "!v*-nightly.*"
-      - "!v*-preview.*"
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/**"
+      - "scripts/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/deploy-web.yml"
   workflow_dispatch:
 
 permissions:
