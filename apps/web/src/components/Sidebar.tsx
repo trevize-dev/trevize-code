@@ -106,7 +106,7 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { configuredHostedAppUrl, isHostedStaticApp } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
@@ -259,6 +259,7 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SpacesSidebarSection, useSpaceEnvironmentIds } from "../trevize/Spaces";
+import { HostedThreadsSidebarSection } from "../trevize/HostedThreads";
 import { readCloudSessionEnvironmentIds } from "../trevize/cloudSessions";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3440,6 +3441,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {!isSearchingThreads ? <SpacesSidebarSection /> : null}
+          {/* Trevize: the hosted web app lists threads from Trevize, without connecting sandboxes. */}
+          {!isSearchingThreads && isHostedStaticApp() ? <HostedThreadsSidebarSection /> : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
           !hasProjectFolders &&

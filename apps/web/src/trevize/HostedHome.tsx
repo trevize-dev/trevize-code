@@ -1,6 +1,6 @@
 // Trevize: home screen of the hosted web app while no cloud environment is
-// connected. Replaces upstream's "connect a computer" steps, which do not apply:
-// Trevize connects running environments itself after sign-in.
+// connected. Replaces upstream's "connect a computer" steps: environments
+// connect when one of their threads is opened from the sidebar.
 import { useAtomValue } from "@effect/atom-react";
 import { T } from "gt-react";
 
@@ -55,12 +55,12 @@ export function HostedHome() {
             ) : (
               <>
                 <EmptyTitle>
-                  <T>No running sessions</T>
+                  <T>Open a thread</T>
                 </EmptyTitle>
                 <EmptyDescription>
                   <T>
-                    Threads on your running cloud environments show up in the sidebar. Open a space
-                    to work with its agents.
+                    Pick a thread or space in the sidebar. Opening a thread starts its environment
+                    when it is asleep.
                   </T>
                 </EmptyDescription>
               </>
