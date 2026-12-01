@@ -20,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { isHostedStaticApp } from "../hostedPairing";
 
 import { notifyTrevizeAccountChange } from "./accountEvents";
 import { readStoredTrevizeSettings, updateStoredTrevizeSettings } from "./settingsStore";
@@ -90,6 +91,19 @@ export const relayToken = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
+/**
+ * Whether a Trevize credential is stored on this device. Refresh it after the
+ * credential changes (see `onTrevizeAccountChange`).
+ */
+export const hasCredentialAtom = connectionAtomRuntime
+  .atom(
+    loadTrevizeApiKey().pipe(
+      Effect.map(Option.isSome),
+      Effect.orElseSucceed(() => false),
+    ),
+  )
+  .pipe(Atom.withLabel("trevize-has-credential"));
+
 export const loadApiKey = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:load-api-key",
   execute: (_input: void) => loadTrevizeApiKey(),
@@ -143,12 +157,23 @@ export const completeDeviceSignIn = createRuntimeCommand(connectionAtomRuntime, 
     ),
 });
 
-/** Forgets the credential, and ends the Trevize session when it came from a device sign-in. */
+/**
+ * Forgets the credential, and ends the Trevize session when it came from a device sign-in.
+ * The hosted web app may run on a shared computer, so there it also forgets the
+ * environments Trevize paired, with their credentials.
+ */
 export const signOut = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:sign-out",
   execute: (config: TrevizeApi.TrevizeApiConfig) =>
     revokeTrevizeSession(config.baseUrl, config.apiKey).pipe(
       Effect.andThen(clearTrevizeApiKey()),
+      Effect.andThen(
+        isHostedStaticApp()
+          ? TrevizeSync.TrevizeCloudSync.pipe(
+              Effect.flatMap((sync) => sync.forgetManagedEnvironments),
+            )
+          : Effect.void,
+      ),
       Effect.tap(() => Effect.sync(notifyTrevizeAccountChange)),
       Effect.tap(() => requestSync),
     ),

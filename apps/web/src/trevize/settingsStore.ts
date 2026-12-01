@@ -2,6 +2,7 @@ import { TrevizeApi, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { isHostedStaticApp } from "../hostedPairing";
 import {
   dispatchLocalStorageChange,
   getLocalStorageItem,
@@ -46,13 +47,25 @@ export function updateStoredTrevizeSettings(
 }
 
 /**
+ * The settings the sync runs with. The hosted web app never pairs environments
+ * in the background: listing threads must not connect to sandboxes, so an
+ * environment is paired only when one of its threads is opened.
+ */
+export function syncSettings(
+  settings: TrevizeSync.TrevizeClientSettings,
+  hosted: boolean = isHostedStaticApp(),
+): TrevizeSync.TrevizeClientSettings {
+  return hosted ? { ...settings, autoConnect: false } : settings;
+}
+
+/**
  * The same local storage item the Trevize Cloud settings read through
  * `useLocalStorage`, so a sync that records managed origins re-renders them.
  */
 export const layerTrevizeSettingsStore = Layer.succeed(
   TrevizeSync.TrevizeSettingsStore,
   TrevizeSync.TrevizeSettingsStore.of({
-    get: Effect.sync(readStoredTrevizeSettings),
+    get: Effect.sync(() => syncSettings(readStoredTrevizeSettings())),
     update: Effect.fn("TrevizeSettingsStore.update")((f) =>
       Effect.sync(() => updateStoredTrevizeSettings(f)),
     ),

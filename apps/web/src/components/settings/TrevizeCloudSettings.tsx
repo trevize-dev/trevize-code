@@ -16,6 +16,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { isHostedStaticApp } from "~/hostedPairing";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
@@ -135,12 +136,15 @@ export function TrevizeCloudSettings() {
     >
       {apiKey === undefined ? null : config ? (
         <>
-          <TrevizeAutoConnectRow
-            autoConnect={settings.autoConnect}
-            onAutoConnectChange={(autoConnect) =>
-              setSettings((current) => ({ ...current, autoConnect }))
-            }
-          />
+          {/* Trevize: the hosted web app pairs environments only when a thread is opened. */}
+          {isHostedStaticApp() ? null : (
+            <TrevizeAutoConnectRow
+              autoConnect={settings.autoConnect}
+              onAutoConnectChange={(autoConnect) =>
+                setSettings((current) => ({ ...current, autoConnect }))
+              }
+            />
+          )}
           <TrevizeWorkspaceEnvironments
             config={config}
             workspaceId={settings.workspaceId}

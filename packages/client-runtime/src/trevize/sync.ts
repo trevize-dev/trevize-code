@@ -194,6 +194,22 @@ export function planTrevizeSync(input: TrevizeSyncInput): TrevizeSyncPlan {
 }
 
 /**
+ * The saved environments this client paired through Trevize: those reached at
+ * one of the gateway origins the sync manages.
+ */
+export function managedTrevizeEnvironmentIds(
+  saved: ReadonlyArray<ConnectionCatalogEntry>,
+  managedOrigins: ReadonlyArray<string>,
+): ReadonlyArray<EnvironmentId> {
+  const ids = new Set<EnvironmentId>();
+  for (const origin of managedOrigins) {
+    const environmentId = findSavedTrevizeEnvironment(saved, origin);
+    if (environmentId !== null) ids.add(environmentId);
+  }
+  return [...ids];
+}
+
+/**
  * Where a saved Trevize environment that is not running stands, as Trevize
  * last reported it: asleep, starting (with the start's phase), or failed.
  */
@@ -427,6 +443,12 @@ export class TrevizeCloudSync extends Context.Service<
      * asleep or unreachable. Does nothing for other environments.
      */
     readonly archiveSession: (environmentId: EnvironmentId) => Effect.Effect<void, TrevizeApiError>;
+    /**
+     * Forgets every environment this client paired through Trevize, with its
+     * saved credential. Used on sign-out where the device may be shared (the
+     * hosted web app), so the next person cannot reach those sandboxes.
+     */
+    readonly forgetManagedEnvironments: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/trevize/sync/TrevizeCloudSync") {}
 
@@ -1210,6 +1232,26 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     }
   }).pipe(Effect.forkScoped);
 
+  const forgetManagedEnvironments = Effect.gen(function* () {
+    const settings = yield* settingsStore.get;
+    const saved = [...(yield* SubscriptionRef.get(registry.entries)).values()];
+    yield* Effect.forEach(
+      managedTrevizeEnvironmentIds(saved, settings.managedOrigins),
+      (environmentId) =>
+        registry.remove(environmentId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not forget a Trevize environment.", {
+              environmentId,
+              error,
+            }),
+          ),
+        ),
+      { discard: true },
+    );
+    yield* settingsStore.update((current) => ({ ...current, managedOrigins: [] }));
+    yield* SubscriptionRef.set(state, EMPTY_TREVIZE_CLOUD_SYNC_STATE);
+  });
+
   // The one sync loop: runs at start, then on request or every interval.
   yield* Effect.gen(function* () {
     while (true) {
@@ -1238,6 +1280,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     removeSpaceMember,
     launchSession,
     archiveSession,
+    forgetManagedEnvironments,
   });
 });
 
