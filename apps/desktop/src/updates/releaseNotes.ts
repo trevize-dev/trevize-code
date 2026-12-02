@@ -183,7 +183,9 @@ export function releaseNotesOfOfferedVersion(info: {
   readonly releaseName?: string | null | undefined;
 }): unknown {
   if (typeof info.releaseNotes !== "string" || !info.releaseName) return info.releaseNotes;
-  const namesVersion = new RegExp(`(?:^|[^\\w.-])v?${escapeRegExp(info.version)}(?![\\w.-])`);
+  const namesVersion = new RegExp(
+    `(?:^|[^\\w.-]|trevize-)v?${escapeRegExp(info.version)}(?![\\w.-])`,
+  );
   return namesVersion.test(info.releaseName) ? info.releaseNotes : undefined;
 }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
+import {
+  normalizeDesktopUpdateReleaseNotes,
+  releaseNotesOfOfferedVersion,
+} from "./releaseNotes.ts";
 
 describe("normalizeDesktopUpdateReleaseNotes", () => {
   it("shows the newest changes and counts all real changes", () => {
@@ -298,5 +301,30 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       ],
       omittedReleaseCount: 0,
     });
+  });
+
+  it("matches Trevize release names and raw trevize-v tags in releaseNotesOfOfferedVersion", () => {
+    const version = "0.2.9-nightly.20261202.1";
+    expect(
+      releaseNotesOfOfferedVersion({
+        version,
+        releaseName: `Trevize Nightly ${version} (abc1234)`,
+        releaseNotes: "- Nightly fix",
+      }),
+    ).toBe("- Nightly fix");
+    expect(
+      releaseNotesOfOfferedVersion({
+        version,
+        releaseName: `trevize-v${version}`,
+        releaseNotes: "- Nightly fix",
+      }),
+    ).toBe("- Nightly fix");
+    expect(
+      releaseNotesOfOfferedVersion({
+        version,
+        releaseName: "trevize-v0.2.8",
+        releaseNotes: "- Wrong release",
+      }),
+    ).toBeUndefined();
   });
 });
