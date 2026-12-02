@@ -6,9 +6,11 @@ name: Release Trevize Nightly
 # Published artifacts:
 #   - CLI single-executable archives (`t3-<version>-linux-x64.tar.gz`,
 #     `t3-<version>-darwin-arm64.tar.gz`, `SHA256SUMS`)
-#   - npm launcher `@trevize-dev/code@nightly` (OIDC trusted publishing)
 #   - macOS arm64 desktop app (`Trevize (Nightly)` DMG/zip/blockmap + `nightly-mac.yml`)
 #     and `update-feed/nightly.json` pointer for desktop auto-updates
+#   - npm launcher `@trevize-dev/code@nightly` is published automatically when this
+#     workflow completes by `.github/workflows/publish-npm.yml` (via `workflow_run`),
+#     reusing the package's single npm Trusted Publisher.
 #
 # Optional signing secrets (required for macOS Gatekeeper + `electron-updater` auto-updates):
 #   CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
@@ -111,8 +113,6 @@ jobs:
     if: ${{ !cancelled() && needs.resolve.outputs.should_release == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    outputs:
-      npm_launcher_artifact_id: ${{ steps.npm_launcher.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -151,18 +151,6 @@ jobs:
             apps/desktop/dist-electron
           if-no-files-found: error
           retention-days: 1
-
-      - name: Build npm launcher
-        run: node scripts/build-npm-launcher.ts --version "${{ needs.resolve.outputs.version }}" --output-dir npm-packages
-
-      - id: npm_launcher
-        name: Upload npm launcher
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: npm-launcher
-          path: npm-packages/trevize-code
-          if-no-files-found: error
-          retention-days: 30
 
   cli_linux_x64:
     name: Build CLI Linux x64
@@ -583,6 +571,21 @@ jobs:
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         run: gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
 
+      # Hand the published tag to `.github/workflows/publish-npm.yml` (triggered via `workflow_run`).
+      # Scheduled runs that skip publishing never create this artifact, so `publish-npm.yml` no-ops.
+      - name: Record published release tag
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: printf '%s\n' "$RELEASE_TAG" > tag.txt
+
+      - name: Upload published release tag
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-release-tag
+          path: tag.txt
+          if-no-files-found: error
+          retention-days: 7
+
   update_feed:
     name: Update desktop nightly feed pointer
     needs: [resolve, release]
@@ -633,79 +636,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release edit update-feed --draft=false --prerelease --latest=false
-
-  publish_npm:
-    name: Publish @trevize-dev/code@nightly
-    needs: [resolve, build_bundle, release]
-    if: ${{ !failure() && !cancelled() && needs.resolve.outputs.should_release == 'true' && needs.release.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout toolchain config
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.resolve.outputs.ref }}
-          sparse-checkout: |
-            /.github/actions/setup-ci-deps/
-            /package.json
-            /pnpm-workspace.yaml
-          sparse-checkout-cone-mode: false
-
-      - name: Setup Node.js
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install: "false"
-
-      - name: Check npm launcher artifact ID
-        env:
-          ARTIFACT_ID: ${{ needs.build_bundle.outputs.npm_launcher_artifact_id }}
-        run: |
-          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::build_bundle gave no valid npm-launcher artifact ID: '$ARTIFACT_ID'." >&2
-            exit 1
-          fi
-
-      - name: Download npm launcher
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build_bundle.outputs.npm_launcher_artifact_id }}
-          path: npm-packages/trevize-code
-          digest-mismatch: error
-
-      - name: Verify npm launcher manifest
-        env:
-          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-          pkg="$(jq -r .name npm-packages/trevize-code/package.json)"
-          built="$(jq -r .version npm-packages/trevize-code/package.json)"
-          if [[ "$pkg" != "@trevize-dev/code" || "$built" != "$RELEASE_VERSION" ]]; then
-            echo "::error::npm-launcher holds $pkg@$built, expected @trevize-dev/code@$RELEASE_VERSION." >&2
-            exit 1
-          fi
-          chmod +x npm-packages/trevize-code/bin/t3.mjs
-
-      - name: Skip a version npm already has
-        id: published
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-        run: |
-          if npm view "@trevize-dev/code@$VERSION" version >/dev/null 2>&1; then
-            echo "::notice::@trevize-dev/code@$VERSION is already on npm."
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish @trevize-dev/code@nightly
-        if: steps.published.outputs.exists != 'true'
-        env:
-          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
-        run: |
-          set -euo pipefail
-          npm install -g npm@^11.5.1 >/dev/null
-          if ! npm publish --access public --tag nightly --provenance ./npm-packages/trevize-code; then
-            echo "::error::npm publish failed. Register .github/workflows/release-nightly.yml as a trusted publisher for @trevize-dev/code on npmjs.com, or manually dispatch 'Publish npm launcher' with tag $RELEASE_TAG." >&2
-            exit 1
-          fi
