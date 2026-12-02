@@ -1,0 +1,711 @@
+name: Release Trevize Nightly
+
+# Trevize: builds and publishes nightly prereleases (`trevize-v<next>-nightly.YYYYMMDD.<run>`)
+# from `main` using standard GitHub Actions runners.
+#
+# Published artifacts:
+#   - CLI single-executable archives (`t3-<version>-linux-x64.tar.gz`,
+#     `t3-<version>-darwin-arm64.tar.gz`, `SHA256SUMS`)
+#   - npm launcher `@trevize-dev/code@nightly` (OIDC trusted publishing)
+#   - macOS arm64 desktop app (`Trevize (Nightly)` DMG/zip/blockmap + `nightly-mac.yml`)
+#     and `update-feed/nightly.json` pointer for desktop auto-updates
+#
+# Optional signing secrets (required for macOS Gatekeeper + `electron-updater` auto-updates):
+#   CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
+# Optional passkey signing (only if macOS WebAuthn passkeys are configured):
+#   APPLE_TEAM_ID (variable), MACOS_PROVISIONING_PROFILE (secret)
+# Optional repository variables:
+#   PAUSE_NIGHTLY ("true" pauses scheduled ticks)
+#   TREVIZE_API_URL (defaults to https://app.trevize.dev)
+#   TREVIZE_RELAY_URL (omit to leave relay features off)
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: "Optional X.Y.Z base version override (defaults to latest trevize-vX.Y.Z patch + 1)"
+        required: false
+        default: ""
+        type: string
+      skip_desktop:
+        description: "Build and publish CLI archives + npm only (skip macOS desktop app)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-trevize-nightly
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve nightly release
+    if: ${{ github.repository == 'trevize-dev/trevize-code' && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      release_name: ${{ steps.resolve.outputs.release_name }}
+      previous_tag: ${{ steps.resolve.outputs.previous_tag }}
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Self-test nightly release helper
+        run: node --test .github/scripts/trevize-nightly-release.test.cjs
+
+      - id: resolve
+        name: Resolve version and release gate
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          BASE_VERSION_OVERRIDE: ${{ inputs.base_version || '' }}
+        with:
+          retries: 3
+          script: |
+            const {
+              assertDefaultBranchRelease,
+              listPublishedTrevizeReleases,
+              resolveNextNightlyRelease,
+              shouldReleaseNightly,
+            } = require('./.github/scripts/trevize-nightly-release.cjs');
+
+            await assertDefaultBranchRelease({ github, context });
+            const releases = await listPublishedTrevizeReleases({ github, context });
+
+            if (context.eventName === 'schedule') {
+              const ok = await shouldReleaseNightly({ github, context, core, releases });
+              if (!ok) {
+                core.setOutput('should_release', 'false');
+                return;
+              }
+            }
+
+            const resolved = resolveNextNightlyRelease({
+              releases,
+              runNumber: context.runNumber,
+              commitSha: context.sha,
+              baseVersionOverride: process.env.BASE_VERSION_OVERRIDE,
+            });
+
+            core.info(`Resolved ${resolved.tag} (${resolved.releaseName}), previous=${resolved.previousTag || 'none'}`);
+            core.setOutput('should_release', 'true');
+            core.setOutput('ref', context.sha);
+            core.setOutput('version', resolved.version);
+            core.setOutput('tag', resolved.tag);
+            core.setOutput('release_name', resolved.releaseName);
+            core.setOutput('previous_tag', resolved.previousTag);
+
+  build_bundle:
+    name: Build JS bundle
+    needs: [resolve]
+    if: ${{ !cancelled() && needs.resolve.outputs.should_release == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      npm_launcher_artifact_id: ${{ steps.npm_launcher.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to nightly version
+        run: node scripts/update-release-package-versions.ts "${{ needs.resolve.outputs.version }}"
+
+      - name: Build JS bundle
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+          T3CODE_RELAY_URL: ${{ vars.TREVIZE_RELAY_URL }}
+          VITE_TREVIZE_API_URL: ${{ vars.TREVIZE_API_URL || 'https://app.trevize.dev' }}
+        run: vp run build:desktop:bundle
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Build npm launcher
+        run: node scripts/build-npm-launcher.ts --version "${{ needs.resolve.outputs.version }}" --output-dir npm-packages
+
+      - id: npm_launcher
+        name: Upload npm launcher
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-launcher
+          path: npm-packages/trevize-code
+          if-no-files-found: error
+          retention-days: 30
+
+  cli_linux_x64:
+    name: Build CLI Linux x64
+    needs: [resolve, build_bundle]
+    if: ${{ !cancelled() && needs.resolve.outputs.should_release == 'true' && needs.build_bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/scripts...
+
+      - id: resource_monitor_cache
+        name: Cache resource monitor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor
+          key: trevize-resource-monitor-v1-x86_64-unknown-linux-gnu-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust toolchain
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Align package versions to nightly version
+        run: node scripts/update-release-package-versions.ts "${{ needs.resolve.outputs.version }}"
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Apply nightly web client branding
+        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+
+      - name: Build CLI single-executable
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage resource monitor for CLI archive
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$target_dir/t3-resource-monitor"
+
+      - uses: ./.github/actions/setup-apt-mirrors
+
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux \
+            --arch x64 \
+            --version "${{ needs.resolve.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ needs.resolve.outputs.version }}"
+
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-linux-x64
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+  mac_arm64:
+    name: Build macOS arm64 (CLI + Desktop)
+    needs: [resolve, build_bundle]
+    if: ${{ !cancelled() && needs.resolve.outputs.should_release == 'true' && needs.build_bundle.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - id: resource_monitor_cache
+        name: Cache resource monitor
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor
+          key: trevize-resource-monitor-v1-aarch64-apple-darwin-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust toolchain
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-apple-darwin
+
+      - name: Align package versions to nightly version
+        run: node scripts/update-release-package-versions.ts "${{ needs.resolve.outputs.version }}"
+
+      - name: Download JS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: js-bundle
+          path: apps
+
+      - name: Apply nightly web client branding
+        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+
+      - name: Build CLI single-executable
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Import macOS signing certificate for the CLI archive
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" ]]; then
+            echo "macOS CLI signing disabled (missing CSC_LINK or CSC_KEY_PASSWORD); signing ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/t3-cli-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          cert_path="$RUNNER_TEMP/t3-cli-signing.p12"
+          printf '%s' "$CSC_LINK" | base64 --decode > "$cert_path"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "No Developer ID Application identity found in CSC_LINK." >&2
+            exit 1
+          fi
+          echo "::add-mask::$keychain_password"
+          echo "T3CODE_CLI_MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "macOS CLI signing enabled."
+
+      - name: Stage resource monitor for CLI archive
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/darwin-arm64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor "$target_dir/t3-resource-monitor"
+
+      - name: Build CLI archive
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${APPLE_API_KEY:-}" ]]; then
+            key_dir="$(mktemp -d "$RUNNER_TEMP/t3-cli-notary.XXXXXXXX")"
+            trap 'rm -rf "$key_dir"' EXIT
+            key_path="$key_dir/AuthKey.p8"
+            (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+            export APPLE_API_KEY="$key_path"
+          fi
+          node scripts/build-cli-archive.ts \
+            --platform mac \
+            --arch arm64 \
+            --version "${{ needs.resolve.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli \
+            --notary-submission-file "$RUNNER_TEMP/t3-cli-notary-submission"
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ needs.resolve.outputs.version }}"
+
+      - name: Build macOS desktop app
+        if: inputs.skip_desktop != true
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          args=(
+            --platform mac
+            --target dmg
+            --arch arm64
+            --build-version "${{ needs.resolve.outputs.version }}"
+            --skip-build
+            --verbose
+          )
+
+          if [[ -n "$CSC_LINK" && -n "$CSC_KEY_PASSWORD" && -n "$APPLE_API_KEY" && -n "$APPLE_API_KEY_ID" && -n "$APPLE_API_ISSUER" ]]; then
+            key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+            (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+            export APPLE_API_KEY="$key_path"
+
+            if [[ -n "$APPLE_TEAM_ID" && -n "$MACOS_PROVISIONING_PROFILE" ]]; then
+              profile_path="$RUNNER_TEMP/trevize.provisionprofile"
+              printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
+              security cms -D -i "$profile_path" >/dev/null
+              export T3CODE_APPLE_TEAM_ID="$APPLE_TEAM_ID"
+              export T3CODE_MACOS_PROVISIONING_PROFILE="$profile_path"
+            else
+              export T3CODE_MACOS_PASSKEY_SIGNING=false
+            fi
+
+            echo "macOS desktop signing and notarization enabled."
+            args+=(--signed)
+          else
+            echo "::warning::macOS signing secrets (CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER) are not all set; building an unsigned nightly DMG. macOS auto-updates require Developer ID signing."
+          fi
+
+          vp run dist:desktop:artifact "${args[@]}"
+
+      - name: Launch check macOS desktop app
+        if: inputs.skip_desktop != true
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/desktop-launch-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
+          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+          app=$(ls -d "$mount"/*.app)
+          executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+          node scripts/smoke-desktop-app.ts \
+            --artifacts-dir "$RUNNER_TEMP/desktop-launch-check" \
+            --executable "$app/Contents/MacOS/$executable"
+
+      - name: Upload launch check output on failure
+        if: failure() && inputs.skip_desktop != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-launch-check-mac-arm64
+          path: ${{ runner.temp }}/desktop-launch-check
+          if-no-files-found: ignore
+
+      - name: Collect macOS desktop release assets
+        if: inputs.skip_desktop != true
+        run: |
+          set -euo pipefail
+          mkdir -p release-publish
+          shopt -s nullglob
+          for pattern in "release/*.dmg" "release/*.zip" "release/*.blockmap" "release/nightly-mac.yml"; do
+            for file in $pattern; do
+              cp "$file" release-publish/
+            done
+          done
+          ls -la release-publish
+
+      - name: Upload macOS desktop release assets
+        if: inputs.skip_desktop != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-mac-arm64
+          path: release-publish/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Await CLI notarization
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${APPLE_API_KEY:-}" ]]; then
+            key_dir="$(mktemp -d "$RUNNER_TEMP/t3-cli-notary.XXXXXXXX")"
+            trap 'rm -rf "$key_dir"' EXIT
+            key_path="$key_dir/AuthKey.p8"
+            (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+            export APPLE_API_KEY="$key_path"
+          fi
+          node scripts/build-cli-archive.ts await-notarization \
+            --submission-file "$RUNNER_TEMP/t3-cli-notary-submission"
+
+      - name: Upload macOS CLI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-mac-arm64
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish GitHub prerelease
+    needs: [resolve, cli_linux_x64, mac_arm64]
+    if: ${{ !failure() && !cancelled() && needs.resolve.outputs.should_release == 'true' && needs.cli_linux_x64.result == 'success' && needs.mac_arm64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Download CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download desktop artifacts
+        if: inputs.skip_desktop != true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Write CLI archive checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          archives=(t3-*.tar.gz)
+          if [[ ${#archives[@]} -eq 0 ]]; then
+            echo "No CLI archives were produced." >&2
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - id: release_files
+        name: Resolve release asset list
+        run: |
+          {
+            echo 'files<<EOF'
+            echo 'release-assets/*.tar.gz'
+            echo 'release-assets/SHA256SUMS'
+            if [[ "${{ inputs.skip_desktop }}" != "true" ]]; then
+              echo 'release-assets/*.dmg'
+              echo 'release-assets/*.zip'
+              echo 'release-assets/*.blockmap'
+              echo 'release-assets/nightly-mac.yml'
+            fi
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create draft nightly prerelease
+        if: needs.resolve.outputs.previous_tag != ''
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          target_commitish: ${{ needs.resolve.outputs.ref }}
+          name: ${{ needs.resolve.outputs.release_name }}
+          generate_release_notes: true
+          previous_tag: ${{ needs.resolve.outputs.previous_tag }}
+          prerelease: true
+          draft: true
+          make_latest: false
+          files: ${{ steps.release_files.outputs.files }}
+          fail_on_unmatched_files: true
+          token: ${{ github.token }}
+
+      - name: Create first draft nightly prerelease
+        if: needs.resolve.outputs.previous_tag == ''
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          target_commitish: ${{ needs.resolve.outputs.ref }}
+          name: ${{ needs.resolve.outputs.release_name }}
+          generate_release_notes: true
+          prerelease: true
+          draft: true
+          make_latest: false
+          files: ${{ steps.release_files.outputs.files }}
+          fail_on_unmatched_files: true
+          token: ${{ github.token }}
+
+      # Keep the release a draft until every asset is attached so clients never see a partial release.
+      - name: Publish nightly prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+
+  update_feed:
+    name: Update desktop nightly feed pointer
+    needs: [resolve, release]
+    if: ${{ !cancelled() && github.repository == 'trevize-dev/trevize-code' && (needs.release.result == 'success' || (github.event_name == 'schedule' && vars.PAUSE_NIGHTLY != 'true' && needs.resolve.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - id: feed
+        name: Read nightly update feed
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          retries: 3
+          script: |
+            const { readNightlyUpdateFeed } = require('./.github/scripts/trevize-nightly-release.cjs');
+            const { tag, pointerTag, feedNightly, feedTags } = await readNightlyUpdateFeed({ github, context });
+            if (!tag) {
+              core.info('No published Trevize nightly found yet; skipping update-feed pointer.');
+              return;
+            }
+            core.info(`Newest nightly: ${tag}. Pointer: ${pointerTag}. Feed: ${feedTags?.join(', ')}.`);
+            core.setOutput('tag', tag);
+            core.setOutput('pointer_stale', pointerTag !== tag);
+
+      - name: Point update-feed at the newest nightly
+        if: steps.feed.outputs.pointer_stale == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.feed.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '{tag_name, name, body}' > nightly.json
+          gh release view update-feed >/dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              --notes "The desktop updater reads this release to find the newest Trevize nightly. Do not delete it."
+          gh release upload update-feed nightly.json --clobber
+
+      - name: Keep update-feed public and never latest
+        if: steps.feed.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit update-feed --draft=false --prerelease --latest=false
+
+  publish_npm:
+    name: Publish @trevize-dev/code@nightly
+    needs: [resolve, build_bundle, release]
+    if: ${{ !failure() && !cancelled() && needs.resolve.outputs.should_release == 'true' && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout toolchain config
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          sparse-checkout: |
+            /.github/actions/setup-ci-deps/
+            /package.json
+            /pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Check npm launcher artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.build_bundle.outputs.npm_launcher_artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::build_bundle gave no valid npm-launcher artifact ID: '$ARTIFACT_ID'." >&2
+            exit 1
+          fi
+
+      - name: Download npm launcher
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build_bundle.outputs.npm_launcher_artifact_id }}
+          path: npm-packages/trevize-code
+          digest-mismatch: error
+
+      - name: Verify npm launcher manifest
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          pkg="$(jq -r .name npm-packages/trevize-code/package.json)"
+          built="$(jq -r .version npm-packages/trevize-code/package.json)"
+          if [[ "$pkg" != "@trevize-dev/code" || "$built" != "$RELEASE_VERSION" ]]; then
+            echo "::error::npm-launcher holds $pkg@$built, expected @trevize-dev/code@$RELEASE_VERSION." >&2
+            exit 1
+          fi
+          chmod +x npm-packages/trevize-code/bin/t3.mjs
+
+      - name: Skip a version npm already has
+        id: published
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          if npm view "@trevize-dev/code@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice::@trevize-dev/code@$VERSION is already on npm."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish @trevize-dev/code@nightly
+        if: steps.published.outputs.exists != 'true'
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          npm install -g npm@^11.5.1 >/dev/null
+          if ! npm publish --access public --tag nightly --provenance ./npm-packages/trevize-code; then
+            echo "::error::npm publish failed. Register .github/workflows/release-nightly.yml as a trusted publisher for @trevize-dev/code on npmjs.com, or manually dispatch 'Publish npm launcher' with tag $RELEASE_TAG." >&2
+            exit 1
+          fi

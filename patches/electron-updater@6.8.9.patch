@@ -224,10 +224,34 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
          request.on("redirect", (statusCode, method, redirectUrl) => {
              // no way to modify request options, abort old and make a new one
 diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
-index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf79d58c53 100644
+index e768d24..be5db70 100644
 --- a/out/providers/GitHubProvider.js
 +++ b/out/providers/GitHubProvider.js
-@@ -107,6 +107,32 @@ class GitHubProvider extends BaseGitHubProvider {
+@@ -8,6 +8,9 @@ const url_1 = require("url");
+ const util_1 = require("../util");
+ const Provider_1 = require("./Provider");
+ const hrefRegExp = /\/tag\/(v?[^/]+)$/;
++function tagSemver(tag) {
++    return typeof tag === "string" && tag.startsWith("trevize-") ? tag.slice("trevize-".length) : tag;
++}
+ class BaseGitHubProvider extends Provider_1.Provider {
+     constructor(options, defaultHost, runtimeOptions) {
+         super({
+@@ -66,11 +69,11 @@ class GitHubProvider extends BaseGitHubProvider {
+                         }
+                         // This Release's Tag
+                         const hrefTag = hrefElement[1];
+-                        if (!semver.valid(hrefTag)) {
++                        if (!semver.valid(tagSemver(hrefTag))) {
+                             continue;
+                         }
+                         //Get Channel from this release's tag
+-                        const hrefChannel = ((_c = semver.prerelease(hrefTag)) === null || _c === void 0 ? void 0 : _c[0]) || null;
++                        const hrefChannel = ((_c = semver.prerelease(tagSemver(hrefTag))) === null || _c === void 0 ? void 0 : _c[0]) || null;
+                         const shouldFetchVersion = !currentChannel || ["alpha", "beta"].includes(currentChannel);
+                         const isCustomChannel = hrefChannel !== null && !["alpha", "beta"].includes(String(hrefChannel));
+                         // Allow moving from alpha to beta but not down
+@@ -107,6 +110,32 @@ class GitHubProvider extends BaseGitHubProvider {
          catch (e) {
              throw (0, builder_util_runtime_1.newError)(`Cannot parse releases feed: ${e.stack || e.message},\nXML:\n${feedXml}`, "ERR_UPDATER_INVALID_RELEASE_FEED");
          }
@@ -238,20 +262,20 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
 +        if (this.updater.allowPrerelease && this.updater.channel) {
 +            const feedTag = tag;
 +            const pointer = await this.getChannelPointerRelease(this.updater.channel, cancellationToken);
-+            if (pointer !== null && (tag == null || semver.gt(pointer.tag_name, tag))) {
++            if (pointer !== null && (tag == null || semver.gt(tagSemver(pointer.tag_name), tagSemver(tag)))) {
 +                apiRelease = pointer;
 +                tag = pointer.tag_name;
 +            }
 +            // With no nightly in the feed, a pointer that offers nothing new may be stale, so the API
 +            // scan still runs. Its failure is fatal only when nothing else answered.
-+            if (feedTag == null && (tag == null || !semver.gt(tag, this.updater.currentVersion))) {
++            if (feedTag == null && (tag == null || !semver.gt(tagSemver(tag), this.updater.currentVersion))) {
 +                const listed = await this.getLatestChannelRelease(this.updater.channel, cancellationToken).catch(e => {
 +                    if (tag == null) {
 +                        throw e;
 +                    }
 +                    return null;
 +                });
-+                if (listed !== null && (tag == null || semver.gt(listed.tag_name, tag))) {
++                if (listed !== null && (tag == null || semver.gt(tagSemver(listed.tag_name), tagSemver(tag)))) {
 +                    apiRelease = listed;
 +                    tag = listed.tag_name;
 +                }
@@ -260,7 +284,18 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
          if (tag == null) {
              throw (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
          }
-@@ -144,6 +170,14 @@ class GitHubProvider extends BaseGitHubProvider {
+@@ -129,8 +158,8 @@ class GitHubProvider extends BaseGitHubProvider {
+         };
+         try {
+             let channel = this.channel;
+-            if (this.updater.allowPrerelease && ((_d = semver.prerelease(tag)) === null || _d === void 0 ? void 0 : _d[0])) {
+-                channel = this.getCustomChannelName(String((_e = semver.prerelease(tag)) === null || _e === void 0 ? void 0 : _e[0]));
++            if (this.updater.allowPrerelease && ((_d = semver.prerelease(tagSemver(tag))) === null || _d === void 0 ? void 0 : _d[0])) {
++                channel = this.getCustomChannelName(String((_e = semver.prerelease(tagSemver(tag))) === null || _e === void 0 ? void 0 : _e[0]));
+             }
+             rawData = await fetchData(channel);
+         }
+@@ -144,6 +173,14 @@ class GitHubProvider extends BaseGitHubProvider {
              }
          }
          const result = (0, Provider_1.parseUpdateInfo)(rawData, channelFile, channelFileUrl);
@@ -275,7 +310,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
          if (result.releaseName == null) {
              result.releaseName = latestRelease.elementValueOrEmpty("title");
          }
-@@ -155,6 +189,42 @@ class GitHubProvider extends BaseGitHubProvider {
+@@ -155,6 +192,42 @@ class GitHubProvider extends BaseGitHubProvider {
              ...result,
          };
      }
@@ -284,7 +319,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
 +            const url = (0, util_1.newUrlFromBase)(this.getBaseDownloadPath("update-feed", `${channel}.json`), this.baseUrl);
 +            const rawData = await this.httpRequest(url, { accept: "application/json, */*" }, cancellationToken);
 +            const release = rawData == null ? null : JSON.parse(rawData);
-+            const releaseChannel = release == null || typeof release.tag_name !== "string" ? null : semver.prerelease(release.tag_name);
++            const releaseChannel = release == null || typeof release.tag_name !== "string" ? null : semver.prerelease(tagSemver(release.tag_name));
 +            return releaseChannel !== null && releaseChannel[0] === channel ? release : null;
 +        }
 +        catch (e) {
@@ -301,10 +336,10 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
 +                return null;
 +            }
 +            for (const release of releases) {
-+                if (release == null || release.draft || typeof release.tag_name !== "string" || !semver.valid(release.tag_name)) {
++                if (release == null || release.draft || typeof release.tag_name !== "string" || !semver.valid(tagSemver(release.tag_name))) {
 +                    continue;
 +                }
-+                const releaseChannel = semver.prerelease(release.tag_name);
++                const releaseChannel = semver.prerelease(tagSemver(release.tag_name));
 +                if (releaseChannel !== null && releaseChannel[0] === channel) {
 +                    return release;
 +                }
@@ -318,3 +353,12 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..708a1fa7d740192944f04259cde6d6bf
      async getLatestTagName(cancellationToken) {
          const options = this.options;
          // do not use API for GitHub to avoid limit, only for custom host or GitHub Enterprise
+@@ -194,7 +267,7 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
+     if (!isFullChangelog) {
+         return getNoteValue(latestRelease);
+     }
+-    const releaseVersionRegExp = /\/tag\/v?([^/]+)$/;
++    const releaseVersionRegExp = /\/tag\/(?:trevize-)?v?([^/]+)$/;
+     let latestVersion = undefined;
+     try {
+         latestVersion = releaseVersionRegExp.exec(latestRelease.element("link").attribute("href"))[1];

@@ -105,3 +105,104 @@ describe("GitHubProvider nightly lookup", () => {
     });
   });
 });
+
+describe("GitHubProvider trevize-v nightly lookup", () => {
+  const TREVIZE_REPO = "/trevize-dev/trevize-code";
+  const trevizeNightly = (build: number) => `trevize-v0.2.9-nightly.20261202.${build}`;
+
+  const trevizeAtomFeed = (tags: ReadonlyArray<string>) =>
+    `<feed xmlns="http://www.w3.org/2005/Atom">${tags
+      .map(
+        (tag) =>
+          `<entry><link rel="alternate" type="text/html" href="https://github.com${TREVIZE_REPO}/releases/tag/${tag}"/><title>${tag}</title><content type="html">${tag} feed notes</content></entry>`,
+      )
+      .join("")}</feed>`;
+
+  const offeredTrevizeRelease = async (
+    currentVersion: string,
+    feedTags: ReadonlyArray<string>,
+    pointerTag: string | undefined,
+    listedTag?: string | Error,
+  ) => {
+    let apiScans = 0;
+    const requestedPaths: string[] = [];
+    const request = async ({ path = "" }: { readonly path?: string | null }) => {
+      requestedPaths.push(path ?? "");
+      if (path === `${TREVIZE_REPO}/releases.atom`) return trevizeAtomFeed(feedTags);
+      if (path === `${TREVIZE_REPO}/releases/download/update-feed/nightly.json`) {
+        if (pointerTag === undefined) throw new Error("404");
+        return JSON.stringify({ tag_name: pointerTag, name: pointerTag, body: "pointer notes" });
+      }
+      const manifest = /\/releases\/download\/trevize-v([^/]+)\/nightly-mac\.yml$/.exec(path ?? "");
+      if (manifest) {
+        return `version: ${manifest[1]}\npath: Trevize-${manifest[1]}-arm64.zip\nsha512: abc\n`;
+      }
+      apiScans += 1;
+      if (listedTag instanceof Error) throw listedTag;
+      return JSON.stringify(listedTag ? [{ tag_name: listedTag, body: "API notes" }] : []);
+    };
+    const provider = new GitHubProvider(
+      { provider: "github", owner: "trevize-dev", repo: "trevize-code" },
+      {
+        allowPrerelease: true,
+        channel: "nightly",
+        currentVersion: semver.parse(currentVersion),
+        fullChangelog: true,
+      } as ProviderArgs[1],
+      {
+        isUseMultipleRangeRequest: false,
+        platform: "darwin",
+        executor: { request },
+      } as ProviderArgs[2],
+    );
+    const { tag, releaseNotes } = await provider.getLatestVersion();
+    return { tag, releaseNotes, apiScans, requestedPaths };
+  };
+
+  it("finds a trevize-v nightly in releases.atom and downloads its nightly-mac.yml under the full tag", async () => {
+    const result = await offeredTrevizeRelease(
+      "0.2.8",
+      ["trevize-v0.2.8", trevizeNightly(12)],
+      undefined,
+    );
+    expect(result).toEqual({
+      tag: trevizeNightly(12),
+      releaseNotes: [
+        { version: "0.2.9-nightly.20261202.12", note: `${trevizeNightly(12)} feed notes` },
+      ],
+      apiScans: 0,
+      requestedPaths: [
+        `${TREVIZE_REPO}/releases.atom`,
+        `${TREVIZE_REPO}/releases/download/update-feed/nightly.json`,
+        `${TREVIZE_REPO}/releases/download/${trevizeNightly(12)}/nightly-mac.yml`,
+      ],
+    });
+  });
+
+  it("prefers a newer trevize-v nightly from the update-feed pointer over releases.atom", async () => {
+    const result = await offeredTrevizeRelease(
+      "0.2.9-nightly.20261202.10",
+      [trevizeNightly(11)],
+      trevizeNightly(12),
+    );
+    expect(result).toMatchObject({
+      tag: trevizeNightly(12),
+      releaseNotes: "pointer notes",
+      apiScans: 0,
+    });
+  });
+
+  it("falls back to the GitHub Releases API for trevize-v nightlies when atom and pointer have nothing newer", async () => {
+    const result = await offeredTrevizeRelease(
+      "0.2.9-nightly.20261202.10",
+      ["trevize-v0.2.8"],
+      trevizeNightly(10),
+      trevizeNightly(12),
+    );
+    expect(result).toMatchObject({
+      tag: trevizeNightly(12),
+      releaseNotes: "API notes",
+      apiScans: 1,
+    });
+  });
+});

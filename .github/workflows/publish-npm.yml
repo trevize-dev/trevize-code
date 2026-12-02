@@ -1,8 +1,8 @@
 name: Publish npm launcher
 
-# Trevize: publishes @trevize-dev/code once a trevize-v release is live. Releases are
-# built on a maintainer's Mac (see the trevize-release skill); npm authenticates this
-# workflow through trusted publishing, so no token or 2FA prompt is involved.
+# Trevize: publishes @trevize-dev/code once a stable (trevize-vX.Y.Z) or nightly
+# (trevize-vX.Y.Z-nightly.YYYYMMDD.N) release is live. npm authenticates this workflow
+# through trusted publishing, so no token or 2FA prompt is involved.
 
 on:
   release:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish, such as trevize-v0.2.7"
+        description: "Release tag to publish, such as trevize-v0.2.8 or trevize-v0.2.9-nightly.20261202.1"
         required: true
         type: string
 
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   publish:
     name: Publish @trevize-dev/code
-    if: ${{ github.repository == 'trevize-dev/trevize-code' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease) }}
+    if: ${{ github.repository == 'trevize-dev/trevize-code' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'trevize-v')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -36,21 +36,33 @@ jobs:
       - name: Resolve the version
         id: version
         run: |
-          if [[ ! "$TAG" =~ ^trevize-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::$TAG is not a trevize-vX.Y.Z release tag." >&2
+          if [[ "$TAG" =~ ^trevize-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
+            echo "expect_prerelease=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" =~ ^trevize-v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "dist_tag=nightly" >> "$GITHUB_OUTPUT"
+            echo "expect_prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::$TAG is not a trevize-vX.Y.Z or trevize-vX.Y.Z-nightly.YYYYMMDD.N release tag." >&2
             exit 1
           fi
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
       # The launcher downloads these on first run, so never publish before they exist.
       - name: Check the release archives
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          EXPECT_PRERELEASE: ${{ steps.version.outputs.expect_prerelease }}
         run: |
           release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets)"
-          if [[ "$(jq -r '.isDraft or .isPrerelease' <<<"$release")" != "false" ]]; then
-            echo "::error::$TAG is a draft or a prerelease." >&2
+          if [[ "$(jq -r '.isDraft' <<<"$release")" != "false" ]]; then
+            echo "::error::$TAG is still a draft." >&2
+            exit 1
+          fi
+          if [[ "$(jq -r '.isPrerelease' <<<"$release")" != "$EXPECT_PRERELEASE" ]]; then
+            echo "::error::$TAG prerelease flag does not match expected value ($EXPECT_PRERELEASE)." >&2
             exit 1
           fi
           for name in SHA256SUMS "t3-$VERSION-darwin-arm64.tar.gz" "t3-$VERSION-linux-x64.tar.gz"; do
@@ -95,9 +107,11 @@ jobs:
       # directory entries with E415. Trusted publishing needs npm 11.5.1 or newer.
       - name: Publish
         if: steps.published.outputs.exists != 'true'
+        env:
+          DIST_TAG: ${{ steps.version.outputs.dist_tag }}
         run: |
           npm install -g npm@^11.5.1 >/dev/null
-          if ! npm publish --access public --provenance ./npm-packages/trevize-code; then
+          if ! npm publish --access public --tag "$DIST_TAG" --provenance ./npm-packages/trevize-code; then
             echo "::error::npm publish failed. Check that @trevize-dev/code has a trusted publisher for trevize-dev/trevize-code and .github/workflows/publish-npm.yml." >&2
             exit 1
           fi
