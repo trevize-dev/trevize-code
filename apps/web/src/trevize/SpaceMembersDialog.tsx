@@ -74,9 +74,9 @@ export function useTrevizeUserId(): string | null {
 function useRoleLabels(): Record<SpaceRole, string> {
   const gt = useGT();
   return {
-    owner: gt("Owner", { $context: "space role" }),
-    member: gt("Member", { $context: "space role" }),
-    viewer: gt("Viewer", { $context: "space role" }),
+    owner: gt({ context: "space role" })`Owner`,
+    member: gt({ context: "space role" })`Member`,
+    viewer: gt({ context: "space role" })`Viewer`,
   };
 }
 
@@ -129,7 +129,7 @@ export function SpaceVisibilityToggle(props: {
   const gt = useGT();
   return (
     <ToggleGroup
-      aria-label={gt("Who can see it")}
+      aria-label={gt`Who can see it`}
       className="w-full *:flex-1"
       disabled={props.disabled}
       value={[props.value]}
@@ -192,9 +192,8 @@ export function useLeaveSpace(): (
   });
   return async (space, userId) => {
     const message = m(
-      msg('Leave "{name}"?\nYou stop seeing it until an owner adds you again.', {
-        name: space.name,
-      }),
+      msg`Leave "${{ name: space.name }}"?
+You stop seeing it until an owner adds you again.`,
     );
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
@@ -283,10 +282,8 @@ function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: ()
     if (next === visibility) return;
     if (next === "private") {
       const message = m(
-        msg(
-          'Make "{name}" members only?\nWorkspace members who aren\'t listed here lose access to it and its sandboxes.',
-          { name: space.name },
-        ),
+        msg`Make "${{ name: space.name }}" members only?
+Workspace members who aren't listed here lose access to it and its sandboxes.`,
       );
       const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
       if (!confirmed) return;
@@ -322,15 +319,13 @@ function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: ()
           </DialogTitle>
           <DialogDescription>
             {canManage
-              ? gt("Who can see and work in {name}.", { name: space.name })
-              : gt("Only owners can change who is in {name}.", {
-                  name: space.name,
-                })}
+              ? gt`Who can see and work in ${{ name: space.name }}.`
+              : gt`Only owners can change who is in ${{ name: space.name }}.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-6">
-            <section aria-label={gt("Who can see it")} className="space-y-2">
+            <section aria-label={gt`Who can see it`} className="space-y-2">
               <SpaceVisibilityToggle
                 value={visibility}
                 disabled={!canManage || savingVisibility}
@@ -349,7 +344,7 @@ function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: ()
               </p>
             </section>
 
-            <section aria-label={gt("Members")} className="space-y-2">
+            <section aria-label={gt`Members`} className="space-y-2">
               {query.error !== null && query.data === null ? (
                 <p className="text-sm text-muted-foreground">{query.error}</p>
               ) : query.data === null ? (
@@ -366,7 +361,7 @@ function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: ()
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm">
                             {TrevizeSpaces.isSelfSpaceMember(member, userId)
-                              ? gt("{name} (you)", { name: label })
+                              ? gt`${{ name: label }} (you)`
                               : label}
                           </div>
                           {member.email && member.email !== label ? (
@@ -380,13 +375,13 @@ function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: ()
                             <RoleSelect
                               value={member.role}
                               disabled={busy || lastOwner}
-                              label={gt("Role of {name}", { name: label })}
+                              label={gt`Role of ${{ name: label }}`}
                               onChange={(role) => void changeRole(member, role)}
                             />
                             <Button
                               size="icon-xs"
                               variant="ghost-muted"
-                              aria-label={gt("Remove {name}", { name: label })}
+                              aria-label={gt`Remove ${{ name: label }}`}
                               disabled={busy || lastOwner}
                               onClick={() => void remove(member)}
                             >
@@ -472,7 +467,7 @@ function AddPeople(props: {
   };
 
   return (
-    <section aria-label={gt("Add people")} className="space-y-2">
+    <section aria-label={gt`Add people`} className="space-y-2">
       <h3 className="text-xs font-medium text-muted-foreground">
         <T>Add people</T>
       </h3>
@@ -480,15 +475,15 @@ function AddPeople(props: {
         <Input
           size="sm"
           type="search"
-          placeholder={gt("Search by name or email")}
-          aria-label={gt("Search workspace members")}
+          placeholder={gt`Search by name or email`}
+          aria-label={gt`Search workspace members`}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         <RoleSelect
           value={role}
           disabled={false}
-          label={gt("Role for new members")}
+          label={gt`Role for new members`}
           onChange={setRole}
         />
       </div>
@@ -520,10 +515,7 @@ function AddPeople(props: {
                 <Button
                   size="xs"
                   variant="outline"
-                  aria-label={gt("Add {name} as {role}", {
-                    name: label,
-                    role: props.roleLabels[role],
-                  })}
+                  aria-label={gt`Add ${{ name: label }} as ${{ role: props.roleLabels[role] }}`}
                   disabled={adding !== null}
                   onClick={() => void add(candidate)}
                 >

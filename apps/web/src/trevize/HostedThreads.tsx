@@ -45,7 +45,7 @@ export function HostedThreadsSidebarSection() {
   );
 
   return (
-    <section aria-label={gt("Threads")} className="mb-2">
+    <section aria-label={gt`Threads`} className="mb-2">
       <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <T>Threads</T>
       </CollapsibleSectionHeader>

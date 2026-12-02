@@ -61,7 +61,7 @@ export function useT3ConnectAccountPage(): {
         <DialogPanel>
           <div className="flex flex-col gap-4">
             <ToggleGroup
-              aria-label={gt("Account page")}
+              aria-label={gt`Account page`}
               className="w-full *:flex-1"
               value={[current.url]}
               onValueChange={(next) => {

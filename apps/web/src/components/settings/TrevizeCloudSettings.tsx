@@ -12,7 +12,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -55,13 +55,13 @@ const STOPPABLE_STATUSES: ReadonlySet<TrevizeApi.TrevizeEnvironmentStatus> = new
 ]);
 const STATUS_REFRESH_INTERVAL_MS = 5_000;
 
-const STATUS_LABELS: Record<TrevizeApi.TrevizeEnvironmentStatus, string> = {
-  provisioning: msg("Provisioning", { $context: "environment status" }),
-  starting: msg("Starting", { $context: "environment status" }),
-  running: msg("Running", { $context: "environment status" }),
-  stopped: msg("Stopped", { $context: "environment status" }),
-  failed: msg("Failed", { $context: "environment status" }),
-  archived: msg("Archived", { $context: "environment status" }),
+const STATUS_LABELS: Record<TrevizeApi.TrevizeEnvironmentStatus, string | Msg> = {
+  provisioning: msg({ context: "environment status" })`Provisioning`,
+  starting: msg({ context: "environment status" })`Starting`,
+  running: msg({ context: "environment status" })`Running`,
+  stopped: msg({ context: "environment status" })`Stopped`,
+  failed: msg({ context: "environment status" })`Failed`,
+  archived: msg({ context: "environment status" })`Archived`,
 };
 
 function failureMessage(failure: { readonly cause: Cause.Cause<unknown> }, fallback: string) {
@@ -182,13 +182,11 @@ function TrevizeAutoConnectRow({
   const gt = useGT();
   return (
     <SettingsRow
-      title={gt("Automatically connect Trevize environments")}
+      title={gt`Automatically connect Trevize environments`}
       description={
         sync.error
-          ? gt("Last sync failed: {error}", { error: sync.error })
-          : gt(
-              "Running environments of every workspace appear under Environments without clicking Connect. Archived ones are removed.",
-            )
+          ? gt`Last sync failed: ${{ error: sync.error }}`
+          : gt`Running environments of every workspace appear under Environments without clicking Connect. Archived ones are removed.`
       }
       control={
         <div className="flex items-center gap-2">
@@ -204,7 +202,7 @@ function TrevizeAutoConnectRow({
           <Switch
             size="sm"
             checked={autoConnect}
-            aria-label={gt("Automatically connect Trevize environments")}
+            aria-label={gt`Automatically connect Trevize environments`}
             onCheckedChange={(checked) => {
               onAutoConnectChange(checked);
               if (checked) void syncNow();
@@ -516,9 +514,7 @@ function TrevizeWorkspaceEnvironments({
           type: "success",
           title: m(msg("Environment connected")),
           description: m(
-            msg("{environment} is saved and will reconnect on app startup.", {
-              environment: environmentTitle(environment),
-            }),
+            msg`${{ environment: environmentTitle(environment) }} is saved and will reconnect on app startup.`,
           ),
         });
       } else {
@@ -550,11 +546,8 @@ function TrevizeWorkspaceEnvironments({
   return (
     <>
       <SettingsRow
-        title={gt("Default workspace")}
-        description={gt(
-          "Cloud sessions and spaces run in the workspace that has their repositories connected, this one first. Signed in to {host}.",
-          { host: new URL(config.baseUrl).host },
-        )}
+        title={gt`Default workspace`}
+        description={gt`Cloud sessions and spaces run in the workspace that has their repositories connected, this one first. Signed in to ${{ host: new URL(config.baseUrl).host }}.`}
         control={
           <div className="flex items-center gap-2">
             <Select
@@ -566,9 +559,9 @@ function TrevizeWorkspaceEnvironments({
               <SelectTrigger
                 size="sm"
                 className="w-full sm:w-56"
-                aria-label={gt("Default Trevize workspace")}
+                aria-label={gt`Default Trevize workspace`}
               >
-                <SelectValue>{selectedWorkspace?.name ?? gt("Select a workspace")}</SelectValue>
+                <SelectValue>{selectedWorkspace?.name ?? gt`Select a workspace`}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 {workspaces.map((workspace) => (
@@ -591,11 +584,11 @@ function TrevizeWorkspaceEnvironments({
         }
       />
       {loadError ? (
-        <SettingsRow title={gt("Could not reach Trevize")} description={loadError} />
+        <SettingsRow title={gt`Could not reach Trevize`} description={loadError} />
       ) : environments === null ? null : environments.length === 0 ? (
         <SettingsRow
-          title={gt("No environments")}
-          description={gt("Create an environment to start a cloud sandbox with your repositories.")}
+          title={gt`No environments`}
+          description={gt`Create an environment to start a cloud sandbox with your repositories.`}
         />
       ) : (
         environments.map((environment) => {
@@ -607,9 +600,9 @@ function TrevizeWorkspaceEnvironments({
             busyIds.has(environment.id) || (savedId !== null && sync.waking.has(savedId));
           const statusText = [
             sleeping
-              ? gt("Sleeping", { $context: "environment status" })
+              ? gt({ context: "environment status" })`Sleeping`
               : messages(STATUS_LABELS[environment.status]),
-            saved ? gt("Saved on this device") : null,
+            saved ? gt`Saved on this device` : null,
             environment.error ?? null,
           ]
             .filter(Boolean)
@@ -730,9 +723,7 @@ function NewTrevizeEnvironmentDialog({
         type: "success",
         title: m(msg("Environment created")),
         description: m(
-          msg("{environment} is starting. Connect when it is ready.", {
-            environment: environmentTitle(result.value),
-          }),
+          msg`${{ environment: environmentTitle(result.value) }} is starting. Connect when it is ready.`,
         ),
       });
     } else if (!isAtomCommandInterrupted(result)) {
@@ -773,7 +764,7 @@ function NewTrevizeEnvironmentDialog({
                 id="trevize-environment-title"
                 size="sm"
                 autoComplete="off"
-                placeholder={gt("Optional")}
+                placeholder={gt`Optional`}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
               />

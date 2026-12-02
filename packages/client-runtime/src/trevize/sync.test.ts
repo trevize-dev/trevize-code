@@ -318,6 +318,7 @@ const makeHarness = Effect.fn(function* (input: {
       Effect.sync(() => void (isPaused ? paused.add(environmentId) : paused.delete(environmentId))),
     stopLearningRoutes: (environmentId) => Effect.sync(() => void optedOut.push(environmentId)),
     setEnabled: () => Effect.die("unused"),
+    setLabel: () => Effect.die("unused"),
     setCompatibility: () => Effect.die("unused"),
     state: () => Effect.succeed(input.connection ?? AVAILABLE_CONNECTION_STATE),
     stateChanges: () => Stream.empty,

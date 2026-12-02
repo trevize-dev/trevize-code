@@ -71,13 +71,11 @@ export function SpaceView({ spaceId, tab }: { readonly spaceId: string; readonly
       <SpacePage titleRow={null}>
         {state.loaded ? (
           <SpaceEmpty
-            title={gt("Space unavailable")}
-            description={gt(
-              "This space was archived, or Trevize Cloud doesn't list it for your account.",
-            )}
+            title={gt`Space unavailable`}
+            description={gt`This space was archived, or Trevize Cloud doesn't list it for your account.`}
           />
         ) : (
-          <SpaceEmpty title={gt("Loading space")} busy />
+          <SpaceEmpty title={gt`Loading space`} busy />
         )}
       </SpacePage>
     );
@@ -215,9 +213,7 @@ function SpaceContent({
           {...(canOperate
             ? {}
             : {
-                readOnlyReason: gt(
-                  "You're a viewer in this space. Ask an owner for member access to send messages.",
-                ),
+                readOnlyReason: gt`You're a viewer in this space. Ask an owner for member access to send messages.`,
               })}
         />
       </SidebarInset>
@@ -272,8 +268,8 @@ function SpaceThreadPending(props: {
   if (props.tab !== null && props.thread === null) {
     return (
       <SpaceEmpty
-        title={gt("Agent not found")}
-        description={gt("This agent is no longer listed in the space.")}
+        title={gt`Agent not found`}
+        description={gt`This agent is no longer listed in the space.`}
         action={
           <Button size="sm" variant="outline" onClick={props.onBack}>
             <T>Back to the space chat</T>
@@ -287,32 +283,28 @@ function SpaceThreadPending(props: {
     const failed = TrevizeSpaces.spaceEnvironmentFailed(props.space.id, props.state.environments);
     return failed ? (
       <SpaceEmpty
-        title={gt("The space's sandbox didn't start")}
-        description={gt(
-          "Reconnect it under Settings → Connections. The orchestrator starts once it runs.",
-        )}
+        title={gt`The space's sandbox didn't start`}
+        description={gt`Reconnect it under Settings → Connections. The orchestrator starts once it runs.`}
       />
     ) : (
       <SpaceEmpty
         busy
-        title={gt("Starting the orchestrator")}
-        description={gt("The space's first sandbox is starting. This can take a few minutes.")}
+        title={gt`Starting the orchestrator`}
+        description={gt`The space's first sandbox is starting. This can take a few minutes.`}
       />
     );
   }
   if (props.target?._tag === "Unavailable") {
-    return <SpaceEmpty title={gt("Can't open this thread")} description={props.target.reason} />;
+    return <SpaceEmpty title={gt`Can't open this thread`} description={props.target.reason} />;
   }
   if (props.connectError !== null) {
-    return <SpaceEmpty title={gt("Couldn't connect")} description={props.connectError} />;
+    return <SpaceEmpty title={gt`Couldn't connect`} description={props.connectError} />;
   }
   return (
     <SpaceEmpty
       busy
-      title={gt("Opening", { $context: "loading state, opening a thread" })}
-      description={gt(
-        "Connecting to the space's environment. A sleeping sandbox takes a minute to wake.",
-      )}
+      title={gt({ context: "loading state, opening a thread" })`Opening`}
+      description={gt`Connecting to the space's environment. A sleeping sandbox takes a minute to wake.`}
     />
   );
 }
@@ -364,7 +356,7 @@ function SpaceTabBar(props: {
               className={cn(TAB_CLASS, "group/tab max-w-52 pr-1 pl-1.5", tabTone(active))}
             >
               <PanelTabCloseButton
-                label={gt("Close {title}", { title })}
+                label={gt`Close ${{ title }}`}
                 onClick={() => props.onClose(thread.id)}
               >
                 <ThreadStatusDot thread={thread} />
@@ -413,7 +405,7 @@ function AgentPicker(props: {
       }}
     >
       <PopoverTrigger
-        render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt("Open an agent")} />}
+        render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt`Open an agent`} />}
       >
         <PlusIcon />
       </PopoverTrigger>
@@ -423,8 +415,8 @@ function AgentPicker(props: {
             autoFocus
             size="sm"
             type="search"
-            placeholder={gt("Search agents")}
-            aria-label={gt("Search agents")}
+            placeholder={gt`Search agents`}
+            aria-label={gt`Search agents`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -498,7 +490,7 @@ function SpaceMenu({ space }: { readonly space: Space }) {
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("{name} actions", { name: space.name })}
+            aria-label={gt`${{ name: space.name }} actions`}
           />
         }
       >

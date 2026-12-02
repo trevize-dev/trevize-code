@@ -63,10 +63,8 @@ export function useArchiveSpace(): (space: Pick<Space, "id" | "name">) => Promis
   const archive = useAtomCommand(Trevize.archiveSpace, { reportFailure: false });
   return async (space) => {
     const message = m(
-      msg(
-        'Archive "{name}"?\nIts orchestrator and agents stop showing here. Trevize keeps their history.',
-        { name: space.name },
-      ),
+      msg`Archive "${{ name: space.name }}"?
+Its orchestrator and agents stop showing here. Trevize keeps their history.`,
     );
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
@@ -167,7 +165,7 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
                 </p>
               )}
               <Row
-                label={gt("Name and icon")}
+                label={gt`Name and icon`}
                 htmlFor={nameId}
                 control={
                   <div className="flex items-center gap-2">
@@ -204,7 +202,7 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
                 <Textarea
                   id={instructionsId}
                   className="min-h-32"
-                  placeholder={gt("Conventions, constraints and goals for this space.")}
+                  placeholder={gt`Conventions, constraints and goals for this space.`}
                   value={draft.instructions}
                   onChange={(event) => {
                     const instructions = event.currentTarget.value;
@@ -214,8 +212,8 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
               </div>
 
               <Row
-                label={gt("Max parallel sandboxes")}
-                description={gt("1–32. Lowering it only blocks new sandboxes.")}
+                label={gt`Max parallel sandboxes`}
+                description={gt`1–32. Lowering it only blocks new sandboxes.`}
                 control={
                   <NumberField
                     min={1}
@@ -230,12 +228,12 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
                         ),
                       }))
                     }
-                    aria-label={gt("Max parallel sandboxes")}
+                    aria-label={gt`Max parallel sandboxes`}
                   >
                     <NumberFieldGroup>
-                      <NumberFieldDecrement aria-label={gt("Fewer sandboxes")} />
+                      <NumberFieldDecrement aria-label={gt`Fewer sandboxes`} />
                       <NumberFieldInput />
-                      <NumberFieldIncrement aria-label={gt("More sandboxes")} />
+                      <NumberFieldIncrement aria-label={gt`More sandboxes`} />
                     </NumberFieldGroup>
                   </NumberField>
                 }
@@ -243,13 +241,11 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
 
               {TrevizeSpaces.spaceHasMembers(space) ? (
                 <Row
-                  label={gt("Who can see it")}
+                  label={gt`Who can see it`}
                   description={
                     canManage
-                      ? gt(
-                          "Workspace members outside the space can't see or join it when it's members only.",
-                        )
-                      : gt("Only owners can change who sees the space.")
+                      ? gt`Workspace members outside the space can't see or join it when it's members only.`
+                      : gt`Only owners can change who sees the space.`
                   }
                   control={
                     <SpaceVisibilityToggle

@@ -79,9 +79,9 @@ function DesktopUnavailableScreen({ onClose }: { readonly onClose: () => void })
       style={{ paddingTop: contentTopInset, paddingBottom: insets.bottom }}
     >
       <SheetHeader
-        title={gt("Desktop", { $context: "screen title" })}
+        title={gt({ context: "screen title" })`Desktop`}
         onClose={onClose}
-        accessibilityLabel={gt("Close desktop")}
+        accessibilityLabel={gt`Close desktop`}
       />
     </View>
   );
@@ -205,12 +205,12 @@ function DesktopPreviewScreen({
       }}
     >
       <View className="flex-row items-center justify-between gap-2 px-3 py-2">
-        <ControlPill icon="xmark" accessibilityLabel={gt("Close desktop")} onPress={onClose} />
+        <ControlPill icon="xmark" accessibilityLabel={gt`Close desktop`} onPress={onClose} />
         <View className="flex-row items-center gap-2">
           {state.phase === "ready" ? (
             <ControlPill
               variant={controlling ? "primary" : "pill"}
-              label={controlling ? gt("Stop controlling") : gt("Take control")}
+              label={controlling ? gt`Stop controlling` : gt`Take control`}
               onPress={() =>
                 setControllingKey((current) => (current === requestKey ? null : requestKey))
               }
@@ -218,7 +218,7 @@ function DesktopPreviewScreen({
           ) : null}
           <ControlPill
             icon="arrow.clockwise"
-            accessibilityLabel={gt("Reconnect")}
+            accessibilityLabel={gt`Reconnect`}
             disabled={state.phase === "preparing"}
             onPress={handleReconnect}
           />
@@ -288,9 +288,9 @@ function DesktopPreviewScreen({
             <View className="w-full max-w-md">
               <EmptyState
                 variant="plain"
-                title={gt("Desktop unavailable")}
+                title={gt`Desktop unavailable`}
                 detail={state.message}
-                actionLabel={gt("Reconnect")}
+                actionLabel={gt`Reconnect`}
                 onAction={handleReconnect}
               />
             </View>

@@ -198,7 +198,7 @@ export function SpacesSidebarSection() {
   );
   if (!available) return null;
   return (
-    <section aria-label={gt("Spaces")} className="mb-2">
+    <section aria-label={gt`Spaces`} className="mb-2">
       <div className="flex items-center gap-1">
         <div className="min-w-0 flex-1">
           <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -211,7 +211,7 @@ export function SpacesSidebarSection() {
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("New space")}
+                aria-label={gt`New space`}
                 onClick={openNewSpaceDialog}
               />
             }
@@ -243,7 +243,7 @@ export function SpacesSidebarSection() {
                   {needsYou ? (
                     <span
                       role="img"
-                      aria-label={gt("Needs you")}
+                      aria-label={gt`Needs you`}
                       className="size-1.5 shrink-0 rounded-full bg-warning"
                     />
                   ) : null}

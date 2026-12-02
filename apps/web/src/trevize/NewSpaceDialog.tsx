@@ -135,7 +135,7 @@ function OrchestratorModelField(props: {
   );
   if (activeInstanceId === undefined) return null;
   return (
-    <Field label={gt("Orchestrator")} hint={gt("Agents choose their own model per task.")}>
+    <Field label={gt`Orchestrator`} hint={gt`Agents choose their own model per task.`}>
       <ProviderModelPicker
         environmentId={props.environmentId}
         disabled={props.disabled}
@@ -266,18 +266,18 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
             }}
           >
             <fieldset disabled={saving} className="space-y-5">
-              <Field label={gt("Name")} htmlFor={nameId}>
+              <Field label={gt`Name`} htmlFor={nameId}>
                 <Input
                   id={nameId}
                   autoFocus
-                  placeholder={gt("e.g. Billing revamp")}
+                  placeholder={gt`e.g. Billing revamp`}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
 
               <Field
-                label={gt("Projects")}
+                label={gt`Projects`}
                 hint={
                   pickedPlacement?.status === "not-connected" ? (
                     <>
@@ -289,13 +289,9 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
                       ) : null}
                     </>
                   ) : pickedPlacement?.workspaceName ? (
-                    gt("Runs in the {workspace} workspace, which has these projects connected.", {
-                      workspace: pickedPlacement.workspaceName,
-                    })
+                    gt`Runs in the ${{ workspace: pickedPlacement.workspaceName }} workspace, which has these projects connected.`
                   ) : (
-                    gt(
-                      "Cloned into every environment of the space. Projects without a GitHub remote can't run in the cloud and aren't listed.",
-                    )
+                    gt`Cloned into every environment of the space. Projects without a GitHub remote can't run in the cloud and aren't listed.`
                   )
                 }
               >
@@ -341,7 +337,7 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
               </Field>
 
               <Field
-                label={gt("Instructions")}
+                label={gt`Instructions`}
                 htmlFor={instructionsId}
                 hint={
                   <T>
@@ -351,18 +347,18 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
               >
                 <Textarea
                   id={instructionsId}
-                  placeholder={gt("Conventions, constraints and goals for this space.")}
+                  placeholder={gt`Conventions, constraints and goals for this space.`}
                   value={instructions}
                   onChange={(event) => setInstructions(event.target.value)}
                 />
               </Field>
 
               <Field
-                label={gt("Who can see it")}
+                label={gt`Who can see it`}
                 hint={
                   visibility === "private"
-                    ? gt("Only you at first. Add people from the space's Members panel.")
-                    : gt("Everyone in the workspace can open it and work in it.")
+                    ? gt`Only you at first. Add people from the space's Members panel.`
+                    : gt`Everyone in the workspace can open it and work in it.`
                 }
               >
                 <SpaceVisibilityToggle
@@ -374,8 +370,8 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field
-                  label={gt("Max parallel sandboxes")}
-                  hint={gt("1–32. Idle sandboxes sleep after 30 minutes.")}
+                  label={gt`Max parallel sandboxes`}
+                  hint={gt`1–32. Idle sandboxes sleep after 30 minutes.`}
                 >
                   <NumberField
                     min={1}
@@ -389,12 +385,12 @@ function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
                         ),
                       )
                     }
-                    aria-label={gt("Max parallel sandboxes")}
+                    aria-label={gt`Max parallel sandboxes`}
                   >
                     <NumberFieldGroup>
-                      <NumberFieldDecrement aria-label={gt("Fewer sandboxes")} />
+                      <NumberFieldDecrement aria-label={gt`Fewer sandboxes`} />
                       <NumberFieldInput />
-                      <NumberFieldIncrement aria-label={gt("More sandboxes")} />
+                      <NumberFieldIncrement aria-label={gt`More sandboxes`} />
                     </NumberFieldGroup>
                   </NumberField>
                 </Field>

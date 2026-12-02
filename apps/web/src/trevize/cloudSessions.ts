@@ -180,7 +180,7 @@ export function useLaunchCloudSession() {
             description: TrevizeSync.cloudSessionTitle(displayPrompt),
             timeout: 20_000,
             actionProps: {
-              children: m(msg("Open", { $context: "verb, opens the cloud session" })),
+              children: m(msg({ context: "verb, opens the cloud session" })`Open`),
               onClick: () => {
                 toastManager.close(toastId);
                 void open();
@@ -253,7 +253,7 @@ export function useArchiveCloudSession() {
     const confirmed = await readLocalApi()?.dialogs.confirm(
       [
         title
-          ? m(msg('Archive cloud session "{title}"?', { title }))
+          ? m(msg`Archive cloud session "${{ title }}"?`)
           : m(msg("Archive this cloud session?")),
         m(msg("Its sandbox stops and is removed. Push anything you want to keep first.")),
       ].join("\n"),
