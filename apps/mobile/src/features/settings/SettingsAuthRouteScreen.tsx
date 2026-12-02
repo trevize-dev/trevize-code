@@ -31,7 +31,7 @@ function ConfiguredSettingsAuthRouteScreen() {
       <T3ConnectProfilePage />
       <View className="border-t border-clerk-border px-6 py-4">
         <Button
-          label={gt("Sign out of Trevize")}
+          label={gt`Sign out of Trevize`}
           tone="danger"
           fullWidth
           onPress={() => {
@@ -60,7 +60,7 @@ function TrevizeSignIn() {
     setError(null);
     const started = await startDeviceSignIn();
     if (started._tag !== "Success") {
-      setError(gt("Could not reach Trevize. Check your connection and try again."));
+      setError(gt`Could not reach Trevize. Check your connection and try again.`);
       return;
     }
     const signIn = started.value;
@@ -72,7 +72,7 @@ function TrevizeSignIn() {
     if (controller.signal.aborted) return;
     setPending(null);
     if (completed._tag === "Success") trevizeAccountSource.refresh();
-    else setError(gt("Sign-in did not finish. Try again."));
+    else setError(gt`Sign-in did not finish. Try again.`);
   };
 
   return (
@@ -92,12 +92,12 @@ function TrevizeSignIn() {
             {pending.userCode}
           </Text>
           <Button
-            label={gt("Open Trevize")}
+            label={gt`Open Trevize`}
             fullWidth
             onPress={() => void Linking.openURL(pending.verificationUrl).catch(() => undefined)}
           />
           <Button
-            label={gt("Cancel")}
+            label={gt`Cancel`}
             tone="text"
             fullWidth
             onPress={() => {
@@ -107,7 +107,7 @@ function TrevizeSignIn() {
           />
         </>
       ) : (
-        <Button label={gt("Sign in")} tone="primary" fullWidth onPress={() => void begin()} />
+        <Button label={gt`Sign in`} tone="primary" fullWidth onPress={() => void begin()} />
       )}
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
     </View>

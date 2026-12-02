@@ -7,13 +7,11 @@ import type { CloudPlacement } from "../trevize/cloudSessions";
 export function CloudItemContent({ placement }: { placement: CloudPlacement }) {
   const gt = useGT();
   const detail =
-    placement.status === "not-connected" ? gt("Connect repository") : placement.workspaceName;
+    placement.status === "not-connected" ? gt`Connect repository` : placement.workspaceName;
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <CloudIcon className="size-3" />
-      <span className="min-w-0 truncate">
-        {detail ? gt("Cloud · {detail}", { detail }) : gt("Cloud")}
-      </span>
+      <span className="min-w-0 truncate">{detail ? gt`Cloud · ${{ detail }}` : gt`Cloud`}</span>
     </span>
   );
 }

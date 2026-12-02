@@ -127,8 +127,8 @@ export function RightPanelSurfaceContent(props: {
     return (
       <SurfaceUnavailable
         icon={<FolderLockIcon />}
-        title={gt("Files aren't available")}
-        description={gt("This connection can't read files or diffs in this environment.")}
+        title={gt`Files aren't available`}
+        description={gt`This connection can't read files or diffs in this environment.`}
       />
     );
   }
@@ -136,8 +136,8 @@ export function RightPanelSurfaceContent(props: {
     return (
       <SurfaceUnavailable
         icon={<SquareTerminalIcon />}
-        title={gt("Terminals aren't available")}
-        description={gt("This connection can't open or watch terminals in this environment.")}
+        title={gt`Terminals aren't available`}
+        description={gt`This connection can't open or watch terminals in this environment.`}
       />
     );
   }
@@ -182,8 +182,8 @@ export function RightPanelSurfaceContent(props: {
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
-            title={gt("Pull requests unavailable")}
-            error={gt("Update this environment's T3 Code server to browse pull requests.")}
+            title={gt`Pull requests unavailable`}
+            error={gt`Update this environment's T3 Code server to browse pull requests.`}
           />
         );
       }
@@ -240,8 +240,8 @@ export function RightPanelSurfaceContent(props: {
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's T3 Code server to browse issues.")}
+            title={gt`Issues unavailable`}
+            error={gt`Update this environment's T3 Code server to browse issues.`}
           />
         );
       }
@@ -316,8 +316,8 @@ export function RightPanelSurfaceContent(props: {
         return (
           <SurfaceUnavailable
             icon={<MonitorIcon />}
-            title={gt("Desktop isn't available")}
-            description={gt("This connection can't open the remote desktop in this environment.")}
+            title={gt`Desktop isn't available`}
+            description={gt`This connection can't open the remote desktop in this environment.`}
           />
         );
       }
@@ -325,8 +325,8 @@ export function RightPanelSurfaceContent(props: {
         return (
           <SurfaceUnavailable
             icon={<MonitorIcon />}
-            title={gt("Desktop isn't available")}
-            description={gt("Remote desktop isn't configured on this environment.")}
+            title={gt`Desktop isn't available`}
+            description={gt`Remote desktop isn't configured on this environment.`}
           />
         );
       }

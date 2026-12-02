@@ -74,8 +74,8 @@ export function useTrevizeStartBannerItem(input: {
         variant: "default",
         group: "environment",
         icon: <MoonIcon />,
-        title: gt("Sandbox is asleep"),
-        description: gt("It stopped after a while without activity."),
+        title: gt`Sandbox is asleep`,
+        description: gt`It stopped after a while without activity.`,
         actions: (
           <>
             <Button size="xs" variant="ghost" onClick={wakeNow}>
@@ -91,7 +91,7 @@ export function useTrevizeStartBannerItem(input: {
         variant: "error",
         group: "environment",
         icon: <CloudAlertIcon />,
-        title: gt("Sandbox failed to start"),
+        title: gt`Sandbox failed to start`,
         description: notice.error ?? undefined,
         actions: (
           <>
@@ -109,12 +109,8 @@ export function useTrevizeStartBannerItem(input: {
         variant: notice.recovering ? "warning" : "info",
         group: "environment",
         icon: notice.recovering ? <LifeBuoyIcon /> : <Spinner />,
-        title: notice.recovering ? gt("Rebuilding the sandbox") : gt("Waking the sandbox"),
-        description: gt("Step {current} of {total}: {step}", {
-          current: notice.stepNumber,
-          total: TREVIZE_START_STEPS.length,
-          step: stepText,
-        }),
+        title: notice.recovering ? gt`Rebuilding the sandbox` : gt`Waking the sandbox`,
+        description: gt`Step ${{ current: notice.stepNumber }} of ${{ total: TREVIZE_START_STEPS.length }}: ${{ step: stepText }}`,
         children: (
           <>
             <TrevizeStartSteps stepNumber={notice.stepNumber} recovering={notice.recovering} />
@@ -149,12 +145,12 @@ function startStepText(
 ): string {
   switch (step) {
     case "sandbox":
-      return notice.replacingSandbox ? gt("Creating a new sandbox") : gt("Starting the sandbox");
+      return notice.replacingSandbox ? gt`Creating a new sandbox` : gt`Starting the sandbox`;
     case "network":
-      return gt("Securing network access");
+      return gt`Securing network access`;
     case "repositories":
-      return notice.recovering ? gt("Restoring pushed branches") : gt("Checking out repositories");
+      return notice.recovering ? gt`Restoring pushed branches` : gt`Checking out repositories`;
     case "runtime":
-      return gt("Starting Trevize Code");
+      return gt`Starting Trevize Code`;
   }
 }

@@ -102,7 +102,7 @@ export function SpacePanel(props: {
 
       {space && TrevizeSpaces.spaceHasMembers(space) ? <SpaceMembers space={space} /> : null}
 
-      <section aria-label={gt("Tasks")} className="space-y-2">
+      <section aria-label={gt`Tasks`} className="space-y-2">
         <h3 className="text-xs font-medium text-muted-foreground">
           <T>Tasks</T>
         </h3>
@@ -125,11 +125,11 @@ export function SpacePanel(props: {
                   )}
                 >
                   {step.status === "completed" ? (
-                    <CheckIcon aria-label={gt("Completed", { $context: "task status" })} />
+                    <CheckIcon aria-label={gt({ context: "task status" })`Completed`} />
                   ) : step.status === "running" ? (
-                    <CircleDotIcon aria-label={gt("Running", { $context: "task status" })} />
+                    <CircleDotIcon aria-label={gt({ context: "task status" })`Running`} />
                   ) : (
-                    <CircleIcon aria-label={gt("Pending", { $context: "task status" })} />
+                    <CircleIcon aria-label={gt({ context: "task status" })`Pending`} />
                   )}
                 </span>
                 <span
@@ -148,10 +148,7 @@ export function SpacePanel(props: {
 
       {space && !TrevizeSpaces.canOperateSpace(space) ? (
         // Viewer pairings can't read files, so the listing would only fail.
-        <section
-          aria-label={gt("Files in {path}", { path: SPACE_SHARED_ROOT })}
-          className="space-y-2"
-        >
+        <section aria-label={gt`Files in ${{ path: SPACE_SHARED_ROOT }}`} className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">
             <T>
               Files in <Var>{SPACE_SHARED_ROOT}</Var>
@@ -188,7 +185,7 @@ function SpaceMembers({ space }: { readonly space: Space }) {
   const self = TrevizeSpaces.selfSpaceMember(members, userId);
   const canLeave = TrevizeSpaces.canLeaveSpace(space, members, userId);
   return (
-    <section aria-label={gt("Members")} className="space-y-2">
+    <section aria-label={gt`Members`} className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">
           <T>Members</T>
@@ -213,7 +210,7 @@ function SpaceMembers({ space }: { readonly space: Space }) {
               <SpaceMemberAvatar member={member} />
               <span className="min-w-0 flex-1 truncate">
                 {TrevizeSpaces.isSelfSpaceMember(member, userId)
-                  ? gt("{name} (you)", { name: TrevizeSpaces.spaceMemberLabel(member) })
+                  ? gt`${{ name: TrevizeSpaces.spaceMemberLabel(member) }} (you)`
                   : TrevizeSpaces.spaceMemberLabel(member)}
               </span>
               <SpaceRoleBadge role={member.role} />
@@ -225,7 +222,7 @@ function SpaceMembers({ space }: { readonly space: Space }) {
         <div className="flex items-center gap-1">
           {hidden > 0 ? (
             <Button size="xs" variant="ghost-muted" onClick={() => openSpaceMembers(space.id)}>
-              {gt("{count} more", { count: hidden })}
+              {gt`${{ count: hidden }} more`}
             </Button>
           ) : null}
           {canLeave && self !== null ? (
@@ -269,7 +266,7 @@ function SharedFiles(props: {
   const gt = useGT();
 
   return (
-    <section aria-label={gt("Files in {path}", { path: SPACE_SHARED_ROOT })} className="space-y-2">
+    <section aria-label={gt`Files in ${{ path: SPACE_SHARED_ROOT }}`} className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">
           <T>
@@ -279,7 +276,7 @@ function SharedFiles(props: {
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={gt("Refresh files")}
+          aria-label={gt`Refresh files`}
           disabled={isPending}
           onClick={refresh}
         >

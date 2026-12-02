@@ -249,7 +249,7 @@ export function DesktopPanel(props: {
                 ref={iframeRef}
                 key={state.connectionKey}
                 src={state.url}
-                title={gt("Remote desktop")}
+                title={gt`Remote desktop`}
                 tabIndex={controlling ? 0 : -1}
                 allow="clipboard-read; clipboard-write; fullscreen"
                 referrerPolicy="no-referrer"

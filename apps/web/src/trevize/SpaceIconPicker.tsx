@@ -1,7 +1,7 @@
 import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import { BanIcon, PlusIcon } from "lucide-react";
 import { DynamicIcon } from "lucide-react/dynamic";
-import { T, useGT, useMessages } from "gt-react";
+import { type Msg, T, useGT, useMessages } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -48,9 +48,9 @@ function CustomColorPanel(props: {
   };
   return (
     <div className="grid gap-3">
-      <ColorSaturationValuePlane label={gt("Space color")} value={hsv} onChange={commit} />
+      <ColorSaturationValuePlane label={gt`Space color`} value={hsv} onChange={commit} />
       <ColorHueSlider
-        label={gt("Space color hue")}
+        label={gt`Space color hue`}
         value={hsv.h}
         onChange={(h) => commit({ ...hsv, h })}
       />
@@ -59,7 +59,7 @@ function CustomColorPanel(props: {
         size="compact"
         font="mono"
         spellCheck={false}
-        aria-label={gt("Custom hex color")}
+        aria-label={gt`Custom hex color`}
         value={hexDraft ?? hsvToHex(hsv.h, hsv.s, hsv.v)}
         onChange={(event) => {
           const next = event.currentTarget.value;
@@ -113,7 +113,7 @@ export function SpaceIconPicker(props: {
             size="icon"
             variant="outline"
             disabled={props.disabled}
-            aria-label={gt("Change icon and color")}
+            aria-label={gt`Change icon and color`}
           />
         }
       >
@@ -122,7 +122,7 @@ export function SpaceIconPicker(props: {
       <PopoverPopup align="start" padding="compact" width="md">
         <div className="grid gap-3">
           <ToggleGroup
-            aria-label={gt("Icon type")}
+            aria-label={gt`Icon type`}
             variant="segmented"
             value={[mode]}
             onValueChange={(next) => {
@@ -144,8 +144,8 @@ export function SpaceIconPicker(props: {
                 autoFocus
                 size="sm"
                 type="search"
-                placeholder={gt("Search icons")}
-                aria-label={gt("Search icons")}
+                placeholder={gt`Search icons`}
+                aria-label={gt`Search icons`}
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
               />
@@ -177,8 +177,8 @@ export function SpaceIconPicker(props: {
               <Input
                 autoFocus
                 size="sm"
-                placeholder={gt("Type or paste any emoji")}
-                aria-label={gt("Custom emoji")}
+                placeholder={gt`Type or paste any emoji`}
+                aria-label={gt`Custom emoji`}
                 onChange={(event) => {
                   const emoji = firstEmoji(event.currentTarget.value);
                   if (emoji) onChange({ ...value, icon: emoji });
@@ -206,12 +206,12 @@ export function SpaceIconPicker(props: {
           <div className="grid gap-2 border-t border-border pt-3">
             <div
               role="group"
-              aria-label={gt("Color")}
+              aria-label={gt`Color`}
               className="grid grid-cols-10 justify-items-center gap-y-1.5"
             >
               <button
                 type="button"
-                aria-label={gt("Default color")}
+                aria-label={gt`Default color`}
                 aria-pressed={value.color === null}
                 className={SWATCH_CLASS}
                 onClick={() => {
@@ -234,7 +234,7 @@ export function SpaceIconPicker(props: {
               ))}
               <button
                 type="button"
-                aria-label={gt("Custom color")}
+                aria-label={gt`Custom color`}
                 aria-pressed={customColor !== null}
                 aria-expanded={customOpen}
                 className={SWATCH_CLASS}
@@ -287,7 +287,7 @@ export function SpaceIconPicker(props: {
 }
 
 function ColorSwatch(props: {
-  readonly option: { readonly value: string; readonly label: string };
+  readonly option: { readonly value: string; readonly label: string | Msg };
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {

@@ -1,6 +1,6 @@
 import type { TrevizeSync } from "@t3tools/client-runtime/trevize";
 import type { WorktreeSetupStage } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -27,14 +27,9 @@ function phaseLabel(
       // Trevize reports booting and cloning as one step.
       return launch.branch
         ? resolve(
-            msg("Setting up sandbox, checking out {repository} ({branch})", {
-              repository: launch.repository,
-              branch: launch.branch,
-            }),
+            msg`Setting up sandbox, checking out ${{ repository: launch.repository }} (${{ branch: launch.branch }})`,
           )
-        : resolve(
-            msg("Setting up sandbox, checking out {repository}", { repository: launch.repository }),
-          );
+        : resolve(msg`Setting up sandbox, checking out ${{ repository: launch.repository }}`);
     case "starting-agent":
       return resolve(msg("Starting agent"));
   }
@@ -85,17 +80,20 @@ export function CloudLaunchCard({ launch }: { launch: CloudLaunch }) {
   const gt = useGT();
   const queued = launch.messages.length - 1;
   return (
-    <section aria-label={gt("Starting cloud session")} className="chat-content-lane">
+    <section aria-label={gt`Starting cloud session`} className="chat-content-lane">
       {PHASES.map((phase) => (
         <PhaseRow key={phase} phase={phase} launch={launch} />
       ))}
       <p className="mt-1 ml-8 text-xs text-muted-foreground">
         {queued > 0
-          ? gt(
-              "{count, plural, one {{count} message queued until the agent starts.} other {{count} messages queued until the agent starts.}}",
+          ? gt`${plural(
               { count: queued },
-            )
-          : gt("A cold start can take a few minutes. Messages you send now are queued.")}
+              {
+                one: part`${{ count: queued }} message queued until the agent starts.`,
+                other: part`${{ count: queued }} messages queued until the agent starts.`,
+              },
+            )}`
+          : gt`A cold start can take a few minutes. Messages you send now are queued.`}
       </p>
     </section>
   );

@@ -80,7 +80,7 @@ export function TrevizeAgentUpdateRow(props: {
         event.stopPropagation();
         openThread(update.thread);
       }}
-      aria-label={gt("Open {title}", { title: update.title })}
+      aria-label={gt`Open ${{ title: update.title }}`}
     >
       {update.title}
     </InlineButton>

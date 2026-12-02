@@ -1,8 +1,7 @@
 import type { ComposerContextRecord, OrchestrationMessageContext } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import type { TrevizeEnvironment, TrevizeSpace, TrevizeThread } from "./api.ts";
 
@@ -81,7 +80,7 @@ function httpUrl(value: string | undefined): string | null {
 /** The typed update behind a `trevize-agent` record, or null for any other or malformed record. */
 export function decodeTrevizeAgentRecord(
   record: ComposerContextRecord,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): TrevizeAgentUpdate | null {
   if (record.kind !== TREVIZE_AGENT_CONTEXT_KIND || !("payload" in record)) return null;
   const decoded = decodePayload(record.payload);
@@ -102,8 +101,8 @@ export function decodeTrevizeAgentRecord(
       nonBlank(payload.thread.title) ??
       nonBlank(record.label) ??
       (payload.direction === "to-agent"
-        ? resolve(msg("Orchestrator", { $context: "noun, the agent that coordinates a space" }))
-        : resolve(msg("Agent", { $context: "noun, a coding agent" }))),
+        ? resolve(msg({ context: "noun, the agent that coordinates a space" })`Orchestrator`)
+        : resolve(msg({ context: "noun, a coding agent" })`Agent`)),
     event: payload.event,
     summary: payload.summary.trim(),
     detail: nonBlank(payload.detail),
@@ -116,7 +115,7 @@ export function trevizeAgentUpdateOf(
   message: {
     readonly context?: OrchestrationMessageContext | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): TrevizeAgentUpdate | null {
   for (const record of message.context?.records ?? []) {
     const update = decodeTrevizeAgentRecord(record, resolve);

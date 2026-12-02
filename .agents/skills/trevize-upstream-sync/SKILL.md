@@ -239,3 +239,15 @@ if a pattern changed. Prune entries that no longer apply.
   that stub `useAtomValue` need `useSpaces` mocked, and `reactCompilerCoverage` rejects
   `try`/`finally` in fork components. Run `vp test run --project browser` on new upstream
   browser tests that render fork code before pushing.
+- **upstream/main `8ec6425010` (2026-12-02).** 2,295 upstream commits (pulled in for multi-repo
+  fixes #44399, #46654, #47234), 47 conflicting files (26 code/docs, 20 i18n catalogs, lockfile).
+  Upstream migrated `gt-react`, `gt-react-native`, and `gt-i18n` from call syntax `gt("…", {})` /
+  `$context` to tagged template literals ``gt`…` `` / ``msg({ context })`…` `` and `MFunctionType`
+  to `M`, requiring updates across ~25 fork files and regenerating catalogs (upstream also added
+  Polish `pl.json`). Upstream added `workflow-run` right-panel surface beside `space`/`desktop`,
+  switched tooltips to `SharedTooltipTrigger`/`ThreadHoverCardTrigger`, added `setLabel` to
+  `EnvironmentRegistry`, and added `--github-token` draft preview release lookups that hardcoded
+  `pingdotgg/t3code` (`update.ts`) and `v${version}` (`pinnedRuntime.ts`). `SavedEnvironmentRows.browser.test.tsx`
+  was a new `@clerk/react` mock needing `~/cloud/trevizeAccount`. On macOS, `packages/ssh/src/tunnel.test.ts`
+  `names missing gzip` fails because `bsdtar` uses built-in zlib, and `scripts/build-desktop-artifact.test.ts`
+  needs a non-dotfile `TMPDIR` (e.g. `TMPDIR=/tmp`) so `@electron/asar` unpacks native binaries.

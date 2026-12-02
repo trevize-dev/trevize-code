@@ -12,12 +12,9 @@ export function ConnectCliAuthorizeSurface() {
   return (
     <StandalonePage>
       <StandalonePageHeader
-        context={gt("Browser authorization")}
-        title={gt("Approve the sign-in from your terminal")}
-        description={gt(
-          "{command} signs in with your Trevize account. Run it again and open the link it prints to approve the code.",
-          { command: "`t3 connect`" },
-        )}
+        context={gt`Browser authorization`}
+        title={gt`Approve the sign-in from your terminal`}
+        description={gt`${{ command: "`t3 connect`" }} signs in with your Trevize account. Run it again and open the link it prints to approve the code.`}
       />
     </StandalonePage>
   );
