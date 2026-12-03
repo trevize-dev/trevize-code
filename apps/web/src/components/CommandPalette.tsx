@@ -68,13 +68,11 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
-  CloudIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -88,7 +86,6 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
-  UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -136,10 +133,6 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
-import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
-import { openSpaceMembers } from "../trevize/SpaceMembersDialog";
-import { openSpaceSettings } from "../trevize/SpaceSettingsDialog";
-import { SpaceBadge, openNewSpaceDialog, useSpaces } from "../trevize/Spaces";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -159,14 +152,12 @@ import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
-  useProject,
   useProjects,
   useServerConfigs,
   useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
 import { isShownUnderParent, visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
-import { useCloudSessionRepository } from "../trevize/cloudSessions";
 import {
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
@@ -196,7 +187,6 @@ import {
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { remoteDesktopEnvironment } from "../state/remoteDesktop";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -312,6 +302,7 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useTrevizeCommandPaletteItems } from "../trevize/CommandPaletteTrevizeItems"; // Trevize:
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -515,7 +506,6 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
-  const { available: spacesAvailable, spaces } = useSpaces();
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -708,10 +698,12 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef,
     handleNewThread,
   });
-  const contextualProject = useProject(contextualProjectRef);
-  const contextualCloudRepository = useCloudSessionRepository(
-    contextualProject?.repositoryIdentity,
-  );
+  // Trevize: cloud agent, remote desktop and space actions, placed below.
+  const trevizeItems = useTrevizeCommandPaletteItems({
+    activeThread,
+    contextualProjectRef,
+    handleNewThread,
+  });
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
@@ -877,10 +869,6 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
-  const canOpenActiveThreadDesktop =
-    useAtomValue(
-      remoteDesktopEnvironment.prepare.permissionAtom(activeThread?.environmentId ?? null),
-    ) && activeThreadServerConfig?.environment.capabilities.remoteDesktop === true;
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1512,27 +1500,7 @@ function OpenCommandPaletteDialog(props: {
         },
       });
     }
-
-    if (contextualProjectRef !== null && contextualProject && contextualCloudRepository !== null) {
-      actionItems.push({
-        kind: "action",
-        value: "action:new-cloud-agent",
-        searchTerms: ["new cloud agent", "cloud", "sandbox", "remote", "trevize", "agent"],
-        title: (
-          <T>
-            New cloud agent in{" "}
-            <span className="font-semibold">
-              <Var>{contextualProject.title}</Var>
-            </span>
-          </T>
-        ),
-        icon: <CloudIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          // A cloud draft runs in a fresh sandbox, never in a local worktree.
-          await handleNewThread(contextualProjectRef, { envMode: "cloud", worktreePath: null });
-        },
-      });
-    }
+    if (trevizeItems.newCloudAgent) actionItems.push(trevizeItems.newCloudAgent); // Trevize:
 
     actionItems.push({
       kind: "submenu",
@@ -1597,21 +1565,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null && canOpenActiveThreadDesktop) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:open-desktop",
-      searchTerms: ["desktop", "remote desktop", "screen", "gui", "x11"],
-      title: gt`Open desktop`,
-      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: "desktop.toggle",
-      run: async () => {
-        useRightPanelStore.getState().open(threadRef, "desktop");
-      },
-    });
-  }
-
+  if (trevizeItems.openDesktop) actionItems.push(trevizeItems.openDesktop); // Trevize:
   if (portForwardItem) actionItems.push(portForwardItem);
 
   const promptLinkTarget = paletteRouteTarget
@@ -1884,100 +1838,7 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-
-  if (spacesAvailable) {
-    if (spaces.length > 0) {
-      actionItems.push({
-        kind: "submenu",
-        value: "action:open-space",
-        searchTerms: ["space", "spaces", "orchestrator", "trevize", "open space"],
-        title: gt`Open space`,
-        icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
-        addonIcon: <LayoutGridIcon className={ADDON_ICON_CLASS} />,
-        groups: [
-          {
-            value: "spaces",
-            label: gt`Spaces`,
-            items: spaces.map((space) => ({
-              kind: "action",
-              value: `space:${space.id}`,
-              title: space.name,
-              timestamp: space.updatedAt,
-              searchTerms: [space.name, "space"],
-              icon: <SpaceBadge space={space} />,
-              run: async () => {
-                await navigate({ to: "/spaces/$spaceId", params: { spaceId: space.id } });
-              },
-            })),
-          },
-        ],
-      });
-    }
-    const editableSpaces = spaces.filter(TrevizeSpaces.canOperateSpace);
-    if (editableSpaces.length > 0) {
-      actionItems.push({
-        kind: "submenu",
-        value: "action:space-settings",
-        searchTerms: ["space settings", "rename space", "space icon", "space color", "space"],
-        title: gt`Space settings`,
-        icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
-        addonIcon: <SettingsIcon className={ADDON_ICON_CLASS} />,
-        groups: [
-          {
-            value: "space-settings",
-            label: gt`Spaces`,
-            items: editableSpaces.map((space) => ({
-              kind: "action",
-              value: `space-settings:${space.id}`,
-              title: space.name,
-              searchTerms: [space.name, "space settings"],
-              icon: <SpaceBadge space={space} />,
-              run: async () => {
-                openSpaceSettings(space.id);
-              },
-            })),
-          },
-        ],
-      });
-    }
-    const memberSpaces = spaces.filter(TrevizeSpaces.spaceHasMembers);
-    if (memberSpaces.length > 0) {
-      actionItems.push({
-        kind: "submenu",
-        value: "action:space-members",
-        searchTerms: ["space members", "invite", "share space", "leave space", "space"],
-        title: gt`Space members`,
-        icon: <UsersIcon className={ITEM_ICON_CLASS} />,
-        addonIcon: <UsersIcon className={ADDON_ICON_CLASS} />,
-        groups: [
-          {
-            value: "space-members",
-            label: gt`Spaces`,
-            items: memberSpaces.map((space) => ({
-              kind: "action",
-              value: `space-members:${space.id}`,
-              title: space.name,
-              searchTerms: [space.name, "space members"],
-              icon: <SpaceBadge space={space} />,
-              run: async () => {
-                openSpaceMembers(space.id);
-              },
-            })),
-          },
-        ],
-      });
-    }
-    actionItems.push({
-      kind: "action",
-      value: "action:new-space",
-      searchTerms: ["new space", "create space", "space", "orchestrator", "trevize"],
-      title: gt`New space`,
-      icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openNewSpaceDialog();
-      },
-    });
-  }
+  actionItems.push(...trevizeItems.spaces); // Trevize:
 
   if (
     environments.some(
