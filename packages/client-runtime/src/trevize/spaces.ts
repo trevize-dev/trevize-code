@@ -1,4 +1,4 @@
-import type { EnvironmentId, RepositoryIdentity } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
@@ -330,21 +330,7 @@ export function spaceSettingsPatch(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-/**
- * The `owner/repo` slug Trevize clones a project from, or null when the
- * project has no GitHub remote. A fork's own remote wins over its upstream,
- * since that is where agents push.
- */
-export function githubRepositorySlug(
-  identity: RepositoryIdentity | null | undefined,
-): string | null {
-  if (!identity) return null;
-  const key = identity.origin?.canonicalKey ?? identity.canonicalKey;
-  // Canonical keys are `host/owner/repo`, lowercased.
-  const [host, owner, repo, ...rest] = key.split("/").filter(Boolean);
-  if (host !== "github.com" || !owner || !repo || rest.length > 0) return null;
-  return `${owner}/${repo}`;
-}
+export { githubRepositorySlug } from "./api.ts";
 
 /** The default workspace for cloud work: the one picked in settings when it has spaces, else the first that does. */
 export function defaultSpaceWorkspaceId(

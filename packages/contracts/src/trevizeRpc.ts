@@ -4,11 +4,20 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
-import { AuthTerminalOperateScope, EnvironmentAuthorizationError } from "./auth.ts";
+import {
+  AuthAccessWriteScope,
+  AuthTerminalOperateScope,
+  EnvironmentAuthorizationError,
+} from "./auth.ts";
 import { RemoteDesktopError, RemoteDesktopPrepareResult } from "./remoteDesktop.ts";
+import {
+  TrevizeServerCredentialError,
+  TrevizeSetServerCredentialInput,
+} from "./trevizeSandboxes.ts";
 
 export const TREVIZE_WS_METHODS = {
   desktopPrepare: "desktop.prepare",
+  trevizeSetServerCredential: "trevize.setServerCredential",
 } as const;
 
 const WsDesktopPrepareRpc = Rpc.make(TREVIZE_WS_METHODS.desktopPrepare, {
@@ -17,10 +26,18 @@ const WsDesktopPrepareRpc = Rpc.make(TREVIZE_WS_METHODS.desktopPrepare, {
   error: Schema.Union([RemoteDesktopError, EnvironmentAuthorizationError]),
 });
 
-export const TrevizeRpcGroup = RpcGroup.make(WsDesktopPrepareRpc);
+const WsTrevizeSetServerCredentialRpc = Rpc.make(TREVIZE_WS_METHODS.trevizeSetServerCredential, {
+  payload: TrevizeSetServerCredentialInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([TrevizeServerCredentialError, EnvironmentAuthorizationError]),
+});
+
+export const TrevizeRpcGroup = RpcGroup.make(WsDesktopPrepareRpc, WsTrevizeSetServerCredentialRpc);
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const TREVIZE_CLIENT_GUARDED_RPC_SCOPES = {
   // Preparing a remote desktop enables interactive desktop access, like a terminal.
   [TREVIZE_WS_METHODS.desktopPrepare]: AuthTerminalOperateScope,
+  // Lets every agent here start Trevize sandboxes and link them: Settings' bar, like a link.
+  [TREVIZE_WS_METHODS.trevizeSetServerCredential]: AuthAccessWriteScope,
 } as const;

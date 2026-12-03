@@ -95,6 +95,9 @@ import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import * as TrevizeHandlers from "./toolkits/trevize/handlers.ts";
+import { TrevizeToolkit } from "./toolkits/trevize/tools.ts";
+import * as TrevizeSandboxes from "../trevize/TrevizeSandboxes.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
   PreviewSnapshotTool,
@@ -1542,6 +1545,10 @@ export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
+const layerTrevizeToolkit = toolkitRegistration(TrevizeToolkit, TrevizeHandlers.layer).pipe(
+  Layer.provide(TrevizeSandboxes.layer),
+);
+
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
@@ -1653,6 +1660,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerTrevizeToolkit,
 );
 
 const enabledWhenFallbackClient = {

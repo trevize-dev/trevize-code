@@ -515,6 +515,10 @@
       "types": "./src/trevizeDistribution.ts",
       "import": "./src/trevizeDistribution.ts"
     },
+    "./trevizeApi": {
+      "types": "./src/trevizeApi.ts",
+      "import": "./src/trevizeApi.ts"
+    },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"
