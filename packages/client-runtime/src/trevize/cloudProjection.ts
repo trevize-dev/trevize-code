@@ -1,0 +1,531 @@
+import {
+  DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_RUNTIME_MODE,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  GitRefName,
+  IsoDateTime,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  OrchestrationV2ThreadStreamItem,
+  PREFERRED_DEFAULT_CODEX_MODELS,
+  PROVIDER_DISPLAY_NAMES,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  SourceControlProviderKind,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ShellThreadStatus,
+  type OrchestrationV2ThreadShell,
+  type RepositoryIdentity,
+  type ServerConfig,
+  type ServerProvider,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type {
+  TrevizeCloudProvider,
+  TrevizeProject,
+  TrevizeRepository,
+  TrevizeThread,
+  TrevizeThreadEventFrame,
+  TrevizeWorkspace,
+} from "./api.ts";
+
+export const TREVIZE_CLOUD_ENVIRONMENT_ID = EnvironmentId.make("trevize-cloud");
+export const TREVIZE_CLOUD_LABEL = "Trevize Cloud";
+const TREVIZE_CLOUD_ROOT = "/trevize";
+
+const DEFAULT_CLOUD_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
+const DEFAULT_CLOUD_MODEL = DEFAULT_MODEL;
+
+export class CloudThreadProtocolMismatchError extends Schema.TaggedError<CloudThreadProtocolMismatchError>()(
+  "CloudThreadProtocolMismatchError",
+  {
+    expectedVersion: Schema.Number,
+    actualVersion: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return `Trevize thread stream uses orchestration protocol v${this.actualVersion}, expected v${this.expectedVersion}.`;
+  }
+}
+
+export class CloudThreadDecodeError extends Schema.TaggedError<CloudThreadDecodeError>()(
+  "CloudThreadDecodeError",
+  {
+    sequence: Schema.Number,
+    message: Schema.String,
+  },
+) {}
+
+function cloudProjectWorkspaceRoot(projectId: string): string {
+  return `${TREVIZE_CLOUD_ROOT}/${projectId}`;
+}
+
+function nowIsoDateTime(): IsoDateTime {
+  return IsoDateTime.make(DateTime.formatIso(DateTime.nowUnsafe()));
+}
+
+function parseGitHubFullName(
+  fullName: string,
+): { readonly owner: string; readonly name: string } | null {
+  const trimmed = fullName.trim().replace(/^\/+|\/+$/g, "");
+  const parts = trimmed.split("/");
+  if (parts.length !== 2) return null;
+  const owner = parts[0]?.trim() ?? "";
+  const name = parts[1]?.trim() ?? "";
+  if (owner.length === 0 || name.length === 0) return null;
+  return { owner, name };
+}
+
+/**
+ * Builds a GitHub `RepositoryIdentity` whose canonical key matches local git
+ * checkouts (`github.com/<owner>/<repo>`), so cloud projects group with local
+ * checkouts of the same repository.
+ */
+export function buildCloudRepositoryIdentity(
+  fullName: string,
+  workspaceRoot: string,
+): RepositoryIdentity | null {
+  const parsed = parseGitHubFullName(fullName);
+  if (parsed === null) return null;
+  const { owner, name } = parsed;
+  const canonicalKey = `github.com/${owner.toLowerCase()}/${name.toLowerCase()}`;
+  const displayName = `${owner}/${name}`;
+  return {
+    canonicalKey: TrimmedNonEmptyString.make(canonicalKey),
+    locator: {
+      source: "git-remote",
+      remoteName: GitRefName.make("origin"),
+      remoteUrl: TrimmedNonEmptyString.make(`https://github.com/${displayName}.git`),
+    },
+    webUrl: TrimmedNonEmptyString.make(`https://github.com/${displayName}`),
+    rootPath: TrimmedNonEmptyString.make(workspaceRoot),
+    displayName: TrimmedNonEmptyString.make(displayName),
+    provider: SourceControlProviderKind.make("github"),
+    owner: TrimmedNonEmptyString.make(owner),
+    name: TrimmedNonEmptyString.make(name),
+  };
+}
+
+function builtInModelsForDriver(
+  driver: ProviderDriverKind,
+  defaultModel: string | null,
+): ReadonlyArray<ServerProviderModel> {
+  const slugs: Array<string> = [];
+  const addSlug = (slug: string | null | undefined) => {
+    const trimmed = slug?.trim();
+    if (trimmed && !slugs.includes(trimmed)) {
+      slugs.push(trimmed);
+    }
+  };
+
+  addSlug(defaultModel);
+  if (driver === "codex") {
+    for (const preferred of PREFERRED_DEFAULT_CODEX_MODELS) {
+      addSlug(preferred);
+    }
+  }
+  addSlug(DEFAULT_MODEL_BY_PROVIDER[driver]);
+
+  const effectiveDefault = defaultModel?.trim() || DEFAULT_MODEL_BY_PROVIDER[driver] || slugs[0];
+  return slugs.map((slug) => ({
+    slug: TrimmedNonEmptyString.make(slug),
+    name: TrimmedNonEmptyString.make(slug),
+    isCustom: false,
+    ...(slug === effectiveDefault ? { isDefault: true } : {}),
+    capabilities: null,
+  }));
+}
+
+function mapCloudProviderModels(
+  driver: ProviderDriverKind,
+  provider: TrevizeCloudProvider,
+): ReadonlyArray<ServerProviderModel> {
+  if (provider.models === null) {
+    return builtInModelsForDriver(driver, provider.defaultModel);
+  }
+  const defaultModel = provider.defaultModel?.trim() || null;
+  const models: Array<ServerProviderModel> = [];
+  const seen = new Set<string>();
+  for (const model of provider.models) {
+    const slug = model.id.trim();
+    const name = model.displayName.trim() || slug;
+    if (slug.length === 0 || seen.has(slug)) continue;
+    seen.add(slug);
+    models.push({
+      slug: TrimmedNonEmptyString.make(slug),
+      name: TrimmedNonEmptyString.make(name),
+      isCustom: false,
+      ...(defaultModel !== null && slug === defaultModel ? { isDefault: true } : {}),
+      capabilities: null,
+    });
+  }
+  if (defaultModel !== null && !seen.has(defaultModel)) {
+    models.unshift({
+      slug: TrimmedNonEmptyString.make(defaultModel),
+      name: TrimmedNonEmptyString.make(defaultModel),
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    });
+  }
+  return models;
+}
+
+/**
+ * Converts Trevize cloud providers into `ServerProvider` entries for the
+ * synthesized `ServerConfig`. Deduplicates by `providerInstanceId`, preferring
+ * an available entry when combining across multiple workspaces.
+ */
+export function mapCloudProvidersToServerProviders(
+  providers: ReadonlyArray<TrevizeCloudProvider>,
+  nowIso: IsoDateTime = nowIsoDateTime(),
+): ReadonlyArray<ServerProvider> {
+  const deduped = new Map<string, TrevizeCloudProvider>();
+  for (const provider of providers) {
+    const id = provider.providerInstanceId.trim();
+    if (id.length === 0) continue;
+    const existing = deduped.get(id);
+    if (existing === undefined || (!existing.available && provider.available)) {
+      deduped.set(id, provider);
+    }
+  }
+
+  const mapped: Array<ServerProvider> = [];
+  for (const provider of deduped.values()) {
+    const driver = ProviderDriverKind.make(provider.driver.trim() || "codex");
+    const instanceId = ProviderInstanceId.make(provider.providerInstanceId.trim());
+    const displayName =
+      provider.displayName.trim() || PROVIDER_DISPLAY_NAMES[driver] || provider.providerInstanceId;
+    const reason = provider.reason?.trim() || undefined;
+    mapped.push({
+      instanceId,
+      driver,
+      displayName: TrimmedNonEmptyString.make(displayName),
+      enabled: true,
+      installed: provider.available,
+      version: null,
+      status: provider.available ? "ready" : "warning",
+      auth: {
+        status: provider.available ? "authenticated" : "unauthenticated",
+      },
+      checkedAt: nowIso,
+      ...(reason ? { message: TrimmedNonEmptyString.make(reason) } : {}),
+      availability: provider.available ? "available" : "unavailable",
+      ...(reason && !provider.available
+        ? { unavailableReason: TrimmedNonEmptyString.make(reason) }
+        : {}),
+      models: mapCloudProviderModels(driver, provider),
+      slashCommands: [],
+      skills: [],
+    });
+  }
+  return mapped;
+}
+
+/**
+ * Synthesizes a `ServerConfig` for the virtual `trevize-cloud` environment.
+ * Leaves terminal, filesystem, VCS, editor, and attachment upload capabilities
+ * absent so those UI affordances stay hidden.
+ */
+export function synthesizeCloudServerConfig(options?: {
+  readonly providers?: ReadonlyArray<TrevizeCloudProvider>;
+  readonly nowIso?: IsoDateTime;
+}): ServerConfig {
+  const nowIso = options?.nowIso ?? nowIsoDateTime();
+  const providers = mapCloudProvidersToServerProviders(options?.providers ?? [], nowIso);
+  return {
+    environment: {
+      environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+      label: TrimmedNonEmptyString.make(TREVIZE_CLOUD_LABEL),
+      platform: {
+        os: "linux",
+        arch: "x64",
+        machine: "cloud",
+      },
+      serverVersion: TrimmedNonEmptyString.make("trevize-cloud"),
+      orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+      capabilities: {
+        repositoryIdentity: true,
+        threadStop: true,
+      },
+    },
+    auth: {
+      policy: "remote-reachable",
+      bootstrapMethods: [],
+      sessionMethods: ["bearer-access-token"],
+      sessionCookieName: TrimmedNonEmptyString.make("trevize_cloud"),
+    },
+    cwd: TrimmedNonEmptyString.make(TREVIZE_CLOUD_ROOT),
+    keybindingsConfigPath: TrimmedNonEmptyString.make(`${TREVIZE_CLOUD_ROOT}/keybindings.json`),
+    keybindings: [],
+    issues: [],
+    providers,
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: TrimmedNonEmptyString.make(`${TREVIZE_CLOUD_ROOT}/logs`),
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+      otlpLogsEnabled: false,
+    },
+    settings: DEFAULT_SERVER_SETTINGS,
+    threadSnapshotPagination: true,
+    serverTime: nowIso,
+  };
+}
+
+function safeIsoDateTime(value: string | null | undefined, fallback: IsoDateTime): IsoDateTime {
+  if (!value) return fallback;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed)
+    ? IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(parsed)))
+    : fallback;
+}
+
+function safeDateTimeUtc(value: string | null | undefined, fallback: DateTime.Utc): DateTime.Utc {
+  if (!value) return fallback;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? DateTime.makeUnsafe(parsed) : fallback;
+}
+
+function resolveProjectFirstRepositoryFullName(
+  project: TrevizeProject,
+  repositoriesById: ReadonlyMap<string, TrevizeRepository>,
+): string | null {
+  const firstRepo = project.repositories[0];
+  if (firstRepo === undefined) return null;
+  const repo = repositoriesById.get(firstRepo.repositoryId);
+  if (repo !== undefined) {
+    return repo.fullName;
+  }
+  return parseGitHubFullName(firstRepo.repositoryId) !== null ? firstRepo.repositoryId : null;
+}
+
+/**
+ * Maps Trevize projects across all workspaces into `OrchestrationProjectShell`
+ * rows. Appends `(<workspaceName>)` to a project's title only when two or more
+ * projects share the same name.
+ */
+export function mapTrevizeProjectsToProjectShells(input: {
+  readonly projects: ReadonlyArray<TrevizeProject>;
+  readonly workspaces: ReadonlyArray<TrevizeWorkspace>;
+  readonly repositoriesById: ReadonlyMap<string, TrevizeRepository>;
+  readonly nowIso?: IsoDateTime;
+}): ReadonlyArray<OrchestrationProjectShell> {
+  const fallbackIso = input.nowIso ?? nowIsoDateTime();
+  const workspaceNameById = new Map(input.workspaces.map((ws) => [ws.id, ws.name.trim()]));
+
+  const nameCounts = new Map<string, number>();
+  for (const project of input.projects) {
+    const normalized = project.name.trim().toLowerCase();
+    nameCounts.set(normalized, (nameCounts.get(normalized) ?? 0) + 1);
+  }
+
+  return input.projects.map((project): OrchestrationProjectShell => {
+    const baseName = project.name.trim() || project.id;
+    const hasNameClash = (nameCounts.get(baseName.toLowerCase()) ?? 0) > 1;
+    const workspaceName = workspaceNameById.get(project.workspaceId);
+    const title =
+      hasNameClash && workspaceName && workspaceName.length > 0
+        ? `${baseName} (${workspaceName})`
+        : baseName;
+
+    const workspaceRoot = cloudProjectWorkspaceRoot(project.id);
+    const firstRepoFullName = resolveProjectFirstRepositoryFullName(
+      project,
+      input.repositoriesById,
+    );
+    const repositoryIdentity =
+      firstRepoFullName !== null
+        ? buildCloudRepositoryIdentity(firstRepoFullName, workspaceRoot)
+        : null;
+
+    const createdAt = safeIsoDateTime(project.createdAt, fallbackIso);
+    const updatedAt = safeIsoDateTime(project.updatedAt, createdAt);
+    const archivedAt = project.archivedAt ? safeIsoDateTime(project.archivedAt, updatedAt) : null;
+
+    return {
+      id: ProjectId.make(project.id),
+      title: TrimmedNonEmptyString.make(title),
+      hasCustomTitle: true,
+      workspaceRoot: TrimmedNonEmptyString.make(workspaceRoot),
+      repositoryIdentity,
+      defaultModelSelection: null,
+      scripts: [],
+      archivedAt,
+      createdAt,
+      updatedAt,
+    };
+  });
+}
+
+function mapTrevizeThreadStatus(thread: TrevizeThread): OrchestrationV2ShellThreadStatus {
+  if (thread.waiting === true) return "waiting";
+  switch (thread.status?.trim().toLowerCase()) {
+    case "dispatching":
+    case "starting":
+      return "starting";
+    case "preparing":
+      return "preparing";
+    case "queued":
+      return "queued";
+    case "running":
+      return "running";
+    case "waiting":
+      return "waiting";
+    case "completed":
+      return "completed";
+    case "interrupted":
+      return "interrupted";
+    case "failed":
+    case "error":
+      return "failed";
+    case "cancelled":
+    case "canceled":
+      return "cancelled";
+    default:
+      return "idle";
+  }
+}
+
+/**
+ * Maps a Trevize thread row into an `OrchestrationV2ThreadShell`. Returns
+ * `null` for legacy threads without a `projectId`, which are skipped.
+ */
+export function mapTrevizeThreadToThreadShell(
+  thread: TrevizeThread,
+  options?: {
+    readonly defaultProviderInstanceId?: ProviderInstanceId;
+    readonly defaultModel?: string;
+    readonly now?: DateTime.Utc;
+  },
+): OrchestrationV2ThreadShell | null {
+  const projectId = thread.projectId?.trim();
+  if (!projectId) return null;
+
+  const fallbackNow = options?.now ?? DateTime.nowUnsafe();
+  const id = ThreadId.make(thread.runtimeThreadId);
+  const providerInstanceId =
+    options?.defaultProviderInstanceId ?? DEFAULT_CLOUD_PROVIDER_INSTANCE_ID;
+  const model = options?.defaultModel ?? DEFAULT_CLOUD_MODEL;
+  const createdAt = safeDateTimeUtc(thread.createdAt, fallbackNow);
+  const updatedAt = safeDateTimeUtc(thread.updatedAt, createdAt);
+  const activeRunId = thread.activeRunId ? RunId.make(thread.activeRunId) : null;
+  const branch = thread.branch?.trim() ? GitRefName.make(thread.branch.trim()) : null;
+  const status = mapTrevizeThreadStatus(thread);
+
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id,
+    projectId: ProjectId.make(projectId),
+    title: thread.title?.trim() ?? "",
+    providerInstanceId,
+    modelSelection: {
+      instanceId: providerInstanceId,
+      model: TrimmedNonEmptyString.make(model),
+    },
+    runtimeMode: DEFAULT_RUNTIME_MODE,
+    interactionMode: "default",
+    branch,
+    worktreePath: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: id,
+    },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: activeRunId,
+    activeRunId,
+    status,
+    lastError: thread.lastError ?? null,
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [providerInstanceId],
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt,
+    updatedAt,
+    archivedAt: thread.archived === true ? updatedAt : null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+  };
+}
+
+/**
+ * Rewrites `projection.thread.projectId` on thread snapshot items (and
+ * `thread.created` events) from the sandbox's internal project id to the
+ * Trevize project id.
+ */
+export function rewriteThreadStreamItemProjectId(
+  item: OrchestrationV2ThreadStreamItem,
+  projectId: ProjectId,
+): OrchestrationV2ThreadStreamItem {
+  if (item.kind === "snapshot") {
+    return {
+      ...item,
+      projection: {
+        ...item.projection,
+        thread: {
+          ...item.projection.thread,
+          projectId,
+        },
+      },
+    };
+  }
+  if (item.kind === "event" && item.event.type === "thread.created") {
+    return {
+      ...item,
+      event: {
+        ...item.event,
+        payload: {
+          ...item.event.payload,
+          projectId,
+        },
+      },
+    };
+  }
+  return item;
+}
+
+const decodeThreadStreamItem = Schema.decodeUnknownEffect(OrchestrationV2ThreadStreamItem);
+
+/**
+ * Validates the SSE frame's `protocolVersion`, decodes the embedded native
+ * `OrchestrationV2ThreadStreamItem` tolerantly, and rewrites its `projectId`
+ * to the Trevize project id.
+ */
+export const decodeCloudThreadStreamItem = Effect.fn(
+  "clientRuntime.trevize.decodeCloudThreadStreamItem",
+)(function* (frame: TrevizeThreadEventFrame, projectId: ProjectId) {
+  if (frame.protocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
+    return yield* new CloudThreadProtocolMismatchError({
+      expectedVersion: ORCHESTRATION_PROTOCOL_VERSION,
+      actualVersion: frame.protocolVersion,
+    });
+  }
+  const decoded = yield* decodeThreadStreamItem(frame.item).pipe(
+    Effect.mapError(
+      (cause) =>
+        new CloudThreadDecodeError({
+          sequence: frame.sequence,
+          message: cause.message,
+        }),
+    ),
+  );
+  return rewriteThreadStreamItemProjectId(decoded, projectId);
+});

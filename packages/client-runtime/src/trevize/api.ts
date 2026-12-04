@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { ThreadId } from "@t3tools/contracts";
 
 /**
@@ -97,8 +98,13 @@ export const TrevizeThread = Schema.Struct({
   environmentId: Schema.String,
   environmentTitle: Schema.optional(Schema.NullOr(Schema.String)),
   environmentStatus: Schema.optional(Schema.NullOr(Schema.String)),
+  environmentVisibility: Schema.optional(Schema.String),
+  environmentKind: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  cloudEnvironmentVersionId: Schema.optional(Schema.NullOr(Schema.String)),
   workspaceId: Schema.optional(Schema.String),
   runtimeThreadId: Schema.String,
+  runtimeProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   sourceKind: Schema.String,
   sourceRef: Schema.optional(Schema.NullOr(Schema.String)),
@@ -109,10 +115,73 @@ export const TrevizeThread = Schema.Struct({
   updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(Schema.NullOr(Schema.String)),
   waiting: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  activeRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  lastError: Schema.optional(Schema.NullOr(Schema.String)),
+  pullRequestUrls: Schema.optional(Schema.Array(Schema.String)),
   pendingRuntimeRequest: Schema.optional(Schema.Unknown),
   archived: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
 export type TrevizeThread = typeof TrevizeThread.Type;
+
+export const TrevizeProjectRepository = Schema.Struct({
+  repositoryId: Schema.String,
+  folder: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type TrevizeProjectRepository = typeof TrevizeProjectRepository.Type;
+
+export const TrevizeProject = Schema.Struct({
+  id: Schema.String,
+  workspaceId: Schema.String,
+  name: Schema.String,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  repositories: Schema.Array(TrevizeProjectRepository),
+  visibility: Schema.optional(Schema.String),
+  cloudEnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
+  createdByUserId: Schema.optional(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type TrevizeProject = typeof TrevizeProject.Type;
+
+export const TrevizeThreadHistoryItem = Schema.Struct({
+  sequence: Schema.Number,
+  kind: Schema.Literals(["snapshot", "event"]),
+  item: Schema.Unknown,
+});
+export type TrevizeThreadHistoryItem = typeof TrevizeThreadHistoryItem.Type;
+
+export const TrevizeThreadHistory = Schema.Struct({
+  protocolVersion: Schema.NullOr(Schema.Number),
+  items: Schema.Array(TrevizeThreadHistoryItem),
+});
+export type TrevizeThreadHistory = typeof TrevizeThreadHistory.Type;
+
+export const TrevizeThreadEventFrame = Schema.Struct({
+  protocolVersion: Schema.Number,
+  sequence: Schema.Number,
+  kind: Schema.Literals(["snapshot", "event"]),
+  item: Schema.Unknown,
+});
+export type TrevizeThreadEventFrame = typeof TrevizeThreadEventFrame.Type;
+
+export const TrevizeCloudProviderModel = Schema.Struct({
+  id: Schema.String,
+  displayName: Schema.String,
+});
+export type TrevizeCloudProviderModel = typeof TrevizeCloudProviderModel.Type;
+
+export const TrevizeCloudProvider = Schema.Struct({
+  providerInstanceId: Schema.String,
+  driver: Schema.String,
+  displayName: Schema.String,
+  available: Schema.Boolean,
+  reason: Schema.NullOr(Schema.String),
+  defaultModel: Schema.NullOr(Schema.String),
+  models: Schema.NullOr(Schema.Array(TrevizeCloudProviderModel)),
+});
+export type TrevizeCloudProvider = typeof TrevizeCloudProvider.Type;
 
 /** A space member's role; owners manage members, viewers only read. */
 export const TrevizeSpaceRole = Schema.Literals(["owner", "member", "viewer"]);
@@ -252,17 +321,33 @@ const SpaceMembersResponse = Schema.Struct({
 const WorkspaceMembersResponse = Schema.Struct({
   members: Schema.Array(TrevizeWorkspaceMember),
 });
+const ProjectsResponse = Schema.Struct({
+  projects: Schema.Array(TrevizeProject),
+});
+const CloudProvidersResponse = Schema.Struct({
+  providers: Schema.Array(TrevizeCloudProvider),
+});
 const RemovedSpaceMember = Schema.Struct({ removed: Schema.Boolean });
+const ErrorBodyData = Schema.Struct({
+  retryAfterSeconds: Schema.optional(Schema.Number),
+  phase: Schema.optional(Schema.NullOr(Schema.String)),
+  recovering: Schema.optional(Schema.Boolean),
+});
 /** Both the public-API auth middleware (`{ error: { message } }`) and oRPC (`{ message }`) shapes. */
 const ErrorBody = Schema.Struct({
   message: Schema.optional(Schema.String),
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
+  data: Schema.optional(ErrorBodyData),
+  retryAfterSeconds: Schema.optional(Schema.Number),
 });
 
 export class TrevizeApiError extends Schema.TaggedError<TrevizeApiError>()("TrevizeApiError", {
   reason: Schema.Literals(["unauthorized", "network", "request", "decode", "timeout", "failed"]),
   message: Schema.String,
   status: Schema.optional(Schema.Number),
+  retryAfterSeconds: Schema.optional(Schema.Number),
+  phase: Schema.optional(Schema.NullOr(Schema.String)),
+  recovering: Schema.optional(Schema.Boolean),
 }) {}
 
 /** No Trevize workspace with environments has all of `repositoryIds` connected. */
@@ -296,14 +381,27 @@ const decodeErrorBody = Schema.decodeUnknownEffect(ErrorBody);
 const failureFromResponse = (response: HttpClientResponse.HttpClientResponse) =>
   response.json.pipe(
     Effect.flatMap(decodeErrorBody),
-    Effect.map((body) => body.error?.message ?? body.message ?? null),
-    Effect.orElseSucceed(() => null),
-    Effect.flatMap((detail) =>
+    Effect.map((body) => ({
+      detail: body.error?.message ?? body.message ?? null,
+      retryAfterSeconds: body.data?.retryAfterSeconds ?? body.retryAfterSeconds,
+      phase: body.data?.phase,
+      recovering: body.data?.recovering,
+    })),
+    Effect.orElseSucceed(() => ({
+      detail: null,
+      retryAfterSeconds: undefined,
+      phase: undefined,
+      recovering: undefined,
+    })),
+    Effect.flatMap(({ detail, retryAfterSeconds, phase, recovering }) =>
       Effect.fail(
         new TrevizeApiError({
           reason: response.status === 401 || response.status === 403 ? "unauthorized" : "request",
           status: response.status,
           message: detail ?? `Trevize answered with HTTP ${response.status}.`,
+          ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+          ...(phase !== undefined ? { phase } : {}),
+          ...(recovering !== undefined ? { recovering } : {}),
         }),
       ),
     ),
@@ -896,3 +994,339 @@ export const listWorkspaceMembers = Effect.fn("clientRuntime.trevize.listWorkspa
     return body.members;
   },
 );
+
+export const listProjects = Effect.fn("clientRuntime.trevize.listProjects")(function* (
+  config: TrevizeApiConfig,
+  workspaceId: string,
+  options?: { readonly includeArchived?: boolean },
+) {
+  let request = HttpClientRequest.get(apiUrl(config, "/projects")).pipe(
+    HttpClientRequest.setUrlParam("workspaceId", workspaceId),
+  );
+  if (options?.includeArchived) {
+    request = request.pipe(HttpClientRequest.setUrlParam("includeArchived", "true"));
+  }
+  const body = yield* execute(config, request, ProjectsResponse);
+  return body.projects;
+});
+
+export interface TrevizeStartCloudThreadInput {
+  readonly workspaceId: string;
+  readonly projectId?: string;
+  readonly repositoryId?: string;
+  readonly prompt: string;
+  readonly providerInstanceId?: string;
+  readonly model?: string;
+  readonly title?: string;
+  readonly branch?: string;
+  readonly visibility?: "private" | "workspace";
+}
+
+export const startCloudThread = Effect.fn("clientRuntime.trevize.startCloudThread")(function* (
+  config: TrevizeApiConfig,
+  input: TrevizeStartCloudThreadInput,
+) {
+  const title = input.title?.trim();
+  const request = HttpClientRequest.post(apiUrl(config, "/threads")).pipe(
+    HttpClientRequest.bodyJsonUnsafe({
+      workspaceId: input.workspaceId,
+      prompt: input.prompt,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.repositoryId ? { repositoryId: input.repositoryId } : {}),
+      ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(title ? { title } : {}),
+      ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.visibility ? { visibility: input.visibility } : {}),
+    }),
+  );
+  return yield* execute(config, request, TrevizeThread);
+});
+
+export const getThreadHistory = Effect.fn("clientRuntime.trevize.getThreadHistory")(function* (
+  config: TrevizeApiConfig,
+  threadId: string,
+  options?: { readonly after?: number },
+) {
+  let request = HttpClientRequest.get(
+    apiUrl(config, `/threads/${encodeURIComponent(threadId)}/history`),
+  );
+  if (options?.after !== undefined) {
+    request = request.pipe(HttpClientRequest.setUrlParam("after", String(options.after)));
+  }
+  return yield* execute(config, request, TrevizeThreadHistory);
+});
+
+export type TrevizeThreadMessageMode = "steer" | "queue";
+
+export interface TrevizeSendThreadMessageInput {
+  readonly prompt: string;
+  readonly mode?: TrevizeThreadMessageMode;
+  readonly commandId?: string;
+}
+
+export const TrevizeSendThreadMessageResult = Schema.Struct({
+  threadId: Schema.String,
+  messageId: Schema.optional(Schema.NullOr(Schema.String)),
+  commandId: Schema.optional(Schema.NullOr(Schema.String)),
+  dispatchMode: Schema.optional(Schema.NullOr(Schema.String)),
+  deliveryIntent: Schema.optional(Schema.NullOr(Schema.String)),
+  activeRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type TrevizeSendThreadMessageResult = typeof TrevizeSendThreadMessageResult.Type;
+
+/** Sends one message attempt without retrying 409; callers handle wake progress and retry with the same `commandId`. */
+export const sendThreadMessageOnce = Effect.fn("clientRuntime.trevize.sendThreadMessageOnce")(
+  function* (config: TrevizeApiConfig, threadId: string, input: TrevizeSendThreadMessageInput) {
+    const request = HttpClientRequest.post(
+      apiUrl(config, `/threads/${encodeURIComponent(threadId)}/messages`),
+    ).pipe(
+      HttpClientRequest.bodyJsonUnsafe({
+        prompt: input.prompt,
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.commandId ? { commandId: input.commandId } : {}),
+      }),
+    );
+    return yield* execute(config, request, TrevizeSendThreadMessageResult);
+  },
+);
+
+export type TrevizeApprovalDecision =
+  | "accept"
+  | "acceptForSession"
+  | "acceptAlways"
+  | "decline"
+  | "cancel";
+
+export interface TrevizeThreadRespondInput {
+  readonly interruptId: string;
+  readonly status: "resolved" | "cancelled";
+  readonly payload?:
+    | { readonly decision: TrevizeApprovalDecision }
+    | Readonly<Record<string, string | ReadonlyArray<string>>>;
+  readonly commandId?: string;
+}
+
+export const TrevizeThreadRespondResult = Schema.Struct({
+  threadId: Schema.String,
+  requestId: Schema.String,
+  outcome: Schema.Literals(["resolved", "cancelled"]),
+  requestKind: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type TrevizeThreadRespondResult = typeof TrevizeThreadRespondResult.Type;
+
+export const respondToThreadOnce = Effect.fn("clientRuntime.trevize.respondToThreadOnce")(
+  function* (config: TrevizeApiConfig, threadId: string, input: TrevizeThreadRespondInput) {
+    const request = HttpClientRequest.post(
+      apiUrl(config, `/threads/${encodeURIComponent(threadId)}/respond`),
+    ).pipe(
+      HttpClientRequest.bodyJsonUnsafe({
+        interruptId: input.interruptId,
+        status: input.status,
+        ...(input.payload !== undefined ? { payload: input.payload } : {}),
+        ...(input.commandId ? { commandId: input.commandId } : {}),
+      }),
+    );
+    return yield* execute(config, request, TrevizeThreadRespondResult);
+  },
+);
+
+export const TrevizeStopThreadResult = Schema.Struct({
+  threadId: Schema.String,
+  interrupted: Schema.Boolean,
+  runId: Schema.optional(Schema.NullOr(Schema.String)),
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  activeRunId: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type TrevizeStopThreadResult = typeof TrevizeStopThreadResult.Type;
+
+export const stopThread = Effect.fn("clientRuntime.trevize.stopThread")(function* (
+  config: TrevizeApiConfig,
+  threadId: string,
+) {
+  const request = HttpClientRequest.post(
+    apiUrl(config, `/threads/${encodeURIComponent(threadId)}/stop`),
+  );
+  return yield* execute(config, request, TrevizeStopThreadResult);
+});
+
+/** Lists cloud providers configured for a workspace; falls back to `[]` when the server returns 404. */
+export const listCloudProviders = Effect.fn("clientRuntime.trevize.listCloudProviders")(function* (
+  config: TrevizeApiConfig,
+  workspaceId: string,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.get(
+      apiUrl(config, `/workspaces/${encodeURIComponent(workspaceId)}/cloud-providers`),
+    ),
+    CloudProvidersResponse,
+  ).pipe(
+    Effect.map((body) => body.providers),
+    Effect.catchIf(
+      (error) => error.status === 404,
+      () => Effect.succeed<ReadonlyArray<TrevizeCloudProvider>>([]),
+    ),
+  );
+});
+
+interface ParsedSseEvent {
+  readonly id: string | null;
+  readonly event: string | null;
+  readonly data: string;
+}
+
+/** Stateful incremental SSE parser for chunked `text/event-stream` responses. */
+function createSseParser() {
+  let buffer = "";
+  let currentId: string | null = null;
+  let currentEvent: string | null = null;
+  let dataLines: Array<string> = [];
+
+  const flushEvent = (): ParsedSseEvent | null => {
+    if (dataLines.length === 0) {
+      currentEvent = null;
+      return null;
+    }
+    const parsed: ParsedSseEvent = {
+      id: currentId,
+      event: currentEvent,
+      data: dataLines.join("\n"),
+    };
+    dataLines = [];
+    currentEvent = null;
+    return parsed;
+  };
+
+  const processLine = (rawLine: string): ParsedSseEvent | null => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line.length === 0) {
+      return flushEvent();
+    }
+    if (line.startsWith(":")) {
+      return null;
+    }
+    const colonIndex = line.indexOf(":");
+    const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
+    let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    if (field === "data") {
+      dataLines.push(value);
+    } else if (field === "id" && !value.includes("\0")) {
+      currentId = value;
+    } else if (field === "event") {
+      currentEvent = value;
+    }
+    return null;
+  };
+
+  return {
+    push(chunk: string): ReadonlyArray<ParsedSseEvent> {
+      buffer += chunk;
+      const emitted: Array<ParsedSseEvent> = [];
+      let newlineIndex = buffer.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        const event = processLine(line);
+        if (event !== null) {
+          emitted.push(event);
+        }
+        newlineIndex = buffer.indexOf("\n");
+      }
+      return emitted;
+    },
+    finish(): ReadonlyArray<ParsedSseEvent> {
+      const emitted: Array<ParsedSseEvent> = [];
+      if (buffer.length > 0) {
+        const event = processLine(buffer);
+        buffer = "";
+        if (event !== null) {
+          emitted.push(event);
+        }
+      }
+      const trailing = flushEvent();
+      if (trailing !== null) {
+        emitted.push(trailing);
+      }
+      return emitted;
+    },
+  };
+}
+
+const decodeThreadEventFrameJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(TrevizeThreadEventFrame),
+);
+
+/**
+ * Streams native thread events from `GET /api/v1/threads/{id}/events` (SSE).
+ * Replays mirrored history first, then live updates; passes `Last-Event-ID` when resuming.
+ */
+export function streamThreadEvents(
+  config: TrevizeApiConfig,
+  threadId: string,
+  options?: { readonly lastEventId?: string | number },
+): Stream.Stream<TrevizeThreadEventFrame, TrevizeApiError, HttpClient.HttpClient> {
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      let request = HttpClientRequest.get(
+        apiUrl(config, `/threads/${encodeURIComponent(threadId)}/events`),
+      ).pipe(
+        HttpClientRequest.bearerToken(config.apiKey.trim()),
+        HttpClientRequest.setHeader("accept", "text/event-stream"),
+      );
+      if (options?.lastEventId !== undefined) {
+        request = request.pipe(
+          HttpClientRequest.setHeader("last-event-id", String(options.lastEventId)),
+        );
+      }
+      const response = yield* client.execute(request).pipe(
+        // Trevize's CORS policy does not allow `traceparent`/`b3`.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.mapError(
+          (cause) =>
+            new TrevizeApiError({
+              reason: "network",
+              message: `Could not reach Trevize: ${cause.message}`,
+            }),
+        ),
+      );
+      if (response.status < 200 || response.status >= 300) {
+        return yield* failureFromResponse(response);
+      }
+      const parser = createSseParser();
+      const textChunks = response.stream.pipe(
+        Stream.decodeText(),
+        Stream.mapError(
+          (cause) =>
+            new TrevizeApiError({
+              reason: "network",
+              message: `Thread event stream failed: ${cause.message}`,
+            }),
+        ),
+      );
+      const parsedEvents = Stream.concat(
+        textChunks.pipe(Stream.flatMap((chunk) => Stream.fromIterable(parser.push(chunk)))),
+        Stream.suspend(() => Stream.fromIterable(parser.finish())),
+      );
+      return parsedEvents.pipe(
+        Stream.mapEffect((sse) =>
+          decodeThreadEventFrameJson(sse.data).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TrevizeApiError({
+                  reason: "decode",
+                  status: response.status,
+                  message: `Unexpected SSE frame from Trevize: ${cause.message}`,
+                }),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+}
