@@ -13,6 +13,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
+  CredentialStore,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -25,6 +26,11 @@ import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/enviro
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
+import {
+  TrevizeApi,
+  TrevizeCloudProjection,
+  loadTrevizeApiKey,
+} from "@t3tools/client-runtime/trevize";
 import {
   AuthStandardClientScopes,
   type DesktopBridge,
@@ -67,6 +73,7 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
+import { readStoredTrevizeSettings } from "../trevize/settingsStore";
 
 let nextObservedRpcRequestId = 0;
 
@@ -706,14 +713,48 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
+// Trevize: register the virtual `trevize-cloud` environment whenever the opt-in
+// cloudAdapter setting is enabled and a Trevize credential is stored.
+const loadTrevizeCloudRegistration = Effect.fn(
+  "web.connectionPlatform.loadTrevizeCloudRegistration",
+)(function* () {
+  const settings = readStoredTrevizeSettings();
+  if (!settings.cloudAdapter) {
+    return Option.none<PlatformConnectionRegistration>();
+  }
+  const apiKey = yield* loadTrevizeApiKey().pipe(Effect.orElseSucceed(() => Option.none<string>()));
+  if (Option.isNone(apiKey) || apiKey.value.trim().length === 0) {
+    return Option.none<PlatformConnectionRegistration>();
+  }
+  const httpBaseUrl = TrevizeApi.normalizeTrevizeBaseUrl(settings.baseUrl);
+  const wsBaseUrl = httpBaseUrl.replace(/^http/i, "ws");
+  const environmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
+  const connectionId = TrevizeCloudProjection.TREVIZE_CLOUD_CONNECTION_ID;
+  const label = TrevizeCloudProjection.TREVIZE_CLOUD_LABEL;
+  return Option.some<PlatformConnectionRegistration>(
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({
+        environmentId,
+        label,
+        connectionId,
+      }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId,
+        label,
+        httpBaseUrl,
+        wsBaseUrl,
+      }),
+      credential: new BearerConnectionCredential({ token: apiKey.value.trim() }),
+    }),
+  );
+});
+
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
-    if (isHostedStaticApp() || isLocalEnvironmentDisabled()) {
-      return PlatformConnectionSource.PlatformConnectionSource.of({
-        registrations: Stream.empty,
-      });
-    }
+    const credentialStore = yield* CredentialStore.ConnectionCredentialStore;
+    const skipLocalDiscovery = isHostedStaticApp() || isLocalEnvironmentDisabled();
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
 
@@ -722,6 +763,17 @@ const layerPlatformConnectionSource = Layer.effect(
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
+
+      const trevizeCloud = yield* loadTrevizeCloudRegistration().pipe(
+        Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore),
+      );
+      if (Option.isSome(trevizeCloud)) {
+        registrations.push(trevizeCloud.value);
+      }
+
+      if (skipLocalDiscovery) {
+        return registrations as ReadonlyArray<PlatformConnectionRegistration>;
+      }
 
       const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
       const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
@@ -906,12 +958,16 @@ const layerRpcRequestObserver = Layer.succeed(
   }),
 );
 
+const layerProvidedPlatformConnectionSource = layerPlatformConnectionSource.pipe(
+  Layer.provide(ConnectionStorage.layer),
+);
+
 type ConnectionPlatformLayerSource =
   | typeof ConnectionStorage.layer
   | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerCapabilities
-  | typeof layerPlatformConnectionSource
+  | typeof layerProvidedPlatformConnectionSource
   | typeof layerEnvironmentOwnedDataCleanup
   | typeof layerRpcRequestObserver;
 
@@ -924,7 +980,7 @@ export const layer: Layer.Layer<
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
-  layerPlatformConnectionSource,
+  layerProvidedPlatformConnectionSource,
   layerEnvironmentOwnedDataCleanup,
   layerRpcRequestObserver,
 );

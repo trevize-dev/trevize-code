@@ -1,9 +1,12 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { HttpClient } from "effect/http";
+import type * as ConnectionCredentialStore from "./credentialStore.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
@@ -72,10 +75,18 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    // Trevize: optional ConnectionDriver decorator for virtual environments (e.g. trevize-cloud).
+    readonly decorateDriver?: (
+      driver: Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>,
+    ) => Effect.Effect<
+      Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>,
+      never,
+      HttpClient.HttpClient | ConnectionCredentialStore.ConnectionCredentialStore
+    >;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
+  const baseLayerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ConnectionResolver.layer,
@@ -84,6 +95,13 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       ),
     ),
   );
+  const layerDriver =
+    options.decorateDriver === undefined
+      ? baseLayerDriver
+      : Layer.effect(
+          ConnectionDriver.ConnectionDriver,
+          Effect.flatMap(ConnectionDriver.ConnectionDriver, options.decorateDriver),
+        ).pipe(Layer.provide(baseLayerDriver));
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(

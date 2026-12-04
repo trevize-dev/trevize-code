@@ -39,6 +39,7 @@ import type {
 } from "./api.ts";
 
 export const TREVIZE_CLOUD_ENVIRONMENT_ID = EnvironmentId.make("trevize-cloud");
+export const TREVIZE_CLOUD_CONNECTION_ID = "trevize:cloud";
 export const TREVIZE_CLOUD_LABEL = "Trevize Cloud";
 const TREVIZE_CLOUD_ROOT = "/trevize";
 

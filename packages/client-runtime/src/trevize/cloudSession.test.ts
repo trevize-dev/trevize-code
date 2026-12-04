@@ -1,0 +1,656 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  DEFAULT_MODEL,
+  DEFAULT_RUNTIME_MODE,
+  EnvironmentId,
+  MessageId,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../connection/catalog.ts";
+import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
+import * as ConnectionDriver from "../connection/driver.ts";
+import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import { connectionRoutes } from "../connection/routes.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
+import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
+import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
+import type { TrevizeApiConfig } from "./api.ts";
+import {
+  decorateBoundedThreadSnapshotLoaderForTrevizeCloud,
+  decorateConnectionDriverForTrevizeCloud,
+  decorateShellSnapshotLoaderForTrevizeCloud,
+} from "./cloudDriver.ts";
+import {
+  TREVIZE_CLOUD_CONNECTION_ID,
+  TREVIZE_CLOUD_ENVIRONMENT_ID,
+  TREVIZE_CLOUD_LABEL,
+} from "./cloudProjection.ts";
+import { makeTrevizeCloudSession } from "./cloudSession.ts";
+
+const config: TrevizeApiConfig = {
+  baseUrl: "https://trevize.example.test",
+  apiKey: "tvz_test_key",
+};
+
+interface RecordedCall {
+  readonly method: string;
+  readonly url: string;
+  readonly authorization: string | null;
+  readonly lastEventId: string | null;
+  readonly body: unknown;
+}
+
+function layerFakeHttp(calls: Array<RecordedCall>, handler: (req: RecordedCall) => Response) {
+  return layerRemoteHttpClient((input, init = {}) => {
+    const headers = new Headers(init.headers);
+    const rawBody =
+      init.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : init.body == null
+          ? null
+          : String(init.body);
+    let parsedBody: unknown = rawBody;
+    if (typeof rawBody === "string" && rawBody.length > 0) {
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        parsedBody = rawBody;
+      }
+    }
+    const call: RecordedCall = {
+      method: init.method ?? "GET",
+      url: String(input),
+      authorization: headers.get("authorization"),
+      lastEventId: headers.get("last-event-id"),
+      body: parsedBody,
+    };
+    calls.push(call);
+    return Promise.resolve(handler(call));
+  });
+}
+
+function sampleSnapshotJson(sandboxProjectId: string) {
+  const now = "2026-10-01T00:00:00.000Z";
+  return {
+    kind: "snapshot",
+    snapshotSequence: 3,
+    projection: {
+      thread: {
+        createdBy: "user",
+        creationSource: "web",
+        id: "rt_thr_1",
+        projectId: sandboxProjectId,
+        title: "Cloud thread",
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: DEFAULT_MODEL },
+        runtimeMode: DEFAULT_RUNTIME_MODE,
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "rt_thr_1",
+        },
+        forkedFrom: null,
+        activeProviderThreadId: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        deletedAt: null,
+        lastVisitedAt: null,
+      },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [],
+      updatedAt: now,
+    },
+  };
+}
+
+describe("makeTrevizeCloudSession", () => {
+  it.effect("synthesizes initialConfig with cloud providers and falls back on 404", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) {
+            return Response.json({
+              items: [
+                { id: "ws_1", name: "Acme", slug: "acme" },
+                { id: "ws_2", name: "Beta", slug: "beta" },
+              ],
+            });
+          }
+          if (req.url.endsWith("/workspaces/ws_1/cloud-providers")) {
+            return Response.json({
+              providers: [
+                {
+                  providerInstanceId: "claudeAgent",
+                  driver: "claudeAgent",
+                  displayName: "Claude",
+                  available: true,
+                  reason: null,
+                  defaultModel: "claude-sonnet-4-6",
+                  models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
+                },
+              ],
+            });
+          }
+          if (req.url.endsWith("/workspaces/ws_2/cloud-providers")) {
+            return Response.json({}, { status: 404 });
+          }
+          return Response.json({}, { status: 404 });
+        });
+
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const initial = yield* session.initialConfig;
+
+        expect(initial.environment.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
+        expect(initial.environment.platform.machine).toBe("cloud");
+        expect(initial.threadSnapshotPagination).toBe(true);
+        expect(initial.providers).toHaveLength(1);
+        expect(initial.providers[0]?.instanceId).toBe("claudeAgent");
+
+        const firstConfigEvent = yield* session
+          .subscribeServerConfig()
+          .pipe(Stream.take(1), Stream.runCollect);
+        expect(firstConfigEvent[0]?.type).toBe("snapshot");
+      }),
+    ),
+  );
+
+  it.effect(
+    "polls all workspaces for shell snapshot and streams thread SSE with projectId rewrite",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const calls: Array<RecordedCall> = [];
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({
+                items: [{ id: "ws_1", name: "Acme", slug: "acme" }],
+              });
+            }
+            if (req.url.includes("/cloud-providers")) {
+              return Response.json({ providers: [] });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_1")) {
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_1",
+                    workspaceId: "ws_1",
+                    name: "Trevize",
+                    repositories: [{ repositoryId: "101", folder: null }],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/workspaces/ws_1/repositories")) {
+              return Response.json({
+                items: [
+                  { id: 101, name: "trevize", fullName: "trevize-dev/trevize", private: true },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/threads?workspaceId=ws_1")) {
+              return Response.json({
+                threads: [
+                  {
+                    id: "tvz_thr_1",
+                    environmentId: "env_1",
+                    workspaceId: "ws_1",
+                    projectId: "proj_1",
+                    runtimeThreadId: "rt_thr_1",
+                    title: "Cloud task",
+                    sourceKind: "manual",
+                    status: "idle",
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                  },
+                  {
+                    id: "tvz_thr_legacy",
+                    environmentId: "env_1",
+                    workspaceId: "ws_1",
+                    projectId: null,
+                    runtimeThreadId: "rt_thr_legacy",
+                    title: "Legacy",
+                    sourceKind: "manual",
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.endsWith("/api/v1/threads/tvz_thr_1/events")) {
+              const payload = JSON.stringify({
+                protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                sequence: 3,
+                kind: "snapshot",
+                item: sampleSnapshotJson("sandbox_internal_proj"),
+              });
+              return new Response(`id: 3\ndata: ${payload}\n\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+
+          const shellItems = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell](
+            {},
+          ).pipe(Stream.take(2), Stream.runCollect);
+          expect(shellItems[0]?.kind).toBe("snapshot");
+          expect(shellItems[1]?.kind).toBe("synchronized");
+          if (shellItems[0]?.kind === "snapshot") {
+            expect(shellItems[0].snapshot.projects).toHaveLength(1);
+            expect(shellItems[0].snapshot.projects[0]?.repositoryIdentity?.canonicalKey).toBe(
+              "github.com/trevize-dev/trevize",
+            );
+            expect(shellItems[0].snapshot.threads).toHaveLength(1);
+            expect(shellItems[0].snapshot.threads[0]?.id).toBe("rt_thr_1");
+          }
+
+          const threadItems = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+            threadId: ThreadId.make("rt_thr_1"),
+            afterSequence: 2,
+          }).pipe(Stream.runCollect);
+
+          expect(threadItems).toHaveLength(1);
+          expect(threadItems[0]?.kind).toBe("snapshot");
+          if (threadItems[0]?.kind === "snapshot") {
+            expect(threadItems[0].projection.thread.projectId).toBe("proj_1");
+          }
+
+          const sseCall = calls.find((c) => c.url.endsWith("/threads/tvz_thr_1/events"));
+          expect(sseCall?.lastEventId).toBe("2");
+          expect(calls.some((c) => c.url.includes("/wake"))).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect("retries message.dispatch on 409 with same commandId and exposes wake progress", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        let messageAttempts = 0;
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) {
+            return Response.json({ items: [{ id: "ws_1", name: "Acme", slug: "acme" }] });
+          }
+          if (req.url.includes("/cloud-providers")) {
+            return Response.json({ providers: [] });
+          }
+          if (req.url.endsWith("/api/v1/threads/rt_thr_1/messages")) {
+            messageAttempts += 1;
+            if (messageAttempts < 3) {
+              return Response.json(
+                {
+                  message: "Sandbox is waking",
+                  data: {
+                    retryAfterSeconds: 2,
+                    phase: messageAttempts === 1 ? "sandbox" : "runtime",
+                    recovering: false,
+                  },
+                },
+                { status: 409 },
+              );
+            }
+            return Response.json({
+              threadId: "rt_thr_1",
+              messageId: "msg_1",
+              commandId: "cmd_same",
+            });
+          }
+          return Response.json({}, { status: 404 });
+        });
+
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+        const commandId = CommandId.make("cmd_same");
+
+        const fiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId,
+          threadId,
+          messageId: MessageId.make("msg_1"),
+          text: "Hello cloud",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: RunId.make("run_1") },
+        }).pipe(Effect.forkChild);
+
+        yield* TestClock.adjust("0 millis");
+        const progress1 = (yield* SubscriptionRef.get(session.wakeProgress)).get(threadId);
+        expect(progress1).toMatchObject({
+          threadId,
+          status: "starting",
+          phase: "sandbox",
+          retryAfterSeconds: 2,
+        });
+
+        yield* TestClock.adjust("2 seconds");
+        const progress2 = (yield* SubscriptionRef.get(session.wakeProgress)).get(threadId);
+        expect(progress2?.phase).toBe("runtime");
+
+        yield* TestClock.adjust("2 seconds");
+        const result = yield* Fiber.join(fiber);
+        expect(result.sequence).toBeGreaterThan(0);
+
+        // Wake progress clears after the command succeeds.
+        expect((yield* SubscriptionRef.get(session.wakeProgress)).get(threadId)).toBeUndefined();
+
+        const messageCalls = calls.filter((c) => c.url.endsWith("/threads/rt_thr_1/messages"));
+        expect(messageCalls).toHaveLength(3);
+        for (const call of messageCalls) {
+          expect(call.body).toEqual({
+            prompt: "Hello cloud",
+            mode: "steer",
+            commandId: "cmd_same",
+          });
+        }
+      }),
+    ),
+  );
+
+  it.effect(
+    "rejects attachments, handles respond/stop, and creates threads via POST /threads",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const calls: Array<RecordedCall> = [];
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [{ id: "ws_1", name: "Acme", slug: "acme" }] });
+            }
+            if (req.url.includes("/cloud-providers")) {
+              return Response.json({ providers: [] });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_1")) {
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_1",
+                    workspaceId: "ws_1",
+                    name: "Trevize",
+                    repositories: [],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.endsWith("/api/v1/threads") && req.method === "POST") {
+              return Response.json({
+                id: "tvz_thr_new",
+                environmentId: "env_new",
+                workspaceId: "ws_1",
+                projectId: "proj_1",
+                runtimeThreadId: "rt_thr_new",
+                title: "New cloud task",
+                sourceKind: "api",
+                status: "dispatching",
+                createdAt: "2026-10-01T00:00:00.000Z",
+              });
+            }
+            if (req.url.endsWith("/api/v1/threads/tvz_thr_new/respond")) {
+              return Response.json({
+                threadId: "rt_thr_new",
+                requestId: "req_1",
+                outcome: "resolved",
+              });
+            }
+            if (req.url.endsWith("/api/v1/threads/tvz_thr_new/stop")) {
+              return Response.json({
+                threadId: "rt_thr_new",
+                interrupted: true,
+              });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+
+          // Rejects attachments cleanly.
+          const attachmentExit = yield* Effect.exit(
+            session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("cmd_att"),
+              threadId: ThreadId.make("rt_thr_1"),
+              messageId: MessageId.make("msg_att"),
+              text: "See image",
+              attachments: [
+                {
+                  type: "image",
+                  id: "att_1",
+                  name: "shot.png",
+                  mimeType: "image/png",
+                  sizeBytes: 123,
+                },
+              ],
+              dispatchMode: { type: "start_immediately" },
+            }),
+          );
+          expect(Exit.isFailure(attachmentExit)).toBe(true);
+
+          // launchThread calls POST /api/v1/threads and indexes the returned runtimeThreadId.
+          const launched = yield* session.client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            commandId: CommandId.make("cmd_launch"),
+            projectId: ProjectId.make("proj_1"),
+            title: TrimmedNonEmptyString.make("New cloud task"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: TrimmedNonEmptyString.make(DEFAULT_MODEL),
+            },
+            runtimeMode: DEFAULT_RUNTIME_MODE,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              text: "Ship it",
+              attachments: [],
+            },
+          });
+          expect(launched.threadId).toBe("rt_thr_new");
+          expect(launched.projection.thread.projectId).toBe("proj_1");
+
+          // runtime-request.respond uses the indexed trevizeThreadId.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("cmd_resp"),
+            threadId: ThreadId.make("rt_thr_new"),
+            requestId: RuntimeRequestId.make("req_1"),
+            decision: "accept",
+          });
+
+          // run.interrupt calls POST /threads/{id}/stop.
+          yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "run.interrupt",
+            commandId: CommandId.make("cmd_stop"),
+            threadId: ThreadId.make("rt_thr_new"),
+            runId: RunId.make("run_1"),
+          });
+
+          expect(calls.some((c) => c.url.endsWith("/threads/tvz_thr_new/respond"))).toBe(true);
+          expect(calls.some((c) => c.url.endsWith("/threads/tvz_thr_new/stop"))).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect("fails unsupported unary and streaming RPC methods cleanly instead of hanging", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const http = layerFakeHttp([], (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) {
+            return Response.json({ items: [] });
+          }
+          return Response.json({}, { status: 404 });
+        });
+
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+
+        const unaryExit = yield* Effect.exit(
+          session.client[WS_METHODS.terminalOpen]({
+            threadId: ThreadId.make("rt_1"),
+            terminalId: "term_1",
+            cwd: "/trevize",
+          }),
+        );
+        expect(Exit.isFailure(unaryExit)).toBe(true);
+
+        const streamExit = yield* Effect.exit(
+          session.client[WS_METHODS.subscribeTerminalMetadata]({}).pipe(Stream.runCollect),
+        );
+        expect(Exit.isFailure(streamExit)).toBe(true);
+      }),
+    ),
+  );
+});
+
+describe("cloudDriver decorators", () => {
+  it.effect("intercepts trevize-cloud connect/preflight/checkHost and snapshot loaders", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let baseConnectCalls = 0;
+        const baseDriver = ConnectionDriver.ConnectionDriver.of({
+          connect: () => {
+            baseConnectCalls += 1;
+            return Effect.die("unexpected base connect");
+          },
+          preflight: () => Effect.succeed("silent" as const),
+          checkHost: () => Effect.succeed("silent" as const),
+        });
+
+        const storeMap = new Map<string, BearerConnectionCredential>([
+          ["trevize:api-key", new BearerConnectionCredential({ token: "tvz_secret" })],
+        ]);
+        const credentialStore = ConnectionCredentialStore.ConnectionCredentialStore.of({
+          get: (id) => Effect.succeed(Option.fromNullishOr(storeMap.get(id))),
+          put: (id, cred) =>
+            Effect.sync(() => {
+              if (cred._tag === "BearerConnectionCredential") storeMap.set(id, cred);
+            }),
+          remove: (id) =>
+            Effect.sync(() => {
+              storeMap.delete(id);
+            }),
+        });
+
+        const http = layerFakeHttp([], (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) {
+            return Response.json({ items: [] });
+          }
+          return Response.json({}, { status: 404 });
+        });
+
+        const driver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver).pipe(
+          Effect.provide(http),
+          Effect.provideService(
+            ConnectionCredentialStore.ConnectionCredentialStore,
+            credentialStore,
+          ),
+        );
+
+        const target = new BearerConnectionTarget({
+          environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+          label: TREVIZE_CLOUD_LABEL,
+          connectionId: TREVIZE_CLOUD_CONNECTION_ID,
+        });
+        const profile = new BearerConnectionProfile({
+          connectionId: TREVIZE_CLOUD_CONNECTION_ID,
+          environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+          label: TREVIZE_CLOUD_LABEL,
+          httpBaseUrl: "https://trevize.example.test",
+          wsBaseUrl: "wss://trevize.example.test",
+        });
+        const entry: ConnectionCatalogEntry = {
+          target,
+          profile: Option.some(profile),
+          enabled: true,
+        };
+
+        expect(yield* driver.preflight(entry, connectionRoutes(entry)[0]!)).toBe("ready");
+
+        const stages: Array<string> = [];
+        const lease = yield* driver.connect(entry, (progress) =>
+          Effect.sync(() => {
+            stages.push(progress.stage);
+          }),
+        );
+        expect(baseConnectCalls).toBe(0);
+        expect(stages).toEqual(["preparing", "opening", "synchronizing"]);
+        expect(lease.prepared.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
+        expect(yield* driver.checkHost(lease.prepared)).toBe("answered");
+
+        const shellLoader = decorateShellSnapshotLoaderForTrevizeCloud(
+          ShellSnapshotLoader.ShellSnapshotLoader.of({
+            load: () => Effect.die("should not call base shell loader for trevize-cloud"),
+          }),
+        );
+        expect(Option.isNone(yield* shellLoader.load(lease.prepared))).toBe(true);
+
+        const threadLoader = decorateBoundedThreadSnapshotLoaderForTrevizeCloud(
+          ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: () => Effect.die("should not call base thread loader for trevize-cloud"),
+          }),
+        );
+        const threadLoadResult = yield* threadLoader.load(lease.prepared, ThreadId.make("rt_1"));
+        expect(threadLoadResult._tag).toBe("unavailable");
+
+        // Non-cloud environment passes through to base snapshot loader.
+        const otherPrepared: PreparedConnection = {
+          ...lease.prepared,
+          environmentId: EnvironmentId.make("local-1"),
+        };
+        const passThroughShell = decorateShellSnapshotLoaderForTrevizeCloud(
+          ShellSnapshotLoader.ShellSnapshotLoader.of({
+            load: () =>
+              Effect.succeedSome<ShellSnapshotLoader.ShellHttpAnswer>({ resumable: true }),
+          }),
+        );
+        expect(Option.isSome(yield* passThroughShell.load(otherPrepared))).toBe(true);
+      }),
+    ),
+  );
+});

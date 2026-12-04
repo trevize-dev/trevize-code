@@ -3,6 +3,8 @@ export * as TrevizeApi from "./api.ts";
 export { TrevizeApiError, TrevizeRepositoryNotConnectedError } from "./api.ts";
 export * as TrevizeCloudProjection from "./cloudProjection.ts";
 export { CloudThreadDecodeError, CloudThreadProtocolMismatchError } from "./cloudProjection.ts";
+export * as TrevizeCloudSession from "./cloudSession.ts";
+export * as TrevizeCloudDriver from "./cloudDriver.ts";
 export * from "./connect.ts";
 export * from "./deviceAuth.ts";
 export * as TrevizeSync from "./sync.ts";
