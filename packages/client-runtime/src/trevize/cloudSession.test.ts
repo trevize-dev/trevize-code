@@ -293,7 +293,7 @@ describe("makeTrevizeCloudSession", () => {
           const threadItems = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
             threadId: ThreadId.make("rt_thr_1"),
             afterSequence: 2,
-          }).pipe(Stream.runCollect);
+          }).pipe(Stream.take(1), Stream.runCollect);
 
           expect(threadItems).toHaveLength(1);
           expect(threadItems[0]?.kind).toBe("snapshot");
@@ -304,6 +304,55 @@ describe("makeTrevizeCloudSession", () => {
           const sseCall = calls.find((c) => c.url.endsWith("/threads/tvz_thr_1/events"));
           expect(sseCall?.lastEventId).toBe("2");
           expect(calls.some((c) => c.url.includes("/wake"))).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "reopens the thread event stream after the server ends it, resuming after the last sequence",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const calls: Array<RecordedCall> = [];
+          let opened = 0;
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [{ id: "ws_1", name: "Acme", slug: "acme" }] });
+            }
+            if (req.url.includes("/cloud-providers")) {
+              return Response.json({ providers: [] });
+            }
+            if (req.url.endsWith("/api/v1/threads/rt_thr_1/events")) {
+              opened += 1;
+              const sequence = 2 + opened;
+              const payload = JSON.stringify({
+                protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                sequence,
+                kind: "snapshot",
+                item: sampleSnapshotJson("sandbox_internal_proj"),
+              });
+              // Each response carries one frame and then ends, like an SSE
+              // connection the server closes.
+              return new Response(`id: ${sequence}\ndata: ${payload}\n\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+          const fiber = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+            threadId: ThreadId.make("rt_thr_1"),
+            afterSequence: 2,
+          }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+          yield* TestClock.adjust("0 millis");
+          yield* TestClock.adjust("1 second");
+          const items = yield* Fiber.join(fiber);
+
+          expect(items).toHaveLength(2);
+          const sseCalls = calls.filter((c) => c.url.endsWith("/threads/rt_thr_1/events"));
+          expect(sseCalls.map((c) => c.lastEventId)).toEqual(["2", "3"]);
         }),
       ),
   );

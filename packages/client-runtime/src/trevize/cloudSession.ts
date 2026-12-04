@@ -63,6 +63,7 @@ import {
   type TrevizeProject,
   type TrevizeRepository,
   type TrevizeThread,
+  type TrevizeThreadEventFrame,
   type TrevizeThreadMessageMode,
 } from "./api.ts";
 import {
@@ -77,6 +78,14 @@ const DEFAULT_WAKE_MAX_WAIT_MS = 5 * 60_000;
 const MIN_WAKE_RETRY_SECONDS = 1;
 const MAX_WAKE_RETRY_SECONDS = 15;
 const DEFAULT_WAKE_RETRY_SECONDS = 2;
+/** Pause before reopening a thread's event stream that the server ended. */
+const THREAD_EVENTS_REOPEN_MS = 1_000;
+/** Longest pause between reconnect attempts after network failures. */
+const THREAD_EVENTS_MAX_BACKOFF_MS = 30_000;
+
+function threadEventsBackoffMs(failures: number): number {
+  return Math.min(THREAD_EVENTS_MAX_BACKOFF_MS, THREAD_EVENTS_REOPEN_MS * 2 ** failures);
+}
 
 export interface TrevizeCloudThreadMapping {
   readonly trevizeThreadId: string;
@@ -604,11 +613,41 @@ export const makeTrevizeCloudSession: (
         const apiThreadId = mapping?.trevizeThreadId ?? input.threadId;
         const fallbackProjectId = mapping?.projectId;
 
-        return streamThreadEvents(
-          config,
-          apiThreadId,
-          input.afterSequence !== undefined ? { lastEventId: input.afterSequence } : undefined,
-        ).pipe(
+        // Trevize ends SSE responses (connection lifetime cap, deploys) and
+        // networks drop them. Reopen and resume after the last frame seen, so
+        // an open thread keeps receiving live updates. Only network failures
+        // are retried; a 4xx (thread gone, access revoked) ends the stream.
+        const lastSequenceRef = yield* Ref.make<number | undefined>(input.afterSequence);
+        const connect = (
+          failures: number,
+        ): Stream.Stream<TrevizeThreadEventFrame, TrevizeApiError, HttpClient.HttpClient> =>
+          Stream.unwrap(
+            Effect.map(Ref.get(lastSequenceRef), (after) =>
+              streamThreadEvents(
+                config,
+                apiThreadId,
+                after !== undefined ? { lastEventId: after } : undefined,
+              ),
+            ),
+          ).pipe(
+            Stream.tap((frame) => Ref.set(lastSequenceRef, frame.sequence)),
+            Stream.catch((error) =>
+              error.reason === "network"
+                ? Stream.unwrap(
+                    Effect.sleep(threadEventsBackoffMs(failures)).pipe(
+                      Effect.map(() => connect(failures + 1)),
+                    ),
+                  )
+                : Stream.fail(error),
+            ),
+            Stream.concat(
+              Stream.unwrap(
+                Effect.sleep(THREAD_EVENTS_REOPEN_MS).pipe(Effect.map(() => connect(0))),
+              ),
+            ),
+          );
+
+        return connect(0).pipe(
           Stream.provideService(HttpClient.HttpClient, httpClient),
           Stream.mapEffect((frame) =>
             Effect.gen(function* () {
