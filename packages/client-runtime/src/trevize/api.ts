@@ -817,17 +817,22 @@ export const sendThreadMessage = Effect.fn("clientRuntime.trevize.sendThreadMess
 
 /**
  * Every thread Trevize launched in one workspace, newest first. Spaces group
- * them by their environment's `spaceId`.
+ * them by their environment's `spaceId`; `spaceId: "none"` returns only
+ * threads outside spaces.
  */
 export const listWorkspaceThreads = Effect.fn("clientRuntime.trevize.listWorkspaceThreads")(
-  function* (config: TrevizeApiConfig, workspaceId: string) {
-    const body = yield* execute(
-      config,
-      HttpClientRequest.get(apiUrl(config, "/threads")).pipe(
-        HttpClientRequest.setUrlParam("workspaceId", workspaceId),
-      ),
-      ThreadsResponse,
+  function* (
+    config: TrevizeApiConfig,
+    workspaceId: string,
+    options?: { readonly spaceId?: string },
+  ) {
+    let request = HttpClientRequest.get(apiUrl(config, "/threads")).pipe(
+      HttpClientRequest.setUrlParam("workspaceId", workspaceId),
     );
+    if (options?.spaceId !== undefined) {
+      request = request.pipe(HttpClientRequest.setUrlParam("spaceId", options.spaceId));
+    }
+    const body = yield* execute(config, request, ThreadsResponse);
     return body.threads;
   },
 );
