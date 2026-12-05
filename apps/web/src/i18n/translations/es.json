@@ -3739,6 +3739,7 @@
   "826ca2fdfddfd546": ["Ejecutando ", ["hook"], "..."],
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
+  "1888a30e36ce91e9": "Trevize Cloud desconectado.",
   "693b52d94887fcc3": "La entrada de voz necesita acceso al micrófono. Permite el acceso en los ajustes del navegador o del sistema y vuelve a intentarlo.",
   "32797e6594b78e39": "La transcripción de voz aún está terminando. Vuelve a intentarlo en breve.",
   "e0296e22375fb2af": "La transcripción de voz no está disponible para este idioma.",
