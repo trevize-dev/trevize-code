@@ -87,6 +87,13 @@ export const TrevizeEnvironment = Schema.Struct({
 });
 export type TrevizeEnvironment = typeof TrevizeEnvironment.Type;
 
+export const TrevizeThreadPullRequest = Schema.Struct({
+  url: Schema.String,
+  /** Open string (`open`, `draft`, `merged`, `closed`, `unknown`, …) so future states decode. */
+  state: Schema.String,
+});
+export type TrevizeThreadPullRequest = typeof TrevizeThreadPullRequest.Type;
+
 /**
  * A thread Trevize launched in one of its environments (`GET /threads`).
  * `environmentId` is the Trevize environment id, not the T3 server's.
@@ -118,6 +125,7 @@ export const TrevizeThread = Schema.Struct({
   activeRunId: Schema.optional(Schema.NullOr(Schema.String)),
   lastError: Schema.optional(Schema.NullOr(Schema.String)),
   pullRequestUrls: Schema.optional(Schema.Array(Schema.String)),
+  pullRequests: Schema.optional(Schema.Array(TrevizeThreadPullRequest)),
   pendingRuntimeRequest: Schema.optional(Schema.Unknown),
   archived: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
