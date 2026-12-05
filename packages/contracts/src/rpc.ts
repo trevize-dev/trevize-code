@@ -360,7 +360,8 @@ import {
   PreviewAdjustInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
-import { RemoteDesktopError, RemoteDesktopPrepareResult } from "./remoteDesktop.ts";
+// Trevize: fork-only RPCs, merged into WS_METHODS and WsRpcGroup below.
+import { TREVIZE_WS_METHODS, TrevizeRpcGroup } from "./trevizeRpc.ts";
 import {
   DeviceActionInput,
   DeviceCloseInput,
@@ -593,8 +594,6 @@ export const WS_METHODS = {
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
 
-  desktopPrepare: "desktop.prepare",
-
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -771,6 +770,7 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  ...TREVIZE_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2173,12 +2173,6 @@ const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscov
   stream: true,
 });
 
-const WsDesktopPrepareRpc = Rpc.make(WS_METHODS.desktopPrepare, {
-  payload: Schema.Struct({}),
-  success: RemoteDesktopPrepareResult,
-  error: Schema.Union([RemoteDesktopError, EnvironmentAuthorizationError]),
-});
-
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -2844,7 +2838,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
-  WsDesktopPrepareRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
@@ -2883,4 +2876,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .merge(TrevizeRpcGroup)
+  .middleware(RpcScopeAuthorization);
