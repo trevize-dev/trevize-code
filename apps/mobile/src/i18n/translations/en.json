@@ -3640,6 +3640,7 @@
   "826ca2fdfddfd546": ["Running ", ["hook"], "..."],
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
+  "1888a30e36ce91e9": "Trevize Cloud disconnected.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
   "32797e6594b78e39": "Voice transcription is still finishing. Try again shortly.",
   "e0296e22375fb2af": "Voice transcription is not available for this language.",
