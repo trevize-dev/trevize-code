@@ -3,6 +3,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_RUNTIME_MODE,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   EnvironmentId,
   GitRefName,
   IsoDateTime,
@@ -398,6 +399,68 @@ function mapTrevizeThreadStatus(thread: TrevizeThread): OrchestrationV2ShellThre
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+const NON_SETTLABLE_THREAD_STATUSES = new Set<OrchestrationV2ShellThreadStatus>([
+  "starting",
+  "preparing",
+  "queued",
+  "running",
+  "waiting",
+  "failed",
+]);
+
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Mirrors T3's server-side auto-settlement rules for Trevize cloud threads,
+ * which do not persist settled state on the server yet.
+ */
+export function cloudThreadSettledAt(
+  thread: TrevizeThread,
+  options: {
+    readonly nowMs: number;
+    readonly autoSettleAfterDays?: number | null;
+    readonly autoSettleOnMerge?: boolean;
+  },
+): DateTime.Utc | null {
+  if (thread.archived === true) return null;
+  if (thread.activeRunId != null && thread.activeRunId.trim().length > 0) return null;
+  if (thread.pendingRuntimeRequest != null && thread.pendingRuntimeRequest !== false) return null;
+  if (thread.lastError != null && thread.lastError.trim().length > 0) return null;
+  if (NON_SETTLABLE_THREAD_STATUSES.has(mapTrevizeThreadStatus(thread))) return null;
+
+  const activityAtMs = parseTimestampMs(thread.updatedAt) ?? parseTimestampMs(thread.createdAt);
+  if (activityAtMs === null) return null;
+
+  const autoSettleOnMerge =
+    options.autoSettleOnMerge ?? DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge;
+  const autoSettleAfterDays =
+    options.autoSettleAfterDays === undefined
+      ? DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+      : options.autoSettleAfterDays;
+
+  const pullRequests = thread.pullRequests ?? [];
+  const allPullRequestsTerminal =
+    pullRequests.length > 0 &&
+    pullRequests.every((pullRequest) => {
+      const state = pullRequest.state.trim().toLowerCase();
+      return state === "merged" || state === "closed";
+    });
+  if (allPullRequestsTerminal && autoSettleOnMerge) {
+    return DateTime.makeUnsafe(activityAtMs);
+  }
+
+  if (autoSettleAfterDays === null) return null;
+  return activityAtMs < options.nowMs - autoSettleAfterDays * DAY_MS
+    ? DateTime.makeUnsafe(activityAtMs)
+    : null;
+}
+
 /**
  * Maps a Trevize thread row into an `OrchestrationV2ThreadShell`. Returns
  * `null` for legacy threads without a `projectId`, which are skipped.
@@ -408,6 +471,8 @@ export function mapTrevizeThreadToThreadShell(
     readonly defaultProviderInstanceId?: ProviderInstanceId;
     readonly defaultModel?: string;
     readonly now?: DateTime.Utc;
+    readonly autoSettleAfterDays?: number | null;
+    readonly autoSettleOnMerge?: boolean;
   },
 ): OrchestrationV2ThreadShell | null {
   const projectId = thread.projectId?.trim();
@@ -423,6 +488,15 @@ export function mapTrevizeThreadToThreadShell(
   const activeRunId = thread.activeRunId ? RunId.make(thread.activeRunId) : null;
   const branch = thread.branch?.trim() ? GitRefName.make(thread.branch.trim()) : null;
   const status = mapTrevizeThreadStatus(thread);
+  const settledAt = cloudThreadSettledAt(thread, {
+    nowMs: DateTime.toEpochMillis(fallbackNow),
+    autoSettleAfterDays:
+      options?.autoSettleAfterDays === undefined
+        ? DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+        : options.autoSettleAfterDays,
+    autoSettleOnMerge:
+      options?.autoSettleOnMerge ?? DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
+  });
 
   return {
     createdBy: "user",
@@ -462,7 +536,7 @@ export function mapTrevizeThreadToThreadShell(
     updatedAt,
     archivedAt: thread.archived === true ? updatedAt : null,
     settledOverride: null,
-    settledAt: null,
+    settledAt,
     deletedAt: null,
   };
 }

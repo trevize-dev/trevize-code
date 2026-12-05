@@ -27,6 +27,7 @@ import {
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
   buildCloudRepositoryIdentity,
+  cloudThreadSettledAt,
   decodeCloudThreadStreamItem,
   mapCloudProvidersToServerProviders,
   mapTrevizeProjectsToProjectShells,
@@ -314,6 +315,165 @@ describe("cloudProjection", () => {
 
       const archivedShell = mapTrevizeThreadToThreadShell({ ...baseThread, archived: true });
       expect(archivedShell?.archivedAt).not.toBeNull();
+    });
+
+    it("drives settledAt deterministically from options.now with settledOverride null", () => {
+      const now = DateTime.makeUnsafe("2026-10-15T12:00:00.000Z");
+      const recentUpdatedAt = "2026-10-15T10:00:00.000Z";
+      const staleUpdatedAt = "2026-10-01T01:00:00.000Z";
+      const idleThread: TrevizeThread = {
+        ...baseThread,
+        status: "completed",
+        activeRunId: null,
+        updatedAt: recentUpdatedAt,
+      };
+
+      const recentShell = mapTrevizeThreadToThreadShell(idleThread, { now });
+      expect(recentShell?.settledAt).toBeNull();
+      expect(recentShell?.settledOverride).toBeNull();
+
+      const mergedShell = mapTrevizeThreadToThreadShell(
+        {
+          ...idleThread,
+          pullRequests: [{ url: "https://github.com/acme/web/pull/1", state: "merged" }],
+        },
+        { now },
+      );
+      expect(mergedShell?.settledAt).toEqual(DateTime.makeUnsafe(recentUpdatedAt));
+      expect(mergedShell?.settledOverride).toBeNull();
+
+      const staleShell = mapTrevizeThreadToThreadShell(
+        { ...idleThread, updatedAt: staleUpdatedAt },
+        { now },
+      );
+      expect(staleShell?.settledAt).toEqual(DateTime.makeUnsafe(staleUpdatedAt));
+      expect(staleShell?.settledOverride).toBeNull();
+    });
+  });
+
+  describe("cloudThreadSettledAt", () => {
+    const nowMs = Date.parse("2026-10-15T12:00:00.000Z");
+    const recentUpdatedAt = "2026-10-15T10:00:00.000Z";
+    const oldUpdatedAt = "2026-10-01T01:00:00.000Z";
+    const idleThread: TrevizeThread = {
+      id: "tvz_thr_idle",
+      environmentId: "env_1",
+      workspaceId: "ws_1",
+      projectId: "proj_1",
+      runtimeThreadId: "rt_thr_idle",
+      title: "Done task",
+      sourceKind: "manual",
+      status: "completed",
+      waiting: false,
+      activeRunId: null,
+      lastError: null,
+      archived: false,
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: recentUpdatedAt,
+    };
+
+    it("settles a recent thread when all pull requests are merged or closed", () => {
+      const merged = cloudThreadSettledAt(
+        {
+          ...idleThread,
+          pullRequests: [
+            { url: "https://github.com/acme/web/pull/1", state: "merged" },
+            { url: "https://github.com/acme/web/pull/2", state: "closed" },
+          ],
+        },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(merged).toEqual(DateTime.makeUnsafe(recentUpdatedAt));
+
+      const disabledOnMerge = cloudThreadSettledAt(
+        {
+          ...idleThread,
+          pullRequests: [{ url: "https://github.com/acme/web/pull/1", state: "merged" }],
+        },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: false },
+      );
+      expect(disabledOnMerge).toBeNull();
+    });
+
+    it("only settles open or unknown-state pull requests by inactivity", () => {
+      const openPrRecent = cloudThreadSettledAt(
+        {
+          ...idleThread,
+          pullRequests: [
+            { url: "https://github.com/acme/web/pull/1", state: "merged" },
+            { url: "https://github.com/acme/web/pull/2", state: "open" },
+          ],
+        },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(openPrRecent).toBeNull();
+
+      const unknownPrRecent = cloudThreadSettledAt(
+        {
+          ...idleThread,
+          pullRequests: [{ url: "https://github.com/acme/web/pull/3", state: "unknown" }],
+        },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(unknownPrRecent).toBeNull();
+
+      const openPrOld = cloudThreadSettledAt(
+        {
+          ...idleThread,
+          updatedAt: oldUpdatedAt,
+          pullRequests: [{ url: "https://github.com/acme/web/pull/2", state: "open" }],
+        },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(openPrOld).toEqual(DateTime.makeUnsafe(oldUpdatedAt));
+    });
+
+    it("settles inactive threads older than autoSettleAfterDays and respects null days", () => {
+      const stale = cloudThreadSettledAt(
+        { ...idleThread, updatedAt: oldUpdatedAt },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(stale).toEqual(DateTime.makeUnsafe(oldUpdatedAt));
+
+      const staleDisabled = cloudThreadSettledAt(
+        { ...idleThread, updatedAt: oldUpdatedAt },
+        { nowMs, autoSettleAfterDays: null, autoSettleOnMerge: true },
+      );
+      expect(staleDisabled).toBeNull();
+
+      const recent = cloudThreadSettledAt(idleThread, {
+        nowMs,
+        autoSettleAfterDays: 7,
+        autoSettleOnMerge: true,
+      });
+      expect(recent).toBeNull();
+
+      const noUpdatedAt = cloudThreadSettledAt(
+        { ...idleThread, updatedAt: null },
+        { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true },
+      );
+      expect(noUpdatedAt).toEqual(DateTime.makeUnsafe(idleThread.createdAt));
+    });
+
+    it("never settles archived, active, waiting, or failed threads", () => {
+      const staleMerged: TrevizeThread = {
+        ...idleThread,
+        updatedAt: oldUpdatedAt,
+        pullRequests: [{ url: "https://github.com/acme/web/pull/1", state: "merged" }],
+      };
+      const opts = { nowMs, autoSettleAfterDays: 7, autoSettleOnMerge: true };
+
+      expect(cloudThreadSettledAt({ ...staleMerged, archived: true }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, activeRunId: "run_1" }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, status: "running" }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, status: "starting" }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, status: "dispatching" }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, waiting: true }, opts)).toBeNull();
+      expect(
+        cloudThreadSettledAt({ ...staleMerged, pendingRuntimeRequest: { kind: "approval" } }, opts),
+      ).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, status: "failed" }, opts)).toBeNull();
+      expect(cloudThreadSettledAt({ ...staleMerged, lastError: "Timed out" }, opts)).toBeNull();
     });
   });
 

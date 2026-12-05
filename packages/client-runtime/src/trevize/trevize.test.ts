@@ -133,6 +133,10 @@ describe("Trevize API client", () => {
         updatedAt: "2026-10-03T00:00:00.000Z",
         status: "running",
         pendingRuntimeRequest: { kind: "approval" },
+        pullRequests: [
+          { url: "https://github.com/acme/web/pull/1", state: "merged" },
+          { url: "https://github.com/acme/web/pull/2", state: "future_unknown_state" },
+        ],
       };
       const threads = yield* TrevizeApi.listWorkspaceThreads(config, "ws_1").pipe(
         Effect.provide(
@@ -143,6 +147,11 @@ describe("Trevize API client", () => {
       expect(threads.map((thread) => [thread.id, thread.sourceRef, thread.status])).toEqual([
         ["thr_1", "LIN-123", undefined],
         ["thr_2", undefined, "running"],
+      ]);
+      expect(threads[0]?.pullRequests).toBeUndefined();
+      expect(threads[1]?.pullRequests).toEqual([
+        { url: "https://github.com/acme/web/pull/1", state: "merged" },
+        { url: "https://github.com/acme/web/pull/2", state: "future_unknown_state" },
       ]);
       expect(threads[1]?.pendingRuntimeRequest).toEqual({ kind: "approval" });
       expect(calls[0]?.url).toBe("https://trevize.example.test/api/v1/threads?workspaceId=ws_1");
