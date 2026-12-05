@@ -86,6 +86,7 @@ describe("syncSettings", () => {
     baseUrl: "https://app.trevize.example.test",
     workspaceId: null,
     autoConnect: true,
+    cloudAdapter: false,
     managedOrigins: [],
   };
 

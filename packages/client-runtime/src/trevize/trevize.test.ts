@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { BearerConnectionProfile } from "../connection/catalog.ts";
@@ -22,6 +23,7 @@ interface Call {
   readonly method: string;
   readonly url: string;
   readonly authorization: string | null;
+  readonly lastEventId?: string;
   readonly body: string | null;
   readonly headerNames: ReadonlyArray<string>;
 }
@@ -29,10 +31,12 @@ interface Call {
 function layerTrevizeHttp(calls: Array<Call>, responses: Array<() => Response>) {
   return layerRemoteHttpClient((input, init = {}) => {
     const headers = new Headers(init.headers);
+    const lastEventId = headers.get("last-event-id");
     calls.push({
       method: init.method ?? "GET",
       url: String(input),
       authorization: headers.get("authorization"),
+      ...(lastEventId !== null ? { lastEventId } : {}),
       headerNames: [...headers.keys()],
       body:
         init.body instanceof Uint8Array
@@ -740,5 +744,275 @@ describe("space members", () => {
       );
       expect(error).toMatchObject({ reason: "request", status: 409, message });
     }),
+  );
+});
+
+describe("Trevize cloud adapter API", () => {
+  it.effect("lists workspace projects", () =>
+    Effect.gen(function* () {
+      const calls: Array<Call> = [];
+      const projects = yield* TrevizeApi.listProjects(config, "ws_1").pipe(
+        Effect.provide(
+          layerTrevizeHttp(calls, [
+            () =>
+              Response.json({
+                projects: [
+                  {
+                    id: "proj_1",
+                    workspaceId: "ws_1",
+                    name: "Web",
+                    description: null,
+                    icon: null,
+                    repositories: [{ repositoryId: "repo_1", folder: null }],
+                    visibility: "workspace",
+                    cloudEnvironmentId: "cenv_1",
+                    createdByUserId: "usr_1",
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                    archivedAt: null,
+                  },
+                ],
+              }),
+          ]),
+        ),
+      );
+
+      expect(projects).toHaveLength(1);
+      expect(projects[0]?.id).toBe("proj_1");
+      expect(calls[0]?.url).toBe("https://trevize.example.test/api/v1/projects?workspaceId=ws_1");
+      expect(calls[0]?.authorization).toBe("Bearer tvz_test");
+    }),
+  );
+
+  it.effect("starts a cloud thread, reads history, sends message, responds, and stops", () =>
+    Effect.gen(function* () {
+      const calls: Array<Call> = [];
+      const layer = layerTrevizeHttp(calls, [
+        () =>
+          Response.json({
+            id: "tvz_thr_1",
+            environmentId: "env_1",
+            workspaceId: "ws_1",
+            projectId: "proj_1",
+            runtimeThreadId: "rt_thr_1",
+            title: "Ship feature",
+            sourceKind: "api",
+            status: "dispatching",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          }),
+        () =>
+          Response.json({
+            protocolVersion: 2,
+            items: [{ sequence: 1, kind: "snapshot", item: { kind: "snapshot" } }],
+          }),
+        () =>
+          Response.json({
+            threadId: "rt_thr_1",
+            messageId: "msg_1",
+            commandId: "cmd_1",
+          }),
+        () =>
+          Response.json({
+            threadId: "rt_thr_1",
+            requestId: "req_1",
+            outcome: "resolved",
+            requestKind: "approval",
+          }),
+        () =>
+          Response.json({
+            threadId: "rt_thr_1",
+            interrupted: true,
+            runId: "run_1",
+          }),
+      ]);
+
+      const started = yield* TrevizeApi.startCloudThread(config, {
+        workspaceId: "ws_1",
+        projectId: "proj_1",
+        prompt: "Build it",
+        providerInstanceId: "claudeAgent",
+        model: "claude-sonnet-4-6",
+        title: "Ship feature",
+      }).pipe(Effect.provide(layer));
+      const history = yield* TrevizeApi.getThreadHistory(config, "tvz_thr_1", { after: 0 }).pipe(
+        Effect.provide(layer),
+      );
+      const sent = yield* TrevizeApi.sendThreadMessageOnce(config, "tvz_thr_1", {
+        prompt: "Follow up",
+        mode: "steer",
+        commandId: "cmd_1",
+      }).pipe(Effect.provide(layer));
+      const responded = yield* TrevizeApi.respondToThreadOnce(config, "tvz_thr_1", {
+        interruptId: "req_1",
+        status: "resolved",
+        payload: { decision: "accept" },
+        commandId: "cmd_2",
+      }).pipe(Effect.provide(layer));
+      const stopped = yield* TrevizeApi.stopThread(config, "tvz_thr_1").pipe(Effect.provide(layer));
+
+      expect(started.runtimeThreadId).toBe("rt_thr_1");
+      expect(history.protocolVersion).toBe(2);
+      expect(history.items).toHaveLength(1);
+      expect(sent.messageId).toBe("msg_1");
+      expect(responded.outcome).toBe("resolved");
+      expect(stopped.interrupted).toBe(true);
+      expect(calls.map((c) => [c.method, c.url, c.body && JSON.parse(c.body)])).toEqual([
+        [
+          "POST",
+          "https://trevize.example.test/api/v1/threads",
+          {
+            workspaceId: "ws_1",
+            projectId: "proj_1",
+            prompt: "Build it",
+            providerInstanceId: "claudeAgent",
+            model: "claude-sonnet-4-6",
+            title: "Ship feature",
+          },
+        ],
+        ["GET", "https://trevize.example.test/api/v1/threads/tvz_thr_1/history?after=0", null],
+        [
+          "POST",
+          "https://trevize.example.test/api/v1/threads/tvz_thr_1/messages",
+          { prompt: "Follow up", mode: "steer", commandId: "cmd_1" },
+        ],
+        [
+          "POST",
+          "https://trevize.example.test/api/v1/threads/tvz_thr_1/respond",
+          {
+            interruptId: "req_1",
+            status: "resolved",
+            payload: { decision: "accept" },
+            commandId: "cmd_2",
+          },
+        ],
+        ["POST", "https://trevize.example.test/api/v1/threads/tvz_thr_1/stop", null],
+      ]);
+    }),
+  );
+
+  it.effect("preserves retryAfterSeconds and wake phase on 409 conflict errors", () =>
+    Effect.gen(function* () {
+      const error = yield* TrevizeApi.sendThreadMessageOnce(config, "tvz_thr_1", {
+        prompt: "Wake up",
+        commandId: "cmd_1",
+      }).pipe(
+        Effect.provide(
+          layerTrevizeHttp(
+            [],
+            [
+              () =>
+                Response.json(
+                  {
+                    message: "Environment is starting",
+                    data: { retryAfterSeconds: 4, phase: "repositories", recovering: true },
+                  },
+                  { status: 409 },
+                ),
+            ],
+          ),
+        ),
+        Effect.flip,
+      );
+
+      expect(error).toMatchObject({
+        reason: "request",
+        status: 409,
+        retryAfterSeconds: 4,
+        phase: "repositories",
+        recovering: true,
+      });
+    }),
+  );
+
+  it.effect("lists cloud providers and falls back to empty list on 404", () =>
+    Effect.gen(function* () {
+      const calls: Array<Call> = [];
+      const providers = yield* TrevizeApi.listCloudProviders(config, "ws_1").pipe(
+        Effect.provide(
+          layerTrevizeHttp(calls, [
+            () =>
+              Response.json({
+                providers: [
+                  {
+                    providerInstanceId: "claudeAgent",
+                    driver: "claudeAgent",
+                    displayName: "Claude",
+                    available: true,
+                    reason: null,
+                    defaultModel: "claude-sonnet-4-6",
+                    models: null,
+                  },
+                ],
+              }),
+          ]),
+        ),
+      );
+      expect(providers).toHaveLength(1);
+      expect(calls[0]?.url).toBe(
+        "https://trevize.example.test/api/v1/workspaces/ws_1/cloud-providers",
+      );
+
+      const fallback = yield* TrevizeApi.listCloudProviders(config, "ws_old").pipe(
+        Effect.provide(layerTrevizeHttp([], [() => Response.json({}, { status: 404 })])),
+      );
+      expect(fallback).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "streams thread SSE events with bearer auth, Last-Event-ID, and heartbeat comments",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<Call> = [];
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(": ping\n\n"));
+            controller.enqueue(
+              encoder.encode(
+                'id: 1\ndata: {"protocolVersion":2,"sequence":1,"kind":"snapshot","item":{"kind":"synchronized"}}\n\n',
+              ),
+            );
+            controller.enqueue(encoder.encode('id: 2\ndata: {"protocolVersion":2,"sequence":2,'));
+            controller.enqueue(
+              encoder.encode('"kind":"event","item":{"kind":"synchronized"}}\n\n'),
+            );
+            controller.close();
+          },
+        });
+        const frames = yield* TrevizeApi.streamThreadEvents(config, "tvz_thr_1", {
+          lastEventId: 0,
+        }).pipe(
+          Stream.runCollect,
+          Effect.provide(
+            layerTrevizeHttp(calls, [
+              () =>
+                new Response(body, {
+                  status: 200,
+                  headers: { "content-type": "text/event-stream" },
+                }),
+            ]),
+          ),
+        );
+
+        expect(calls[0]?.url).toBe("https://trevize.example.test/api/v1/threads/tvz_thr_1/events");
+        expect(calls[0]?.authorization).toBe("Bearer tvz_test");
+        expect(calls[0]?.lastEventId).toBe("0");
+        expect(calls[0]?.headerNames).not.toContain("traceparent");
+        expect(frames).toEqual([
+          {
+            protocolVersion: 2,
+            sequence: 1,
+            kind: "snapshot",
+            item: { kind: "synchronized" },
+          },
+          {
+            protocolVersion: 2,
+            sequence: 2,
+            kind: "event",
+            item: { kind: "synchronized" },
+          },
+        ]);
+      }),
   );
 });

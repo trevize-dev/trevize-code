@@ -1,11 +1,7 @@
 import { Connection } from "@t3tools/client-runtime/connection";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
-import {
-  BoundedThreadSnapshotLoader,
-  ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
+import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import { TrevizeSync } from "@t3tools/client-runtime/trevize";
+import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -20,8 +16,9 @@ import * as ConnectionPlatform from "./platform";
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
 const layerSnapshotLoader = Layer.mergeAll(
-  BoundedThreadSnapshotLoader.layer,
-  ShellSnapshotLoader.layer,
+  // Trevize: bypass HTTP snapshots for the virtual `trevize-cloud` environment so state uses its session streams.
+  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
+  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
 );
@@ -42,6 +39,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       usageLimitSources: true,
       hostPressure: true,
       usageLimitsCommand: true,
+      decorateDriver: TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud,
     }),
   ),
   Layer.provideMerge(

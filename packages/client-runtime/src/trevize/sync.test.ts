@@ -89,6 +89,7 @@ describe("TrevizeClientSettings", () => {
       baseUrl: "https://trevize.example.test",
       workspaceId: null,
       autoConnect: true,
+      cloudAdapter: false,
       managedOrigins: [],
     });
   });
