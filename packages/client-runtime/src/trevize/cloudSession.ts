@@ -355,7 +355,8 @@ export const makeTrevizeCloudSession: (
               repositories: provideHttp(listRepositories(config, workspace.id)).pipe(
                 Effect.orElseSucceed((): ReadonlyArray<TrevizeRepository> => []),
               ),
-              threads: provideHttp(listWorkspaceThreads(config, workspace.id)),
+              // Space orchestrators and workers belong to their space, not a project.
+              threads: provideHttp(listWorkspaceThreads(config, workspace.id, { spaceId: "none" })),
             },
             { concurrency: 3 },
           ).pipe(Effect.map((data) => ({ workspace, ...data }))),

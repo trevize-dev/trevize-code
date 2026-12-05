@@ -232,7 +232,7 @@ describe("makeTrevizeCloudSession", () => {
                 ],
               });
             }
-            if (req.url.includes("/api/v1/threads?workspaceId=ws_1")) {
+            if (req.url.includes("/api/v1/threads?workspaceId=ws_1&spaceId=none")) {
               return Response.json({
                 threads: [
                   {
