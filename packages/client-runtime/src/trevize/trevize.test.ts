@@ -252,25 +252,46 @@ describe("Trevize API client", () => {
     }),
   );
 
-  it.effect("polls connect while the environment is starting", () =>
+  it.effect("polls connect while the environment is starting and reports progress", () =>
     Effect.gen(function* () {
       const calls: Array<Call> = [];
-      const fiber = yield* TrevizeApi.connectWhenReady(config, "env_1").pipe(
+      const seen: Array<TrevizeApi.TrevizeWakeProgress> = [];
+      const fiber = yield* TrevizeApi.connectWhenReady(config, "env_1", {
+        onProgress: (progress) => Effect.sync(() => void seen.push(progress)),
+      }).pipe(
         Effect.provide(
           layerTrevizeHttp(calls, [
-            () => Response.json({ status: "starting", retryAfterSeconds: 5 }),
-            () => Response.json({ status: "starting", retryAfterSeconds: 0 }),
+            () =>
+              Response.json({
+                status: "starting",
+                retryAfterSeconds: 5,
+                phase: "network",
+                recovering: false,
+              }),
+            () =>
+              Response.json({
+                status: "starting",
+                retryAfterSeconds: 0,
+                phase: "runtime",
+                recovering: false,
+              }),
             () => Response.json(readyJson),
           ]),
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("5 seconds");
-      // A zero retry hint is clamped to one second rather than spinning.
-      yield* TestClock.adjust("1 second");
+      // Server hints above 2s are capped so waking connects promptly once ready.
+      yield* TestClock.adjust("2 seconds");
+      // A zero retry hint is clamped to 500ms rather than spinning.
+      yield* TestClock.adjust("500 millis");
       const result = yield* Fiber.join(fiber);
 
       expect(result.pairingToken).toBe("pairing-token");
+      expect(seen).toEqual([
+        { status: "starting", phase: "network", recovering: false, error: null },
+        { status: "starting", phase: "runtime", recovering: false, error: null },
+        { status: "ready", phase: null, recovering: false, error: null },
+      ]);
       expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(
         Array.from(
           { length: 3 },
@@ -283,7 +304,7 @@ describe("Trevize API client", () => {
   it.effect("gives up once the bounded wait would be exceeded", () =>
     Effect.gen(function* () {
       const fiber = yield* TrevizeApi.connectWhenReady(config, "env_1", {
-        maxWaitMs: 12_000,
+        maxWaitMs: 5_000,
       }).pipe(
         Effect.flip,
         Effect.provide(
@@ -297,7 +318,7 @@ describe("Trevize API client", () => {
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("4 seconds");
       const error = yield* Fiber.join(fiber);
 
       expect(error.reason).toBe("timeout");
@@ -356,7 +377,7 @@ describe("dispatchThread", () => {
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("1 second");
       const result = yield* Fiber.join(fiber);
 
       expect(result.threadId).toBe(dispatchedJson.threadId);
@@ -416,9 +437,9 @@ describe("wakeWhenReady", () => {
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("3 seconds");
-      // An unknown status without a retry hint waits the default two seconds.
       yield* TestClock.adjust("2 seconds");
+      // An unknown status without a retry hint waits the default one second.
+      yield* TestClock.adjust("1 second");
       yield* Fiber.join(fiber);
 
       expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([

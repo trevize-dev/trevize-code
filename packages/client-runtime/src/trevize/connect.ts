@@ -6,7 +6,12 @@ import { BearerConnectionCredential, type ConnectionCatalogEntry } from "../conn
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import * as ConnectionOnboarding from "../connection/onboarding.ts";
 import { connectionRoutes } from "../connection/routes.ts";
-import { connectWhenReady, type TrevizeApiConfig, type TrevizeEnvironment } from "./api.ts";
+import {
+  connectWhenReady,
+  type TrevizeApiConfig,
+  type TrevizeEnvironment,
+  type TrevizeWakeProgress,
+} from "./api.ts";
 
 /**
  * Credential-store id for the Trevize bearer token (a pasted API key or a device
@@ -49,11 +54,17 @@ export const connectTrevizeEnvironment = Effect.fn("clientRuntime.trevize.connec
     readonly config: TrevizeApiConfig;
     readonly environment: Pick<TrevizeEnvironment, "id" | "title">;
     readonly maxWaitMs?: number;
+    readonly onProgress?: (progress: TrevizeWakeProgress) => Effect.Effect<void>;
   }) {
     const ready = yield* connectWhenReady(
       input.config,
       input.environment.id,
-      input.maxWaitMs === undefined ? undefined : { maxWaitMs: input.maxWaitMs },
+      input.maxWaitMs === undefined && input.onProgress === undefined
+        ? undefined
+        : {
+            ...(input.maxWaitMs === undefined ? {} : { maxWaitMs: input.maxWaitMs }),
+            ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
+          },
     );
     const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
     const label = input.environment.title?.trim() || ready.label;

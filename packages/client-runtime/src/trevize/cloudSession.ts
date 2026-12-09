@@ -48,6 +48,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   TrevizeApiError,
+  clampStartPollDelayMs,
   listCloudProviders,
   listProjects,
   listRepositories,
@@ -75,9 +76,7 @@ import {
 
 const DEFAULT_SHELL_POLL_INTERVAL = Duration.seconds(20);
 const DEFAULT_WAKE_MAX_WAIT_MS = 5 * 60_000;
-const MIN_WAKE_RETRY_SECONDS = 1;
-const MAX_WAKE_RETRY_SECONDS = 15;
-const DEFAULT_WAKE_RETRY_SECONDS = 2;
+const DEFAULT_WAKE_RETRY_SECONDS = 1;
 /** Pause before reopening a thread's event stream that the server ended. */
 const THREAD_EVENTS_REOPEN_MS = 1_000;
 /** Longest pause between reconnect attempts after network failures. */
@@ -166,8 +165,7 @@ function mapApiErrorToRpcClientError(error: TrevizeApiError): RpcClientError.Rpc
 }
 
 function clampWakeRetryMs(retryAfterSeconds: number | undefined): number {
-  const seconds = retryAfterSeconds ?? DEFAULT_WAKE_RETRY_SECONDS;
-  return Math.min(MAX_WAKE_RETRY_SECONDS, Math.max(MIN_WAKE_RETRY_SECONDS, seconds)) * 1000;
+  return clampStartPollDelayMs(retryAfterSeconds, DEFAULT_WAKE_RETRY_SECONDS * 1_000);
 }
 
 function extractStringAnswers(

@@ -1,4 +1,6 @@
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { TrevizeSync } from "@t3tools/client-runtime/trevize";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 /**
  * The steps a Trevize environment start shows, in order. Trevize reports
@@ -67,5 +69,44 @@ export function resolveTrevizeEnvironmentNotice(input: {
   if (input.waking) return starting(null, false);
   if (progress?.status === "failed") return { kind: "failed", error: progress.error };
   if (progress?.status === "stopped" || input.sleeping) return { kind: "asleep" };
+  return null;
+}
+
+export type TrevizeAutoWakeMode = "sleeping" | "reconnecting" | null;
+
+/**
+ * Whether opening/viewing `environmentId` should ask Trevize to wake it right now.
+ * Returns `"sleeping"` when Trevize already reported it stopped, or `"reconnecting"`
+ * when a managed Trevize environment's connection already failed between sync ticks
+ * (e.g. it idled to sleep and the gateway answered 503 with auto-wake off).
+ */
+export function resolveTrevizeAutoWakeMode(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly connectionPhase: EnvironmentConnectionPhase | null;
+  readonly awaitingApproval?: boolean | undefined;
+  readonly sync: Pick<
+    TrevizeSync.TrevizeCloudSyncState,
+    "sleeping" | "waking" | "progress" | "managedEnvironments"
+  >;
+}): TrevizeAutoWakeMode {
+  const { environmentId, connectionPhase, sync } = input;
+  if (
+    environmentId === null ||
+    connectionPhase === "connected" ||
+    connectionPhase === "offline" ||
+    connectionPhase === "error" ||
+    connectionPhase === "unsupported" ||
+    input.awaitingApproval === true
+  ) {
+    return null;
+  }
+  if (sync.waking.has(environmentId)) return null;
+  if (sync.sleeping.has(environmentId)) return "sleeping";
+  const progress = sync.progress.get(environmentId);
+  if (progress?.status === "failed") return null;
+  if (progress !== undefined && TrevizeSync.isTrevizeStartInFlight(progress)) return null;
+  if (connectionPhase === "reconnecting" && sync.managedEnvironments.has(environmentId)) {
+    return "reconnecting";
+  }
   return null;
 }

@@ -163,7 +163,8 @@ function SpaceContent({
   // ChatView wakes its own environment; this covers the wait before it mounts.
   useWakeSleepingTrevizeEnvironment(
     ref?.environmentId ?? null,
-    environment?.connection.phase === "connected",
+    environment?.connection.phase ?? null,
+    environment?.connection.awaitingApproval,
   );
   const connectError = useConnectSpaceThread(activeThread, target?._tag === "Connect");
 

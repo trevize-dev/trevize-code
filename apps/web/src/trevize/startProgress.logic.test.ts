@@ -1,6 +1,12 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import type { TrevizeApi, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTrevizeEnvironmentNotice, trevizeStartStepOf } from "./startProgress.logic";
+import {
+  resolveTrevizeAutoWakeMode,
+  resolveTrevizeEnvironmentNotice,
+  trevizeStartStepOf,
+} from "./startProgress.logic";
 
 describe("resolveTrevizeEnvironmentNotice", () => {
   const progress = (
@@ -86,6 +92,111 @@ describe("resolveTrevizeEnvironmentNotice", () => {
         progress: undefined,
         waking: false,
         sleeping: false,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("resolveTrevizeAutoWakeMode", () => {
+  const ENV_A = EnvironmentId.make("t3-env-a");
+  const trevizeEnv: TrevizeApi.TrevizeEnvironment = {
+    id: "env_a",
+    workspaceId: "ws_1",
+    title: "Sandbox",
+    status: "running",
+    repositoryIds: [],
+    httpBaseUrl: "https://env-env_a.gw.example.test",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  };
+  type AutoWakeSync = Pick<
+    TrevizeSync.TrevizeCloudSyncState,
+    "sleeping" | "waking" | "progress" | "managedEnvironments"
+  >;
+  const baseSync = (overrides: Partial<AutoWakeSync> = {}): AutoWakeSync => ({
+    sleeping: new Map(),
+    waking: new Set(),
+    progress: new Map(),
+    managedEnvironments: new Map([[ENV_A, trevizeEnv]]),
+    ...overrides,
+  });
+
+  it("wakes immediately when Trevize already reported the environment sleeping", () => {
+    const sync = baseSync({
+      sleeping: new Map([[ENV_A, { ...trevizeEnv, status: "stopped" }]]),
+    });
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: ENV_A,
+        connectionPhase: "connecting",
+        sync,
+      }),
+    ).toBe("sleeping");
+  });
+
+  it("probes wake immediately when a managed Trevize environment drops to reconnecting before sync sees it stopped", () => {
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: ENV_A,
+        connectionPhase: "reconnecting",
+        sync: baseSync(),
+      }),
+    ).toBe("reconnecting");
+  });
+
+  it("does not probe wake during initial connecting, offline, failed, in-flight start, approval, or non-Trevize environments", () => {
+    const sync = baseSync();
+    expect(
+      resolveTrevizeAutoWakeMode({ environmentId: ENV_A, connectionPhase: "connecting", sync }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeAutoWakeMode({ environmentId: ENV_A, connectionPhase: "connected", sync }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeAutoWakeMode({ environmentId: ENV_A, connectionPhase: "offline", sync }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeAutoWakeMode({ environmentId: ENV_A, connectionPhase: "error", sync }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: ENV_A,
+        connectionPhase: "reconnecting",
+        awaitingApproval: true,
+        sync,
+      }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: EnvironmentId.make("local-env"),
+        connectionPhase: "reconnecting",
+        sync,
+      }),
+    ).toBeNull();
+
+    const failedSync = baseSync({
+      progress: new Map([
+        [ENV_A, { status: "failed", phase: null, recovering: false, error: "boom" }],
+      ]),
+    });
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: ENV_A,
+        connectionPhase: "reconnecting",
+        sync: failedSync,
+      }),
+    ).toBeNull();
+
+    const startingSync = baseSync({
+      progress: new Map([
+        [ENV_A, { status: "starting", phase: "network", recovering: false, error: null }],
+      ]),
+    });
+    expect(
+      resolveTrevizeAutoWakeMode({
+        environmentId: ENV_A,
+        connectionPhase: "reconnecting",
+        sync: startingSync,
       }),
     ).toBeNull();
   });

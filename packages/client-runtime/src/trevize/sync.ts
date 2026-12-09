@@ -259,6 +259,25 @@ function startProgressFromWake(wake: TrevizeWakeProgress): TrevizeStartProgress 
 }
 
 /**
+ * Every non-archived Trevize environment saved on this device, keyed by its
+ * T3 environment id. Used to recognize Trevize environments immediately even
+ * between background sync ticks (for example, when a sandbox just went to
+ * sleep and the gateway answers 503 before the next sync runs).
+ */
+function findManagedEnvironments(
+  environments: ReadonlyArray<TrevizeEnvironment>,
+  saved: ReadonlyArray<ConnectionCatalogEntry>,
+): ReadonlyMap<EnvironmentId, TrevizeEnvironment> {
+  const managed = new Map<EnvironmentId, TrevizeEnvironment>();
+  for (const environment of environments) {
+    if (environment.status === "archived") continue;
+    const environmentId = findSavedTrevizeEnvironment(saved, environment.httpBaseUrl);
+    if (environmentId !== null) managed.set(environmentId, environment);
+  }
+  return managed;
+}
+
+/**
  * Saved environments that run one-off cloud sessions: Trevize environments
  * outside spaces, which Trevize itself treats as single tasks. New threads
  * never default to them, and they archive instead of settling.
@@ -283,13 +302,15 @@ export interface TrevizeCloudSyncState {
   readonly error: string | null;
   /** Every environment of every workspace, from the last successful sync. */
   readonly environments: ReadonlyArray<TrevizeEnvironment>;
+  /** Saved non-archived Trevize environments keyed by their T3 environment id. */
+  readonly managedEnvironments: ReadonlyMap<EnvironmentId, TrevizeEnvironment>;
   /** Saved environments Trevize reports as stopped. */
   readonly sleeping: ReadonlyMap<EnvironmentId, TrevizeEnvironment>;
   /** Saved environments a wake is in flight for. */
   readonly waking: ReadonlySet<EnvironmentId>;
   /**
    * Saved Trevize environments that are not running, with what Trevize
-   * reports about them. Refreshed every few seconds while a start runs.
+   * reports about them. Refreshed every second while a start runs.
    */
   readonly progress: ReadonlyMap<EnvironmentId, TrevizeStartProgress>;
   /** Saved environments of one-off cloud sessions (`findCloudSessionEnvironments`). */
@@ -315,6 +336,7 @@ export const EMPTY_TREVIZE_CLOUD_SYNC_STATE: TrevizeCloudSyncState = {
   lastSyncedAt: null,
   error: null,
   environments: [],
+  managedEnvironments: new Map(),
   sleeping: new Map(),
   waking: new Set(),
   progress: new Map(),
@@ -462,7 +484,7 @@ export class TrevizeCloudSync extends Context.Service<
 
 const SYNC_INTERVAL = Duration.seconds(30);
 /** How often a start's progress is polled while one runs. */
-const START_PROGRESS_INTERVAL = Duration.seconds(3);
+const START_PROGRESS_INTERVAL = Duration.seconds(1);
 /** Background pairing only targets running environments, so this is short. */
 const PAIR_MAX_WAIT_MS = 30_000;
 
@@ -520,6 +542,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
   const settingsStore = yield* TrevizeSettingsStore;
   const connectivity = yield* Connectivity.Connectivity;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const serviceScope = yield* Effect.scope;
   const context = yield* Effect.context<
     | ConnectionCredentialStore.ConnectionCredentialStore
     | ConnectionOnboarding.ConnectionOnboarding
@@ -751,36 +774,52 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       );
     }
 
-    // Woken elsewhere (another device, Trevize itself): connect again.
-    yield* resumeRetries([...wasSleeping.keys()].filter((id) => !sleeping.has(id)));
+    // Woken elsewhere (another device, Trevize itself): connect again once it runs.
+    const activeWaking = yield* Ref.get(waking);
+    yield* resumeRetries(
+      [...wasSleeping.keys()].filter((id) => {
+        if (sleeping.has(id) || activeWaking.has(id)) return false;
+        const entry = progress.get(id);
+        return entry === undefined || !isTrevizeStartInFlight(entry);
+      }),
+    );
 
     const managedOrigins = [...new Set([...plan.managedOrigins, ...keptOrigins])].sort();
     if (managedOrigins.join("\n") !== [...settings.managedOrigins].sort().join("\n")) {
       yield* settingsStore.update((current) => ({ ...current, managedOrigins }));
     }
     // Read after the actions, so environments paired just now count.
-    const sessionEnvironments = findCloudSessionEnvironments(environments, [
-      ...(yield* SubscriptionRef.get(registry.entries)).values(),
-    ]);
+    const savedAfterActions = [...(yield* SubscriptionRef.get(registry.entries)).values()];
+    const managedEnvironments = findManagedEnvironments(environments, savedAfterActions);
+    const sessionEnvironments = findCloudSessionEnvironments(environments, savedAfterActions);
     const now = yield* Clock.currentTimeMillis;
-    yield* SubscriptionRef.update(state, (current) => ({
-      ...current,
-      signedIn: true,
-      syncing: false,
-      lastSyncedAt: now,
-      error: null,
-      environments,
-      sleeping,
-      progress,
-      sessionEnvironments,
-      workspaces,
-      connectedRepositories,
-      ...Option.getOrElse(spaceListing, () => ({
-        spaceWorkspaceIds: current.spaceWorkspaceIds,
-        spaces: current.spaces,
-        spaceThreads: current.spaceThreads,
-      })),
-    }));
+    yield* SubscriptionRef.update(state, (current) => {
+      const mergedProgress = new Map(progress);
+      // Keep live progress from an active wake instead of overwriting it with an older listing.
+      for (const id of activeWaking) {
+        const live = current.progress.get(id);
+        if (live !== undefined) mergedProgress.set(id, live);
+      }
+      return {
+        ...current,
+        signedIn: true,
+        syncing: false,
+        lastSyncedAt: now,
+        error: null,
+        environments,
+        managedEnvironments,
+        sleeping,
+        progress: mergedProgress,
+        sessionEnvironments,
+        workspaces,
+        connectedRepositories,
+        ...Option.getOrElse(spaceListing, () => ({
+          spaceWorkspaceIds: current.spaceWorkspaceIds,
+          spaces: current.spaces,
+          spaceThreads: current.spaceThreads,
+        })),
+      };
+    });
   }).pipe(
     Effect.catch((error) =>
       SubscriptionRef.update(state, (current) => ({
@@ -839,12 +878,21 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
         message: "Trevize does not list this environment.",
       });
     }
+    let pausedByWake = false;
+    let wakeCompleted = false;
     yield* setWaking(environmentId, true);
     yield* Effect.gen(function* () {
       yield* wakeWhenReady(loaded.value.config, environment.id, {
-        onProgress: (wakeProgress) =>
-          setProgress(environmentId, startProgressFromWake(wakeProgress)),
+        onProgress: Effect.fn("TrevizeCloudSync.wake.onProgress")(function* (wakeProgress) {
+          const entry = startProgressFromWake(wakeProgress);
+          if (entry !== null && isTrevizeStartInFlight(entry) && !pausedByWake) {
+            pausedByWake = true;
+            yield* registry.setRetriesPaused(environmentId, true);
+          }
+          yield* setProgress(environmentId, entry);
+        }),
       }).pipe(Effect.provideContext(context));
+      wakeCompleted = true;
       yield* SubscriptionRef.update(state, (latest) => {
         const sleeping = new Map(latest.sleeping);
         sleeping.delete(environmentId);
@@ -853,7 +901,20 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       yield* registry.setRetriesPaused(environmentId, false);
       yield* registry.retryNow(environmentId);
       yield* syncNow;
-    }).pipe(Effect.ensuring(setWaking(environmentId, false)));
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          yield* setWaking(environmentId, false);
+          if (pausedByWake && !wakeCompleted) {
+            const latest = yield* SubscriptionRef.get(state);
+            const entry = latest.progress.get(environmentId);
+            if (!latest.sleeping.has(environmentId) && entry?.status !== "failed") {
+              yield* registry.setRetriesPaused(environmentId, false);
+            }
+          }
+        }),
+      ),
+    );
   });
 
   const restart = Effect.fn("TrevizeCloudSync.restart")(function* (environmentId: EnvironmentId) {
@@ -916,7 +977,18 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
           message: target.reason,
         });
       case "Saved":
-        if (target.sleeping) yield* wake(target.environmentId);
+        if (target.sleeping) {
+          // Return the route immediately so the thread opens with cached history and live wake progress.
+          yield* wake(target.environmentId).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not wake a sleeping Trevize environment.", {
+                environmentId: target.environmentId,
+                error,
+              }),
+            ),
+            Effect.forkIn(serviceScope),
+          );
+        }
         return {
           environmentId: target.environmentId,
           threadId: target.threadId,
@@ -1116,6 +1188,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     // Known before the next sync, so a new thread opened meanwhile never lands here.
     yield* SubscriptionRef.update(state, (current) => ({
       ...current,
+      managedEnvironments: new Map([...current.managedEnvironments, [environmentId, environment]]),
       sessionEnvironments: new Map([...current.sessionEnvironments, [environmentId, environment]]),
     }));
     input.onPhase?.("starting-agent");
@@ -1170,11 +1243,13 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       Effect.tapError(() => registry.setRetriesPaused(environmentId, false)),
     );
     yield* SubscriptionRef.update(state, (current) => {
+      const managedEnvironments = new Map(current.managedEnvironments);
+      managedEnvironments.delete(environmentId);
       const sessionEnvironments = new Map(current.sessionEnvironments);
       sessionEnvironments.delete(environmentId);
       const sleeping = new Map(current.sleeping);
       sleeping.delete(environmentId);
-      return { ...current, sessionEnvironments, sleeping };
+      return { ...current, managedEnvironments, sessionEnvironments, sleeping };
     });
     // The next sync would remove it too, since Trevize no longer lists it.
     yield* registry.remove(environmentId).pipe(
