@@ -263,5 +263,6 @@ if a pattern changed. Prune entries that no longer apply.
   `DesktopPreReadyPlatform.test.ts`), and redacted `T3_RELEASE_BASE_URL_SHOWN` in
   `packages/ssh/src/tunnel.ts`. Upstream's bulk test pruning removed the last callers of 4
   unused-in-fork upstream items (`clerkAppearance.ts`, `@clerk/electron` in `apps/web`,
-  `connectCliSignInRedirectUrl`, `isCiEnvironment`), ignored in `knip.jsonc`. New upstream workflow
-  `mobile-nitro-cd.yml` added.
+  `connectCliSignInRedirectUrl`, `isCiEnvironment`), ignored in `knip.jsonc`. Also update
+  `apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts` to use `trevize-v`
+  tags. New upstream workflow `mobile-nitro-cd.yml` added.

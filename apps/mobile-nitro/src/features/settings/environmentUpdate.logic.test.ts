@@ -17,15 +17,17 @@ describe("releasesFromFeed", () => {
 
 describe("newerRelease", () => {
   it("offers a newer release on the same channel", () => {
-    expect(newerRelease("0.0.28", [{ tag_name: "v0.0.29" }])).toBe("0.0.29");
+    expect(newerRelease("0.0.28", [{ tag_name: "trevize-v0.0.29" }])).toBe("0.0.29");
   });
 
   it("is null when the environment already runs the newest release", () => {
-    expect(newerRelease("0.0.29", [{ tag_name: "v0.0.29" }])).toBeNull();
+    expect(newerRelease("0.0.29", [{ tag_name: "trevize-v0.0.29" }])).toBeNull();
   });
 
   it("is undefined when no release on the channel is listed", () => {
-    expect(newerRelease("0.0.28", [{ tag_name: "v0.0.30-nightly.20261126.1" }])).toBeUndefined();
-    expect(newerRelease("0.0.28", [{ tag_name: "v0.0.29", draft: true }])).toBeUndefined();
+    expect(
+      newerRelease("0.0.28", [{ tag_name: "trevize-v0.0.30-nightly.20261126.1" }]),
+    ).toBeUndefined();
+    expect(newerRelease("0.0.28", [{ tag_name: "trevize-v0.0.29", draft: true }])).toBeUndefined();
   });
 });
