@@ -251,3 +251,17 @@ if a pattern changed. Prune entries that no longer apply.
   was a new `@clerk/react` mock needing `~/cloud/trevizeAccount`. On macOS, `packages/ssh/src/tunnel.test.ts`
   `names missing gzip` fails because `bsdtar` uses built-in zlib, and `scripts/build-desktop-artifact.test.ts`
   needs a non-dotfile `TMPDIR` (e.g. `TMPDIR=/tmp`) so `@electron/asar` unpacks native binaries.
+- **v0.1.15 (2026-12-09).** 1,310 upstream commits (`8ec6425010..v0.1.15`), 61 conflicting files
+  (35 code/test, 22 i18n catalogs, 3 deleted Android splash PNGs, lockfile). PR #46 had been
+  squash-merged into `main`, losing `8ec6425010` as a parent; recorded it first with
+  `git merge --no-ff -s ours 8ec6425010` before merging `v0.1.15` (merge sync PRs with a real merge
+  commit, never squash). Upstream removed `setLabel` from `EnvironmentRegistry` and added
+  `followServerLabel`, `relayGeneration`, and `setPinned` (update `trevize/sync.test.ts`), added
+  `isElectron` chunk preloading to `apps/web/src/main.tsx`, added `wireTransferBenchmark.integration.test.ts`
+  (needs `RemoteDesktopService` mock), added `BranchToolbarEnvironmentSelector.browser.test.tsx`
+  (needs `~/trevize/cloudSessions` mock), added Linux `/xdg/<appId>/open-url` wrapper (rebrand
+  `DesktopPreReadyPlatform.test.ts`), and redacted `T3_RELEASE_BASE_URL_SHOWN` in
+  `packages/ssh/src/tunnel.ts`. Upstream's bulk test pruning removed the last callers of 4
+  unused-in-fork upstream items (`clerkAppearance.ts`, `@clerk/electron` in `apps/web`,
+  `connectCliSignInRedirectUrl`, `isCiEnvironment`), ignored in `knip.jsonc`. New upstream workflow
+  `mobile-nitro-cd.yml` added.
