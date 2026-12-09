@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { msg, T } from "gt-react";
 import {
   isAtomCommandInterrupted,
@@ -15,7 +16,9 @@ import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
 import {
+  resolveTrevizeAutoWakeMode,
   resolveTrevizeEnvironmentNotice,
+  type TrevizeAutoWakeMode,
   type TrevizeEnvironmentNotice,
 } from "./startProgress.logic";
 
@@ -63,23 +66,47 @@ export function reportWakeFailure(result: AtomCommandResult<unknown, unknown>) {
   });
 }
 
-/** Wakes a sleeping Trevize environment once per environment, e.g. when one of its threads opens. */
+/**
+ * Wakes a sleeping (or freshly stopped) Trevize environment once per disconnect
+ * cycle, e.g. when one of its threads opens.
+ */
 export function useWakeSleepingTrevizeEnvironment(
   environmentId: EnvironmentId | null,
-  connected: boolean,
+  connectionPhase: EnvironmentConnectionPhase | null,
+  awaitingApproval?: boolean,
 ) {
-  const sleep = useTrevizeSleepState(environmentId, connected);
+  const sync = useAtomValue(Trevize.syncStateValueAtom);
+  const mode = resolveTrevizeAutoWakeMode({
+    environmentId,
+    connectionPhase,
+    awaitingApproval,
+    sync,
+  });
   const wake = useAtomCommand(Trevize.wakeEnvironment, { reportFailure: false });
-  const attempted = useRef<EnvironmentId | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Trevize to wake the environment when it is seen sleeping
+  const attempted = useRef<{
+    readonly environmentId: EnvironmentId;
+    readonly mode: Exclude<TrevizeAutoWakeMode, null>;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Trevize to wake a sleeping or freshly-stopped environment when opened
   useEffect(() => {
-    // Forget the attempt once it woke, so a later sleep wakes again.
-    if (sleep === null) attempted.current = null;
-    if (sleep !== "sleeping" || environmentId === null) return;
-    if (attempted.current === environmentId) return;
-    attempted.current = environmentId;
-    void wake(environmentId).then(reportWakeFailure);
-  }, [environmentId, sleep, wake]);
+    // Forget the attempt once connected (or unset), so a later sleep wakes again.
+    if (connectionPhase === "connected" || environmentId === null) {
+      attempted.current = null;
+      return;
+    }
+    if (mode === null) return;
+    if (
+      attempted.current !== null &&
+      attempted.current.environmentId === environmentId &&
+      (attempted.current.mode === mode || attempted.current.mode === "sleeping")
+    ) {
+      return;
+    }
+    attempted.current = { environmentId, mode };
+    void wake(environmentId).then((result) => {
+      if (mode === "sleeping") reportWakeFailure(result);
+    });
+  }, [connectionPhase, environmentId, mode, wake]);
 }
 
 export function TrevizeWakeButton({

@@ -376,7 +376,7 @@ describe("makeTrevizeCloudSession", () => {
                 {
                   message: "Sandbox is waking",
                   data: {
-                    retryAfterSeconds: 2,
+                    retryAfterSeconds: 5,
                     phase: messageAttempts === 1 ? "sandbox" : "runtime",
                     recovering: false,
                   },
@@ -415,9 +415,10 @@ describe("makeTrevizeCloudSession", () => {
           threadId,
           status: "starting",
           phase: "sandbox",
-          retryAfterSeconds: 2,
+          retryAfterSeconds: 5,
         });
 
+        // A 5s retry hint is capped at 2s so waking threads deliver promptly once ready.
         yield* TestClock.adjust("2 seconds");
         const progress2 = (yield* SubscriptionRef.get(session.wakeProgress)).get(threadId);
         expect(progress2?.phase).toBe("runtime");

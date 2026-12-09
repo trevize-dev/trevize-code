@@ -1455,7 +1455,8 @@ export default function ChatView(props: ChatViewProps) {
   // Opening a thread of a stopped Trevize Cloud environment wakes it.
   useWakeSleepingTrevizeEnvironment(
     activeEnvironment?.environmentId ?? null,
-    activeEnvironment?.connection.phase === "connected",
+    activeEnvironment?.connection.phase ?? null,
+    activeEnvironment?.connection.awaitingApproval,
   );
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {

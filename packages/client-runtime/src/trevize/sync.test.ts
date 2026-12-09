@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -275,6 +276,8 @@ const makeHarness = Effect.fn(function* (input: {
   readonly repositories?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** A follow-up prompt Trevize fails to send. */
   readonly failMessage?: string;
+  /** Optional queued responses for `POST /environments/{id}/wake`. */
+  readonly wakeResponses?: Array<() => Response>;
 }) {
   const requests: Array<string> = [];
   const createdSpaces: Array<unknown> = [];
@@ -394,7 +397,8 @@ const makeHarness = Effect.fn(function* (input: {
       );
     }
     if (/^\/api\/v1\/environments\/[^/]+\/wake$/.test(url.pathname)) {
-      return Promise.resolve(Response.json({ status: "running" }));
+      const next = input.wakeResponses?.shift();
+      return Promise.resolve(next ? next() : Response.json({ status: "running" }));
     }
     if (url.pathname === "/api/v1/spaces" && (init.method ?? "GET") === "GET") {
       return Promise.resolve(
@@ -631,18 +635,46 @@ describe("TrevizeCloudSync", () => {
           ...trevizeEnvironment("env_a", "starting"),
           start: { phase: "runtime", recovering: true },
         };
-        yield* TestClock.adjust("3 seconds");
+        yield* TestClock.adjust("1 second");
         yield* awaitState((state) => state.progress.get(T3_A)?.phase === "runtime");
         expect(harness.requests).toContain("GET /api/v1/environments/env_a");
         expect(harness.retried).toEqual([]);
 
         // Running now: retried without waiting for the next sync.
         environments[0] = trevizeEnvironment("env_a", "running");
-        yield* TestClock.adjust("3 seconds");
+        yield* TestClock.adjust("1 second");
         yield* awaitState((state) => !state.progress.has(T3_A));
         expect(harness.retried).toContain(T3_A);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "keeps retries paused while a sleeping environment is still starting across a sync tick",
+    () =>
+      Effect.gen(function* () {
+        const environments: Array<TrevizeEnvironment> = [trevizeEnvironment("env_a", "stopped")];
+        const harness = yield* makeHarness({
+          saved: [savedEntry(T3_A, origin("env_a"))],
+          environments,
+          managedOrigins: [],
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.sleeping.has(T3_A));
+          expect([...harness.paused]).toEqual([T3_A]);
+
+          environments[0] = {
+            ...trevizeEnvironment("env_a", "starting"),
+            start: { phase: "network", recovering: false },
+          };
+          yield* TestClock.adjust("30 seconds");
+          yield* awaitState((state) => state.progress.get(T3_A)?.phase === "network");
+          // Still starting: do not resume retries prematurely until it actually runs.
+          expect([...harness.paused]).toEqual([T3_A]);
+          expect(harness.retried).toEqual([]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("re-pairs a saved environment whose credential was rejected", () =>
@@ -687,6 +719,70 @@ describe("TrevizeCloudSync", () => {
       expect(harness.pairings.map((pairing) => pairing.host)).toEqual([origin("env_a")]);
       expect(harness.removed).toEqual([T3_A]);
     }),
+  );
+
+  it.effect("opens a saved sleeping thread immediately while waking in the background", () =>
+    Effect.gen(function* () {
+      const environments = [trevizeEnvironment("env_a", "stopped")];
+      const harness = yield* makeHarness({
+        saved: [savedEntry(T3_A, origin("env_a"))],
+        environments,
+        managedOrigins: [],
+        wakeResponses: [
+          () => Response.json({ status: "starting", phase: "network", retryAfterSeconds: 5 }),
+          () => {
+            environments[0] = trevizeEnvironment("env_a", "running");
+            return Response.json({ status: "running" });
+          },
+        ],
+      });
+      const task = { environmentId: "env_a", runtimeThreadId: "t3-thread-1" };
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.sleeping.has(T3_A));
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        const route = yield* sync.openTask(task);
+        expect(route).toEqual({ environmentId: T3_A, threadId: "t3-thread-1" });
+
+        // Wake runs in the background, reporting progress and retrying once running.
+        yield* awaitState((state) => state.progress.get(T3_A)?.phase === "network");
+        yield* TestClock.adjust("2 seconds");
+        yield* awaitState((state) => !state.waking.has(T3_A) && !state.sleeping.has(T3_A));
+        expect(harness.retried).toContain(T3_A);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect(
+    "pauses retries while waking a freshly stopped managed environment and retries once running",
+    () =>
+      Effect.gen(function* () {
+        const environments = [trevizeEnvironment("env_a", "running")];
+        const harness = yield* makeHarness({
+          saved: [savedEntry(T3_A, origin("env_a"))],
+          environments,
+          managedOrigins: [],
+          wakeResponses: [
+            () => Response.json({ status: "starting", phase: "network", retryAfterSeconds: 1 }),
+            () => Response.json({ status: "running" }),
+          ],
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.managedEnvironments.has(T3_A));
+          expect([...harness.paused]).toEqual([]);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+
+          const fiber = yield* Effect.forkChild(sync.wake(T3_A));
+          yield* awaitState((state) => state.progress.get(T3_A)?.phase === "network");
+          expect([...harness.paused]).toEqual([T3_A]);
+
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(fiber);
+          expect([...harness.paused]).toEqual([]);
+          expect(harness.retried).toContain(T3_A);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 
   it.effect("opens a thread by connecting its environment", () =>
