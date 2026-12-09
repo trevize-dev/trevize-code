@@ -321,8 +321,10 @@ const makeHarness = Effect.fn(function* (input: {
     setRetriesPaused: (environmentId, isPaused) =>
       Effect.sync(() => void (isPaused ? paused.add(environmentId) : paused.delete(environmentId))),
     stopLearningRoutes: (environmentId) => Effect.sync(() => void optedOut.push(environmentId)),
+    relayGeneration: Effect.succeed(0),
     setEnabled: () => Effect.die("unused"),
-    setLabel: () => Effect.die("unused"),
+    followServerLabel: () => Effect.die("unused"),
+    setPinned: () => Effect.die("unused"),
     setCompatibility: () => Effect.die("unused"),
     state: () => Effect.succeed(input.connection ?? AVAILABLE_CONNECTION_STATE),
     stateChanges: () => Stream.empty,
