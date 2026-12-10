@@ -5,7 +5,7 @@ import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/h
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ThreadId } from "@t3tools/contracts";
+import { type ProviderOptionSelection, ThreadId } from "@t3tools/contracts";
 
 /**
  * Client for the Trevize public API (`/api/v1`). Trevize runs T3 servers in
@@ -1165,7 +1165,8 @@ export interface TrevizeThreadTurnSettings {
   readonly modelSelection?: {
     readonly instanceId: string;
     readonly model: string;
-    readonly options?: unknown;
+    /** Provider options as `[{ id, value }]`, like Trevize Code's model selection. */
+    readonly options?: ReadonlyArray<ProviderOptionSelection>;
   };
   readonly runtimeMode?: string;
   readonly interactionMode?: string;
