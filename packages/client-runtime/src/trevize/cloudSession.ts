@@ -69,6 +69,7 @@ import { translatableDetail } from "../errors/translatable.ts";
 import { WsRpcClientGroup } from "../rpc/clientGroup.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { messageIdForCommand, rewriteMessageIds } from "./messageIds.ts";
 import {
   TrevizeApiError,
   clampStartPollDelayMs,
@@ -543,6 +544,8 @@ export const makeTrevizeCloudSession: (
    * does not list them, so they overlay its shells, and the next message carries
    * the ones the sandbox has not received yet.
    */
+  // Sandbox message id -> the composer's id, for messages sent from here.
+  const sentMessageIdsRef = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   const chosenSettingsRef = yield* Ref.make<ReadonlyMap<ThreadId, ChosenTurnSettings>>(new Map());
   /**
    * Triage state saved here, with when the save completed. A shell poll that
@@ -956,7 +959,12 @@ export const makeTrevizeCloudSession: (
               const currentMapping = (yield* Ref.get(threadIndexRef)).get(input.threadId);
               const projectId =
                 currentMapping?.projectId ?? fallbackProjectId ?? ProjectId.make("unknown");
-              return yield* decodeCloudThreadStreamItem(frame, projectId);
+              const sentMessageIds = yield* Ref.get(sentMessageIdsRef);
+              const item =
+                sentMessageIds.size > 0
+                  ? rewriteMessageIds(frame.item, sentMessageIds)
+                  : frame.item;
+              return yield* decodeCloudThreadStreamItem({ ...frame, item }, projectId);
             }),
           ),
           Stream.mapError((error) =>
@@ -1176,6 +1184,9 @@ export const makeTrevizeCloudSession: (
             yield* chooseSettings(command.threadId, { modelSelection: command.modelSelection });
           }
           const settings = yield* takeUnsentSettings(command.threadId);
+          yield* Ref.update(sentMessageIdsRef, (existing) =>
+            new Map(existing).set(messageIdForCommand(command.commandId), command.messageId),
+          );
           yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
             sendThreadMessageOnce(config, apiThreadId, {
               prompt: command.text,
