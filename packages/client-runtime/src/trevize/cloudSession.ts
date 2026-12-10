@@ -171,6 +171,12 @@ const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
 );
 
+interface SavedUserState {
+  readonly state: TrevizeThreadUserState;
+  /** Clock time the save completed. */
+  readonly savedAt: number;
+}
+
 interface ChosenTurnSettings {
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
@@ -427,6 +433,12 @@ export const makeTrevizeCloudSession: (
    * the ones the sandbox has not received yet.
    */
   const chosenSettingsRef = yield* Ref.make<ReadonlyMap<ThreadId, ChosenTurnSettings>>(new Map());
+  /**
+   * Triage state saved here, with when the save completed. A shell poll that
+   * started before a save finished may carry the thread's previous state, so the
+   * save is applied over it; a poll started after it reads the saved state.
+   */
+  const savedUserStatesRef = yield* Ref.make<ReadonlyMap<ThreadId, SavedUserState>>(new Map());
   /** Each project's shown title, which carries a workspace suffix when names clash. */
   const projectTitlesRef = yield* Ref.make<ReadonlyMap<ProjectId, ProjectTitle>>(new Map());
   const pendingCreatesRef = yield* Ref.make<ReadonlyMap<ThreadId, PendingThreadCreate>>(new Map());
@@ -491,6 +503,7 @@ export const makeTrevizeCloudSession: (
 
   const pollShellSnapshot: () => Effect.Effect<OrchestrationV2ShellStreamItem, TrevizeApiError> =
     Effect.fn("clientRuntime.trevize.cloudSession.pollShellSnapshot")(function* () {
+      const pollStartedAt = yield* Clock.currentTimeMillis;
       const workspaces = yield* provideHttp(listWorkspaces(config));
       const workspaceData = yield* Effect.forEach(
         workspaces,
@@ -589,9 +602,17 @@ export const makeTrevizeCloudSession: (
       }
 
       const chosenSettings = yield* Ref.get(chosenSettingsRef);
+      const savedUserStates = yield* Ref.modify(savedUserStatesRef, (existing) => {
+        const pending = new Map(
+          [...existing].filter(([, saved]) => saved.savedAt >= pollStartedAt),
+        );
+        return [pending, pending] as const;
+      });
       const withChosen = (shell: OrchestrationV2ThreadShell) => {
+        const saved = savedUserStates.get(shell.id);
+        const triaged = saved ? applyUserState(shell, saved.state) : shell;
         const chosen = chosenSettings.get(shell.id);
-        return chosen ? applyChosenSettings(shell, chosen) : shell;
+        return chosen ? applyChosenSettings(triaged, chosen) : triaged;
       };
       activeThreads.splice(0, activeThreads.length, ...activeThreads.map(withChosen));
       archivedThreads.splice(0, archivedThreads.length, ...archivedThreads.map(withChosen));
@@ -884,6 +905,10 @@ export const makeTrevizeCloudSession: (
             cause: error,
           }),
       ),
+    );
+    const savedAt = yield* Clock.currentTimeMillis;
+    yield* Ref.update(savedUserStatesRef, (existing) =>
+      new Map(existing).set(command.threadId, { state: saved, savedAt }),
     );
     yield* publishShellChange(command.threadId, (shell) => applyUserState(shell, saved));
     return { sequence: yield* nextCommandSequence };
