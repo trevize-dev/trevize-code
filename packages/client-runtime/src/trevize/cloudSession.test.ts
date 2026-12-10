@@ -46,7 +46,7 @@ import {
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
 } from "./cloudProjection.ts";
-import { makeTrevizeCloudSession } from "./cloudSession.ts";
+import { makeTrevizeCloudSession, trevizeProjectName } from "./cloudSession.ts";
 
 const config: TrevizeApiConfig = {
   baseUrl: "https://trevize.example.test",
@@ -567,6 +567,58 @@ describe("makeTrevizeCloudSession", () => {
         }),
       ),
   );
+
+  it.effect("renames a Trevize project through projects.mutate and refuses other changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) return Response.json({ items: [] });
+          if (req.method === "PATCH" && req.url.endsWith("/api/v1/projects/prj_1")) {
+            return Response.json({
+              id: "prj_1",
+              workspaceId: "ws_1",
+              name: "Renamed",
+              repositories: [{ repositoryId: "repo_1", folder: null, fullName: "acme/web" }],
+              createdAt: "2026-10-01T00:00:00.000Z",
+              updatedAt: "2026-10-02T00:00:00.000Z",
+            });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+
+        const project = yield* session.client[WS_METHODS.projectsMutate]({
+          type: "project.update",
+          commandId: CommandId.make("cmd_rename"),
+          projectId: ProjectId.make("prj_1"),
+          title: TrimmedNonEmptyString.make("Renamed"),
+        });
+        expect(project.title).toBe("Renamed");
+        expect(project.deletedAt).toBeNull();
+        const patch = calls.find((call) => call.method === "PATCH");
+        expect(patch?.body).toEqual({ name: "Renamed" });
+
+        const iconExit = yield* Effect.exit(
+          session.client[WS_METHODS.projectsMutate]({
+            type: "project.update",
+            commandId: CommandId.make("cmd_icon"),
+            projectId: ProjectId.make("prj_1"),
+            faviconPath: TrimmedNonEmptyString.make("icon.png"),
+          }),
+        );
+        expect(Exit.isFailure(iconExit)).toBe(true);
+        expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it("maps an edited title back to the Trevize name, dropping a clash suffix", () => {
+    const known = { name: "web", title: "web (Acme)" };
+    expect(trevizeProjectName("web (Acme)", known)).toBe("web");
+    expect(trevizeProjectName("site (Acme)", known)).toBe("site");
+    expect(trevizeProjectName(" site ", { name: "web", title: "web" })).toBe("site");
+  });
 
   it.effect("fails unsupported unary and streaming RPC methods cleanly instead of hanging", () =>
     Effect.scoped(

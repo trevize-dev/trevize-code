@@ -32,6 +32,10 @@ import type { RpcSession } from "../rpc/session.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
+import {
+  TREVIZE_CLOUD_ENVIRONMENT_ID,
+  TREVIZE_CLOUD_SESSION_STATE,
+} from "../trevize/cloudProjection.ts";
 
 /** @public Required to name the error in consumers' inferred session results. */
 export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttpClientUnavailable>()(
@@ -214,6 +218,10 @@ function makeEnvironmentSessionAtoms<R, E>(
         );
         if (prepared === null || Option.isNone(connection)) {
           return Effect.never;
+        }
+        // Trevize: the virtual cloud environment has no auth endpoint to ask.
+        if (prepared.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID) {
+          return Effect.succeed(TREVIZE_CLOUD_SESSION_STATE);
         }
         if (connection.value !== backoffConnection) {
           backoffConnection = connection.value;

@@ -1,4 +1,7 @@
 import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_RUNTIME_MODE,
@@ -18,10 +21,12 @@ import {
   SourceControlProviderKind,
   ThreadId,
   TrimmedNonEmptyString,
+  type AuthSessionState,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
   type RepositoryIdentity,
+  type ServerAuthDescriptor,
   type ServerConfig,
   type ServerProvider,
   type ServerProviderModel,
@@ -43,6 +48,27 @@ export const TREVIZE_CLOUD_ENVIRONMENT_ID = EnvironmentId.make("trevize-cloud");
 export const TREVIZE_CLOUD_CONNECTION_ID = "trevize:cloud";
 export const TREVIZE_CLOUD_LABEL = "Trevize Cloud";
 const TREVIZE_CLOUD_ROOT = "/trevize";
+
+const TREVIZE_CLOUD_AUTH: ServerAuthDescriptor = {
+  policy: "remote-reachable",
+  bootstrapMethods: [],
+  sessionMethods: ["bearer-access-token"],
+  sessionCookieName: TrimmedNonEmptyString.make("trevize_cloud"),
+  serverUpdateScope: AuthEnvironmentMaintainScope,
+};
+
+/**
+ * The session `trevize-cloud` reports in place of asking a server: Trevize has
+ * no T3 auth endpoint, and the API key may read and operate threads and
+ * projects. Trevize still checks each request (renaming a project is limited
+ * to its creator and workspace admins).
+ */
+export const TREVIZE_CLOUD_SESSION_STATE: AuthSessionState = {
+  authenticated: true,
+  auth: TREVIZE_CLOUD_AUTH,
+  permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+  sessionMethod: "bearer-access-token",
+};
 
 const DEFAULT_CLOUD_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const DEFAULT_CLOUD_MODEL = DEFAULT_MODEL;
@@ -260,12 +286,7 @@ export function synthesizeCloudServerConfig(options?: {
         threadStop: true,
       },
     },
-    auth: {
-      policy: "remote-reachable",
-      bootstrapMethods: [],
-      sessionMethods: ["bearer-access-token"],
-      sessionCookieName: TrimmedNonEmptyString.make("trevize_cloud"),
-    },
+    auth: TREVIZE_CLOUD_AUTH,
     cwd: TrimmedNonEmptyString.make(TREVIZE_CLOUD_ROOT),
     keybindingsConfigPath: TrimmedNonEmptyString.make(`${TREVIZE_CLOUD_ROOT}/keybindings.json`),
     keybindings: [],
