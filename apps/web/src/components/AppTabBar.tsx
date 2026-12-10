@@ -16,8 +16,9 @@ import {
   SettingsIcon,
   SquarePenIcon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   closeAppTab,
@@ -51,10 +52,17 @@ import {
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { useSpaces } from "../trevize/Spaces";
+import { shouldShowInstanceBadge } from "../providerInstances";
+import { useEnvironmentIdentities, useEnvironmentMachines } from "../state/environments";
+import type { SidebarThreadSummary } from "../types";
+import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { IssueGlyph } from "./issue/issuePresentation";
+import { ProjectFavicon } from "./ProjectFavicon";
+import { sidebarProviderEntriesAtom } from "./Sidebar";
+import { type SidebarProviderEntry, SidebarThreadTooltip } from "./sidebar/SidebarThreadRow";
+import { ThreadHoverCardTrigger } from "./ThreadHoverCard";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Button } from "./ui/button";
-import { PanelTabCloseButton } from "./ui/panel-tab-close-button";
 import { ScrollArea } from "./ui/scroll-area";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -203,6 +211,49 @@ function AppTabIcon({ kind }: { readonly kind: AppTabRouteTarget["kind"] }) {
   }
 }
 
+const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+
+function AppTabThreadCard({ thread }: { readonly thread: SidebarThreadSummary }) {
+  const project = useProject(scopeProjectRef(thread.environmentId, thread.projectId));
+  const providerEntryByInstanceId =
+    useAtomValue(sidebarProviderEntriesAtom).get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES;
+  const environmentLabel =
+    useEnvironmentIdentities().find(
+      (environment) => environment.environmentId === thread.environmentId,
+    )?.label ?? null;
+  const environmentMachine = useEnvironmentMachines().get(thread.environmentId) ?? "server";
+  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const providerEntry = providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const selectedModel = providerEntry?.models.find(
+    (model) => model.slug === thread.modelSelection.model,
+  );
+  return (
+    <SidebarThreadTooltip
+      thread={thread}
+      project={project}
+      projectIconFallbacks={[]}
+      projectDisplayName={project?.title ?? null}
+      environmentLabel={environmentLabel}
+      environmentMachine={environmentMachine}
+      providerEntry={providerEntry}
+      providerEntryByInstanceId={providerEntryByInstanceId}
+      showInstanceBadge={
+        providerEntry !== null &&
+        shouldShowInstanceBadge(providerEntry, providerEntryByInstanceId.values())
+      }
+      modelInstanceId={modelInstanceId}
+      modelLabel={
+        selectedModel
+          ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+          : thread.modelSelection.model
+      }
+      branchMismatch={null}
+      terminalStatus={null}
+      terminalProcessCount={0}
+    />
+  );
+}
+
 function AppTabItem({
   tab,
   active,
@@ -230,6 +281,10 @@ function AppTabItem({
     draftSession ? scopeProjectRef(draftSession.environmentId, draftSession.projectId) : null,
   );
   const spacesState = useSpaces();
+  const threadProject = useProject(
+    threadShell ? scopeProjectRef(threadShell.environmentId, threadShell.projectId) : null,
+  );
+  const leadingProject = threadProject ?? draftProject;
 
   let title: string;
   switch (target.kind) {
@@ -284,6 +339,35 @@ function AppTabItem({
     itemRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
 
+  const label = (
+    <button
+      type="button"
+      className="cursor-pointer flex min-w-0 flex-1 items-center gap-2 before:absolute before:inset-0 before:-z-10 before:rounded-md"
+      onClick={() => onActivate(tab.id)}
+    >
+      {leadingProject ? (
+        <ProjectFavicon project={leadingProject} className="size-4 shrink-0" />
+      ) : (
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <AppTabIcon kind={target.kind} />
+        </span>
+      )}
+      <span className="truncate">{title}</span>
+    </button>
+  );
+  let trigger: ReactNode;
+  if (threadShell) {
+    trigger = (
+      <ThreadHoverCardTrigger
+        card={<AppTabThreadCard thread={threadShell} />}
+        side="bottom"
+        render={label}
+      />
+    );
+  } else {
+    trigger = <SharedTooltipTrigger render={label} label={title} side="bottom" />;
+  }
+
   return (
     <div
       ref={itemRef}
@@ -302,40 +386,30 @@ function AppTabItem({
         onClose(tab.id);
       }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-8 w-56 shrink-0 items-center gap-1 rounded-md pr-1 pl-2.5 text-sm",
         isElectron && "[-webkit-app-region:no-drag]",
         active
           ? "bg-accent text-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
       )}
     >
-      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(tab.id)}>
-        <AppTabIcon kind={target.kind} />
-      </PanelTabCloseButton>
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
-            onClick={() => onActivate(tab.id)}
-          >
-            <span className="truncate">{title}</span>
-          </button>
-        }
-        label={title}
-        side="bottom"
-      />
+      {trigger}
+      <button
+        type="button"
+        aria-label={gt`Close ${{ title }}`}
+        className={cn(
+          "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100",
+          active && "opacity-100",
+        )}
+        onClick={() => onClose(tab.id)}
+      >
+        <XIcon className="size-3.5" />
+      </button>
     </div>
   );
 }
 
-export function AppTabBar({
-  isMacosDesktop,
-  isWindowFullscreen,
-}: {
-  readonly isMacosDesktop: boolean;
-  readonly isWindowFullscreen: boolean;
-}) {
+export function AppTabBar() {
   const gt = useGT();
   const router = useRouter();
   const tabs = useAppTabsStore((state) => state.tabs);
@@ -371,7 +445,6 @@ export function AppTabBar({
 
   if (!visible) return null;
 
-  const macosInset = isMacosDesktop && !isWindowFullscreen;
   const newTabLabel = newTabShortcutLabel
     ? gt`New tab (${{ shortcut: newTabShortcutLabel }})`
     : gt`New tab`;
@@ -380,8 +453,7 @@ export function AppTabBar({
     <div
       data-app-tab-bar=""
       className={cn(
-        "flex h-(--app-tabs-height) shrink-0 items-center border-b border-border/70 bg-sidebar/95 pr-2 pl-(--app-tabs-padding-left) select-none",
-        macosInset && "pt-1.5",
+        "fixed top-0 right-0 left-(--app-tabs-left) z-40 flex h-(--app-tabs-height) items-center border-b border-border/70 bg-background pr-2 pl-(--app-tabs-padding-left) select-none",
         isElectron && "drag-region",
         isElectron && "wco:pr-(--workspace-native-controls-inset)",
       )}

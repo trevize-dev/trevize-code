@@ -468,7 +468,7 @@ export function AppSidebarLayout({
   );
   const tabsBarVisible = useAppTabsStore((state) => showSidebar && state.tabs.length > 1);
   const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen && !tabsBarVisible
+    isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
@@ -480,8 +480,11 @@ export function AppSidebarLayout({
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <div
-        className="flex h-dvh min-h-0 w-full flex-col overflow-hidden"
+      <SidebarProvider
+        className="h-dvh! min-h-0!"
+        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        storageKey="chat_thread_sidebar_open"
+        style={sidebarProviderStyle}
         data-app-tabs-open={tabsBarVisible ? "true" : undefined}
         data-app-tabs-macos-inset={
           tabsBarVisible && isMacosDesktop && !isWindowFullscreen ? "true" : undefined
@@ -489,49 +492,38 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
+            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            <Sidebar
+              side="left"
+              collapsible="offcanvas"
+              data-app-sidebar=""
+              {...sidebarArea}
+              role="navigation"
+              aria-label={gt`Threads`}
+              resizable={{
+                collapseOnResize: true,
+                maxWidth: sidebarMaximumWidth,
+                minWidth: sidebarMinimumWidth,
+                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                  nextWidth <= currentWidth ||
+                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                onResize: setSidebarWidth,
+              }}
+              style={windowControlsInsetStyle}
+            >
+              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <SidebarRail onDoubleClick={resetSidebarWidth} />
+            </Sidebar>
             <AppTabLifecycle />
-            <AppTabBar isMacosDesktop={isMacosDesktop} isWindowFullscreen={isWindowFullscreen} />
+            <AppTabBar />
           </>
         ) : null}
-        <SidebarProvider
-          className="min-h-0! flex-1"
-          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-          storageKey="chat_thread_sidebar_open"
-          style={sidebarProviderStyle}
-        >
-          {showSidebar ? (
-            <>
-              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-              <Sidebar
-                side="left"
-                collapsible="offcanvas"
-                data-app-sidebar=""
-                {...sidebarArea}
-                role="navigation"
-                aria-label={gt`Threads`}
-                resizable={{
-                  collapseOnResize: true,
-                  maxWidth: sidebarMaximumWidth,
-                  minWidth: sidebarMinimumWidth,
-                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                    nextWidth <= currentWidth ||
-                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                  onResize: setSidebarWidth,
-                }}
-                style={windowControlsInsetStyle}
-              >
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                <SidebarRail onDoubleClick={resetSidebarWidth} />
-              </Sidebar>
-            </>
-          ) : null}
-          {children}
-          <BackgroundThreadAnnouncer />
-          <SidebarControl showSidebar={showSidebar} />
-          {isElectron ? <HistorySwipeNavigation /> : null}
-        </SidebarProvider>
-      </div>
+        {children}
+        <BackgroundThreadAnnouncer />
+        <SidebarControl showSidebar={showSidebar} />
+        {isElectron ? <HistorySwipeNavigation /> : null}
+      </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );
 }

@@ -1979,40 +1979,33 @@ code {
   -webkit-app-region: initial;
 }
 
-/* App-level tab bar layout offsets (only active when 2+ tabs are open). */
+/* App-level tab bar (2+ tabs): sits in the content column's titlebar row and pushes the content down; the sidebar keeps its place. */
 [data-app-tabs-open="true"] {
-  --app-tabs-height: 2.25rem;
-  --app-tabs-padding-left: 0.5rem;
+  --app-tabs-height: var(--workspace-topbar-height);
+  --app-tabs-left: 0px;
+  --app-tabs-padding-left: calc(
+    var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 0.5rem
+  );
 }
 
 [data-app-tabs-open="true"][data-app-tabs-macos-inset="true"] {
-  --app-tabs-height: 2.75rem;
-  --app-tabs-padding-left: var(--desktop-window-controls-inset, 90px);
+  --app-tabs-padding-left: calc(
+    var(--desktop-window-controls-inset, 90px) + var(--workspace-titlebar-control-size) + 0.75rem
+  );
 }
 
-.wco [data-app-tabs-open="true"] {
-  --app-tabs-height: max(2.25rem, var(--native-titlebar-height, 2.5rem));
+[data-app-tabs-open="true"]:has(> [data-slot="sidebar"][data-state="expanded"]) {
+  --app-tabs-left: var(--sidebar-width);
+  --app-tabs-padding-left: 0.5rem;
 }
 
 [data-app-tabs-open="true"] [data-slot="sidebar-inset"] {
-  height: 100%;
+  margin-top: var(--app-tabs-height);
+  height: calc(100% - var(--app-tabs-height));
 }
 
-[data-app-tabs-open="true"] [data-slot="sidebar-container"] {
-  top: var(--app-tabs-height);
-  height: calc(100svh - var(--app-tabs-height));
-}
-
-[data-app-tabs-open="true"] .fixed[data-workspace-titlebar-controls],
-[data-app-tabs-open="true"] .fixed[data-sidebar-control] {
+[data-app-tabs-open="true"] .fixed[data-workspace-titlebar-controls] {
   top: calc(var(--workspace-controls-top) + var(--app-tabs-height));
-}
-
-.wco [data-app-tabs-open="true"] [data-slot="sidebar-wrapper"] {
-  --workspace-controls-top: 0px;
-  --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
-  --workspace-native-controls-inset: 0px;
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */

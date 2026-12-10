@@ -305,7 +305,7 @@ function SidebarProviderStack(props: {
   );
 }
 
-function SidebarThreadTooltip({
+export function SidebarThreadTooltip({
   thread,
   project,
   projectIconFallbacks,
