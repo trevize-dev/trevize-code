@@ -10,11 +10,11 @@ import {
   type PullRequestSetFilesViewedInput,
 } from "@t3tools/contracts";
 
-import type * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import type {
   ProviderFileRevisions,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type { PullRequestFilesViewedStore } from "./ports.ts";
 import type { PullRequestError, SupportedProject } from "./PullRequestService.ts";
 
 const FILE_REVISIONS_CACHE_TTL = Duration.seconds(60);
@@ -154,7 +154,7 @@ const makeFileRevisions = (dependencies: FileRevisionsDependencies) => {
 };
 
 export interface Dependencies extends FileRevisionsDependencies {
-  readonly filesViewedStore: PullRequestFilesViewed.PullRequestFilesViewedRepository["Service"];
+  readonly filesViewedStore: PullRequestFilesViewedStore["Service"];
   readonly requireProject: (
     ref: PullRequestRef,
   ) => Effect.Effect<SupportedProject, PullRequestError>;

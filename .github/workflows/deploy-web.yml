@@ -66,6 +66,7 @@ jobs:
         env:
           VITE_HOSTED_APP_URL: ${{ env.HOSTED_APP_URL }}
           VITE_TREVIZE_API_URL: ${{ vars.TREVIZE_API_URL || 'https://app.trevize.dev' }}
+          VITE_TREVIZE_CLOUD_SERVER_URL: ${{ vars.TREVIZE_CLOUD_SERVER_URL || '' }}
           VITE_T3CODE_RELAY_URL: ${{ vars.TREVIZE_RELAY_URL }}
         run: |
           set -euo pipefail

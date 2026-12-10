@@ -15,8 +15,15 @@ export function defaultTrevizeBaseUrl(): string {
   return import.meta.env.VITE_TREVIZE_API_URL?.trim() || TrevizeApi.DEFAULT_TREVIZE_API_URL;
 }
 
+export function defaultTrevizeCloudServerUrl(): string | null {
+  return import.meta.env.VITE_TREVIZE_CLOUD_SERVER_URL?.trim() || null;
+}
+
 export function defaultTrevizeSettings(): TrevizeSync.TrevizeClientSettings {
-  return TrevizeSync.defaultTrevizeClientSettings(defaultTrevizeBaseUrl());
+  return TrevizeSync.defaultTrevizeClientSettings(
+    defaultTrevizeBaseUrl(),
+    defaultTrevizeCloudServerUrl(),
+  );
 }
 
 export function readStoredTrevizeSettings(): TrevizeSync.TrevizeClientSettings {

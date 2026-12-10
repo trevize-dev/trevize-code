@@ -91,6 +91,7 @@ describe("TrevizeClientSettings", () => {
       workspaceId: null,
       autoConnect: true,
       cloudAdapter: false,
+      cloudServerUrl: null,
       managedOrigins: [],
     });
   });

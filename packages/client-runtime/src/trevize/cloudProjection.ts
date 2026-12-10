@@ -267,6 +267,7 @@ export function mapCloudProvidersToServerProviders(
 export function synthesizeCloudServerConfig(options?: {
   readonly providers?: ReadonlyArray<TrevizeCloudProvider>;
   readonly nowIso?: IsoDateTime;
+  readonly pullRequests?: boolean;
 }): ServerConfig {
   const nowIso = options?.nowIso ?? nowIsoDateTime();
   const providers = mapCloudProvidersToServerProviders(options?.providers ?? [], nowIso);
@@ -288,6 +289,7 @@ export function synthesizeCloudServerConfig(options?: {
         // stream per row instead of a status stream).
         vcsBranchStatus: true,
         threadForceStop: true,
+        ...(options?.pullRequests === true ? { pullRequests: true, pullRequestChecks: true } : {}),
       },
     },
     auth: TREVIZE_CLOUD_AUTH,

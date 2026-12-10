@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -34,12 +35,15 @@ import * as ConnectionDriver from "../connection/driver.ts";
 import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
 import { connectionRoutes } from "../connection/routes.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
+import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
+import * as PullRequestDiffLoader from "../state/pullRequestDiffHttp.ts";
 import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
 import type { TrevizeApiConfig } from "./api.ts";
 import {
   decorateBoundedThreadSnapshotLoaderForTrevizeCloud,
   decorateConnectionDriverForTrevizeCloud,
+  decoratePullRequestDiffLoaderForTrevizeCloud,
   decorateShellSnapshotLoaderForTrevizeCloud,
 } from "./cloudDriver.ts";
 import {
@@ -47,7 +51,11 @@ import {
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
 } from "./cloudProjection.ts";
-import { makeTrevizeCloudSession, trevizeProjectName } from "./cloudSession.ts";
+import {
+  PULL_REQUEST_WS_METHODS,
+  makeTrevizeCloudSession,
+  trevizeProjectName,
+} from "./cloudSession.ts";
 
 const config: TrevizeApiConfig = {
   baseUrl: "https://trevize.example.test",
@@ -1012,5 +1020,181 @@ describe("cloudDriver decorators", () => {
         expect(Option.isSome(yield* passThroughShell.load(otherPrepared))).toBe(true);
       }),
     ),
+  );
+
+  it.effect(
+    "routes pullRequests.* unary and stream RPCs to the cloud server and reconnects after failure",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const calls: Array<RecordedCall> = [];
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [] });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          const connectInputs: Array<{ httpBaseUrl: string; wsBaseUrl: string; token: string }> =
+            [];
+          let closedScopes = 0;
+          let failNextList = false;
+
+          const makeFakePrClient = (connectionIndex: number): WsRpcProtocolClient =>
+            new Proxy(
+              {
+                [WS_METHODS.pullRequestsList]: () =>
+                  failNextList
+                    ? Effect.fail(
+                        new RpcClientError.RpcClientError({
+                          reason: new RpcClientError.RpcClientDefect({
+                            message: "socket dropped",
+                            cause: undefined,
+                          }),
+                        }),
+                      )
+                    : Effect.succeed({
+                        viewers: { "github.com": `conn-${connectionIndex}` },
+                        entries: [],
+                        providers: [],
+                        errors: [],
+                        truncated: false,
+                      }),
+                [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+                  Stream.make({ revision: connectionIndex }),
+              },
+              {
+                get(target, prop) {
+                  if (typeof prop === "string" && Object.hasOwn(target, prop)) {
+                    return Reflect.get(target, prop);
+                  }
+                  return undefined;
+                },
+              },
+            ) as unknown as WsRpcProtocolClient;
+
+          const session = yield* makeTrevizeCloudSession({
+            config,
+            cloudServerUrl: "https://cloud-pr.trevize.example.test///",
+            makePullRequestRpcClient: (input) =>
+              Effect.gen(function* () {
+                connectInputs.push(input);
+                const idx = connectInputs.length;
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    closedScopes += 1;
+                  }),
+                );
+                return makeFakePrClient(idx);
+              }),
+          }).pipe(Effect.provide(http));
+
+          const initialConfig = yield* session.initialConfig;
+          expect(initialConfig.environment.capabilities.pullRequests).toBe(true);
+          expect(initialConfig.environment.capabilities.pullRequestChecks).toBe(true);
+
+          expect(PULL_REQUEST_WS_METHODS.has(WS_METHODS.pullRequestsList)).toBe(true);
+          expect(PULL_REQUEST_WS_METHODS.has(WS_METHODS.pullRequestsSubscribeRefreshes)).toBe(true);
+          expect(PULL_REQUEST_WS_METHODS.has(WS_METHODS.serverGetConfig)).toBe(false);
+
+          // Lazy: not connected until the first pullRequests.* call.
+          expect(connectInputs).toHaveLength(0);
+
+          // Unary pullRequests.* call connects lazily and reuses the client.
+          const first = yield* session.client[WS_METHODS.pullRequestsList]({ state: "open" });
+          expect(first.viewers["github.com"]).toBe("conn-1");
+          expect(connectInputs).toEqual([
+            {
+              httpBaseUrl: "https://cloud-pr.trevize.example.test",
+              wsBaseUrl: "wss://cloud-pr.trevize.example.test",
+              token: "tvz_test_key",
+            },
+          ]);
+
+          // Stream pullRequests.* call reuses the same active connection.
+          const refreshes = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes](
+            {},
+          ).pipe(Stream.take(1), Stream.runCollect);
+          expect(Array.from(refreshes)).toEqual([{ revision: 1 }]);
+          expect(connectInputs).toHaveLength(1);
+
+          // Non-PR methods stay on the Trevize adapter.
+          const cfg = yield* session.client[WS_METHODS.serverGetConfig]({});
+          expect(cfg.environment.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
+
+          // Transport RpcClientError closes the child scope and forces reconnect on next call.
+          failNextList = true;
+          const failedExit = yield* Effect.exit(
+            session.client[WS_METHODS.pullRequestsList]({ state: "open" }),
+          );
+          expect(Exit.isFailure(failedExit)).toBe(true);
+          expect(closedScopes).toBe(1);
+
+          failNextList = false;
+          const reconnected = yield* session.client[WS_METHODS.pullRequestsList]({
+            state: "open",
+          });
+          expect(reconnected.viewers["github.com"]).toBe("conn-2");
+          expect(connectInputs).toHaveLength(2);
+        }),
+      ),
+  );
+
+  it.effect("rewrites httpBaseUrl for trevize-cloud PR diff loads when configured", () =>
+    Effect.gen(function* () {
+      const seenBaseUrls: Array<string> = [];
+      const baseLoader = PullRequestDiffLoader.PullRequestDiffLoader.of({
+        load: (prepared) =>
+          Effect.sync(() => {
+            seenBaseUrls.push(prepared.httpBaseUrl);
+            return {
+              patch: "diff --git a/a b/a\n",
+              truncated: false,
+              nextCursor: null,
+            };
+          }),
+      });
+
+      const target = new BearerConnectionTarget({
+        environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+        label: TREVIZE_CLOUD_LABEL,
+        connectionId: TREVIZE_CLOUD_CONNECTION_ID,
+      });
+      const cloudPrepared: PreparedConnection = {
+        environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+        label: TREVIZE_CLOUD_LABEL,
+        httpBaseUrl: "https://trevize.example.test",
+        socketUrl: "wss://trevize.example.test",
+        httpAuthorization: { _tag: "Bearer", token: "tvz_secret" },
+        target,
+      };
+      const localPrepared: PreparedConnection = {
+        ...cloudPrepared,
+        environmentId: EnvironmentId.make("local-1"),
+        httpBaseUrl: "http://127.0.0.1:3773",
+      };
+      const diffInput = {
+        projectId: ProjectId.make("proj_1"),
+        repository: "acme/app",
+        number: 42,
+      };
+
+      const configuredLoader = decoratePullRequestDiffLoaderForTrevizeCloud(baseLoader, {
+        getCloudServerUrl: () => "https://cloud-pr.trevize.example.test/",
+      });
+      yield* configuredLoader.load(cloudPrepared, diffInput);
+      yield* configuredLoader.load(localPrepared, diffInput);
+
+      const unconfiguredLoader = decoratePullRequestDiffLoaderForTrevizeCloud(baseLoader, {
+        getCloudServerUrl: () => null,
+      });
+      yield* unconfiguredLoader.load(cloudPrepared, diffInput);
+
+      expect(seenBaseUrls).toEqual([
+        "https://cloud-pr.trevize.example.test",
+        "http://127.0.0.1:3773",
+        "https://trevize.example.test",
+      ]);
+    }),
   );
 });
