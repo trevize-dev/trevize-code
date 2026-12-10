@@ -97,6 +97,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
+import { useWakeSleepingTrevizeEnvironment } from "../cloud/useWakeSleepingTrevizeEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { remoteDesktopEnvironment } from "../../state/remoteDesktop";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -471,6 +472,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const routeName = useRoute().name;
   const routeConnectionState =
     routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
+  useWakeSleepingTrevizeEnvironment(
+    environmentId,
+    routeConnectionState,
+    routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+  );
   const routeThreadKey =
     environmentId !== null && threadIdRaw !== null
       ? scopedThreadKey(environmentId, ThreadId.make(threadIdRaw))

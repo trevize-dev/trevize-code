@@ -1,4 +1,5 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { withTrevizeBrand } from "@t3tools/shared/trevizeBrand";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
@@ -8,6 +9,7 @@ import { View } from "react-native";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+import BRAND_ALIASES from "./trevizeBrandAliases.json";
 
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 // Required on demand: Metro runs every statically imported module at startup, and only one
@@ -28,7 +30,8 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  // Trevize: renames T3 Code in the translations, as the brand Babel plugin does in the source.
+  loadTranslations: async (locale: string) => withTrevizeBrand(CATALOGS[locale]?.(), BRAND_ALIASES),
 });
 
 export function useLanguagePreference(): string {

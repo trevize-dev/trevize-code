@@ -11,7 +11,8 @@ import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-const WORDMARK_SUFFIX = "Code";
+// Trevize: the mark is Trevize's, so the name follows it as on web.
+const WORDMARK_SUFFIX = "Trevize";
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;

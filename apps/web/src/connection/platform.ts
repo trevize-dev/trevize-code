@@ -26,11 +26,7 @@ import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/enviro
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
-import {
-  TrevizeApi,
-  TrevizeCloudProjection,
-  loadTrevizeApiKey,
-} from "@t3tools/client-runtime/trevize";
+import { TrevizeCloudDriver } from "@t3tools/client-runtime/trevize";
 import {
   AuthStandardClientScopes,
   type DesktopBridge,
@@ -713,43 +709,6 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
-// Trevize: register the virtual `trevize-cloud` environment whenever the opt-in
-// cloudAdapter setting is enabled and a Trevize credential is stored.
-const loadTrevizeCloudRegistration = Effect.fn(
-  "web.connectionPlatform.loadTrevizeCloudRegistration",
-)(function* () {
-  const settings = readStoredTrevizeSettings();
-  if (!settings.cloudAdapter) {
-    return Option.none<PlatformConnectionRegistration>();
-  }
-  const apiKey = yield* loadTrevizeApiKey().pipe(Effect.orElseSucceed(() => Option.none<string>()));
-  if (Option.isNone(apiKey) || apiKey.value.trim().length === 0) {
-    return Option.none<PlatformConnectionRegistration>();
-  }
-  const httpBaseUrl = TrevizeApi.normalizeTrevizeBaseUrl(settings.baseUrl);
-  const wsBaseUrl = httpBaseUrl.replace(/^http/i, "ws");
-  const environmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
-  const connectionId = TrevizeCloudProjection.TREVIZE_CLOUD_CONNECTION_ID;
-  const label = TrevizeCloudProjection.TREVIZE_CLOUD_LABEL;
-  return Option.some<PlatformConnectionRegistration>(
-    new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({
-        environmentId,
-        label,
-        connectionId,
-      }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId,
-        label,
-        httpBaseUrl,
-        wsBaseUrl,
-      }),
-      credential: new BearerConnectionCredential({ token: apiKey.value.trim() }),
-    }),
-  );
-});
-
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
@@ -764,9 +723,10 @@ const layerPlatformConnectionSource = Layer.effect(
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
 
-      const trevizeCloud = yield* loadTrevizeCloudRegistration().pipe(
-        Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore),
-      );
+      // Trevize: the virtual `trevize-cloud` environment, while the opt-in cloudAdapter is on.
+      const trevizeCloud = yield* TrevizeCloudDriver.loadTrevizeCloudRegistration(
+        readStoredTrevizeSettings(),
+      ).pipe(Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore));
       if (Option.isSome(trevizeCloud)) {
         registrations.push(trevizeCloud.value);
       }

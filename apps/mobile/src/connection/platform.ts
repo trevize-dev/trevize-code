@@ -2,9 +2,11 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  CredentialStore,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { TrevizeCloudDriver } from "@t3tools/client-runtime/trevize";
 import * as Clock from "effect/Clock";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -18,6 +20,7 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import { readTrevizeSettings } from "../features/cloud/trevizeSettingsStore";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -168,14 +171,23 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
-const layerPlatformConnectionSource = Layer.succeed(
-  PlatformConnectionSource.PlatformConnectionSource,
-  PlatformConnectionSource.PlatformConnectionSource.of({
-    registrations: Stream.empty,
-  }),
-);
-
 const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
+
+// Trevize: the virtual `trevize-cloud` environment, registered while signed in to Trevize.
+const layerPlatformConnectionSource = Layer.effect(
+  PlatformConnectionSource.PlatformConnectionSource,
+  Effect.gen(function* () {
+    const context = yield* Effect.context<CredentialStore.ConnectionCredentialStore>();
+    const load = readTrevizeSettings.pipe(
+      Effect.flatMap(TrevizeCloudDriver.loadTrevizeCloudRegistration),
+      Effect.map(Option.toArray),
+      Effect.provide(context),
+    );
+    return PlatformConnectionSource.PlatformConnectionSource.of({
+      registrations: Stream.tick("5 seconds").pipe(Stream.mapEffect(() => load)),
+    });
+  }),
+).pipe(Layer.provide(layerProvidedConnectionStorage));
 const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
 
 type ConnectionPlatformLayerSource =

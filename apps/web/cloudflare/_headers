@@ -13,3 +13,7 @@
 
 /index.html
   Cache-Control: no-cache
+
+# Universal links: iOS reads this file (copied without its .json extension) as JSON.
+/.well-known/apple-app-site-association
+  Content-Type: application/json
