@@ -47,6 +47,7 @@ import {
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
 } from "./cloudProjection.ts";
+import { messageIdForCommand } from "./messageIds.ts";
 import { makeTrevizeCloudSession, trevizeProjectName } from "./cloudSession.ts";
 
 const config: TrevizeApiConfig = {
@@ -671,6 +672,66 @@ describe("makeTrevizeCloudSession", () => {
           settledAt: null,
           unsettledAt: "2026-12-01T00:00:00.000Z",
         });
+      }),
+    ),
+  );
+
+  it.effect("shows a sent message under the composer's message id", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const commandId = CommandId.make("6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7");
+        const sandboxMessageId = messageIdForCommand(commandId);
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) return Response.json({ items: [] });
+          if (req.url.endsWith("/api/v1/threads/rt_thr_1/messages")) {
+            return Response.json({ threadId: "rt_thr_1", messageId: sandboxMessageId, commandId });
+          }
+          if (req.url.endsWith("/api/v1/threads/rt_thr_1/events")) {
+            // Any field holding the sandbox's id is mapped; the title stands in for a message.
+            const snapshot = sampleSnapshotJson("sandbox_internal_proj");
+            const payload = JSON.stringify({
+              protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              sequence: 3,
+              kind: "snapshot",
+              item: {
+                ...snapshot,
+                projection: {
+                  ...snapshot.projection,
+                  thread: { ...snapshot.projection.thread, title: sandboxMessageId },
+                },
+              },
+            });
+            return new Response(`id: 3\ndata: ${payload}\n\n`, {
+              status: 200,
+              headers: { "content-type": "text/event-stream" },
+            });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+
+        yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId,
+          threadId,
+          messageId: MessageId.make("msg_composer"),
+          text: "test",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+
+        const items = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+          threadId,
+        }).pipe(Stream.take(1), Stream.runCollect);
+        const first = items[0];
+        expect(first?.kind).toBe("snapshot");
+        if (first?.kind === "snapshot") {
+          expect(first.projection.thread.title).toBe("msg_composer");
+        }
       }),
     ),
   );
