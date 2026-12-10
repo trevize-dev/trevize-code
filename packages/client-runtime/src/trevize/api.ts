@@ -134,6 +134,8 @@ export type TrevizeThread = typeof TrevizeThread.Type;
 export const TrevizeProjectRepository = Schema.Struct({
   repositoryId: Schema.String,
   folder: Schema.optional(Schema.NullOr(Schema.String)),
+  /** `owner/repo`; older Trevize servers omit it. */
+  fullName: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TrevizeProjectRepository = typeof TrevizeProjectRepository.Type;
 
@@ -1057,6 +1059,41 @@ export const listProjects = Effect.fn("clientRuntime.trevize.listProjects")(func
   }
   const body = yield* execute(config, request, ProjectsResponse);
   return body.projects;
+});
+
+export const getProject = Effect.fn("clientRuntime.trevize.getProject")(function* (
+  config: TrevizeApiConfig,
+  projectId: string,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.get(apiUrl(config, `/projects/${encodeURIComponent(projectId)}`)),
+    TrevizeProject,
+  );
+});
+
+export interface TrevizeProjectPatch {
+  readonly name?: string;
+  /** A repository is referenced by its Trevize id or its `owner/repo` name. */
+  readonly repositories?: ReadonlyArray<{
+    readonly repositoryId: string;
+    readonly folder: string | null;
+  }>;
+}
+
+/** Renames a project or replaces its repositories. Creator or workspace admin only. */
+export const updateProject = Effect.fn("clientRuntime.trevize.updateProject")(function* (
+  config: TrevizeApiConfig,
+  projectId: string,
+  patch: TrevizeProjectPatch,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.patch(apiUrl(config, `/projects/${encodeURIComponent(projectId)}`)).pipe(
+      HttpClientRequest.bodyJsonUnsafe(patch),
+    ),
+    TrevizeProject,
+  );
 });
 
 export interface TrevizeStartCloudThreadInput {

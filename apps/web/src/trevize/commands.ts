@@ -179,6 +179,57 @@ export const signOut = createRuntimeCommand(connectionAtomRuntime, {
     ),
 });
 
+/** The stored Trevize URL and credential, or a failure asking to sign in. */
+const storedApiConfig = loadTrevizeApiKey().pipe(
+  Effect.flatMap(
+    Option.match({
+      onNone: () =>
+        Effect.fail(
+          new TrevizeApi.TrevizeApiError({
+            reason: "unauthorized",
+            message: "Sign in to Trevize first.",
+          }),
+        ),
+      onSome: (apiKey): Effect.Effect<TrevizeApi.TrevizeApiConfig> =>
+        Effect.succeed({ baseUrl: readStoredTrevizeSettings().baseUrl, apiKey }),
+    }),
+  ),
+);
+
+/** A Trevize Cloud project with the repositories its workspace can add. */
+export const loadCloudProject = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:load-cloud-project",
+  execute: Effect.fn("Trevize.loadCloudProject")(function* (projectId: string) {
+    const config = yield* storedApiConfig;
+    const project = yield* TrevizeApi.getProject(config, projectId);
+    const workspaceRepositories = yield* TrevizeApi.listRepositories(config, project.workspaceId);
+    return { project, workspaceRepositories };
+  }),
+});
+
+/** Replaces a Trevize Cloud project's repositories (Trevize ids or `owner/repo` names). */
+export const updateCloudProjectRepositories = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:update-cloud-project-repositories",
+  concurrency: {
+    mode: "serial",
+    key: (input: {
+      readonly projectId: string;
+      readonly repositories: ReadonlyArray<TrevizeApi.TrevizeProjectRepository>;
+    }) => input.projectId,
+  },
+  execute: (input) =>
+    storedApiConfig.pipe(
+      Effect.flatMap((config) =>
+        TrevizeApi.updateProject(config, input.projectId, {
+          repositories: input.repositories.map((repository) => ({
+            repositoryId: repository.repositoryId,
+            folder: repository.folder ?? null,
+          })),
+        }),
+      ),
+    ),
+});
+
 export const listWorkspaces = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:list-workspaces",
   execute: (config: TrevizeApi.TrevizeApiConfig) => TrevizeApi.listWorkspaces(config),

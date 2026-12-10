@@ -6,6 +6,7 @@ import {
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2ThreadLaunchError,
   ProjectId,
+  ProjectMutationError,
   ThreadId,
   TrimmedNonEmptyString,
   WS_METHODS,
@@ -20,6 +21,8 @@ import {
   type OrchestrationV2ThreadLaunchResult,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
+  type Project,
+  type ProjectMutation,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -59,6 +62,7 @@ import {
   startCloudThread,
   stopThread,
   streamThreadEvents,
+  updateProject,
   type TrevizeApiConfig,
   type TrevizeCloudProvider,
   type TrevizeProject,
@@ -127,6 +131,26 @@ export interface TrevizeCloudSession extends RpcSession {
   readonly threadMapping: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<TrevizeCloudThreadMapping>>;
+}
+
+interface ProjectTitle {
+  /** The name stored in Trevize. */
+  readonly name: string;
+  /** The title shown here, `name (workspace)` when names clash across workspaces. */
+  readonly title: string;
+}
+
+/**
+ * The Trevize name for a title edited here: keeps a title that was not changed,
+ * and drops the workspace suffix this client added when names clash.
+ */
+export function trevizeProjectName(title: string, known: ProjectTitle): string {
+  const trimmed = title.trim();
+  if (trimmed === known.title) return known.name;
+  const suffix = known.title.startsWith(known.name) ? known.title.slice(known.name.length) : "";
+  return suffix.length > 0 && trimmed.endsWith(suffix)
+    ? trimmed.slice(0, -suffix.length).trim() || trimmed
+    : trimmed;
 }
 
 function unsupportedRpcError(method: string): RpcClientError.RpcClientError {
@@ -281,6 +305,8 @@ export const makeTrevizeCloudSession: (
     new Map(),
   );
   const projectWorkspaceRef = yield* Ref.make<ReadonlyMap<ProjectId, string>>(new Map());
+  /** Each project's shown title, which carries a workspace suffix when names clash. */
+  const projectTitlesRef = yield* Ref.make<ReadonlyMap<ProjectId, ProjectTitle>>(new Map());
   const pendingCreatesRef = yield* Ref.make<ReadonlyMap<ThreadId, PendingThreadCreate>>(new Map());
   const shellSequenceRef = yield* Ref.make(0);
   const commandSequenceRef = yield* Ref.make(0);
@@ -413,6 +439,16 @@ export const makeTrevizeCloudSession: (
         repositoriesById,
         nowIso,
       });
+      const shellTitles = new Map(projectShells.map((shell) => [shell.id, shell.title]));
+      yield* Ref.set(
+        projectTitlesRef,
+        new Map(
+          allProjects.map((project): [ProjectId, ProjectTitle] => {
+            const id = ProjectId.make(project.id);
+            return [id, { name: project.name, title: shellTitles.get(id) ?? project.name }];
+          }),
+        ),
+      );
 
       const activeThreads = [];
       const archivedThreads = [];
@@ -901,6 +937,50 @@ export const makeTrevizeCloudSession: (
       }
     });
 
+  // Trevize projects only have a name to change here; their repositories are
+  // edited in project settings through the Trevize API.
+  const mutateProject: (mutation: ProjectMutation) => Effect.Effect<Project, ProjectMutationError> =
+    Effect.fn("clientRuntime.trevize.cloudSession.mutateProject")(function* (
+      mutation: ProjectMutation,
+    ) {
+      const fail = (message: string, cause?: unknown) =>
+        new ProjectMutationError({
+          commandId: mutation.commandId,
+          message,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      if (mutation.type !== "project.update") {
+        return yield* fail(`Trevize Cloud projects cannot be changed with "${mutation.type}".`);
+      }
+      const { type: _type, commandId: _commandId, projectId, title, ...rest } = mutation;
+      const unsupported = Object.entries(rest)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+      if (unsupported.length > 0 || title === undefined) {
+        return yield* fail(
+          unsupported.length > 0
+            ? `Trevize Cloud projects cannot change ${unsupported.join(", ")}.`
+            : "Nothing to change.",
+        );
+      }
+      const known = (yield* Ref.get(projectTitlesRef)).get(projectId);
+      const name = known ? trevizeProjectName(title, known) : title;
+      const updated = yield* provideHttp(updateProject(config, projectId, { name })).pipe(
+        Effect.mapError((error) => fail(error.message, error)),
+      );
+      yield* PubSub.publish(shellRefreshPubSub, undefined);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const nowIso = IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
+      const [shell] = mapTrevizeProjectsToProjectShells({
+        projects: [updated],
+        workspaces: [],
+        repositoriesById: new Map(),
+        nowIso,
+      });
+      if (shell === undefined) return yield* fail("Trevize returned no project.");
+      return { ...shell, deletedAt: null };
+    });
+
   const launchThread: (
     input: OrchestrationV2ThreadLaunchInput,
   ) => Effect.Effect<OrchestrationV2ThreadLaunchResult, OrchestrationV2ThreadLaunchError> =
@@ -1040,6 +1120,7 @@ export const makeTrevizeCloudSession: (
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: dispatchCommand as (
       ...args: ReadonlyArray<never>
     ) => unknown,
+    [WS_METHODS.projectsMutate]: mutateProject as (...args: ReadonlyArray<never>) => unknown,
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: launchThread as (
       ...args: ReadonlyArray<never>
     ) => unknown,
