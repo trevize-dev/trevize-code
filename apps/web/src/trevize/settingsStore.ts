@@ -20,10 +20,7 @@ export function defaultTrevizeCloudServerUrl(): string | null {
 }
 
 export function defaultTrevizeSettings(): TrevizeSync.TrevizeClientSettings {
-  return TrevizeSync.defaultTrevizeClientSettings(
-    defaultTrevizeBaseUrl(),
-    defaultTrevizeCloudServerUrl(),
-  );
+  return TrevizeSync.defaultTrevizeClientSettings(defaultTrevizeBaseUrl());
 }
 
 export function readStoredTrevizeSettings(): TrevizeSync.TrevizeClientSettings {

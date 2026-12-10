@@ -1,3 +1,7 @@
+/**
+ * Instantiate `PullRequestService` and its read cache per user/tenant in multi-tenant servers:
+ * `viewersByHost`, diff `held` maps, ETag/validator caches, `searchCoverage`, quota caches, and refresh PubSubs are single-tenant.
+ */
 export * from "./ports.ts";
 export { PullRequestProviderRegistry, fromProviders } from "./PullRequestProviderRegistry.ts";
 export {

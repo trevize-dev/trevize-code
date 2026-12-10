@@ -16,6 +16,7 @@ import {
   TrimmedNonEmptyString,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -32,7 +33,11 @@ import {
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import * as ConnectionDriver from "../connection/driver.ts";
-import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import { connectionRoutes } from "../connection/routes.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -53,6 +58,7 @@ import {
 } from "./cloudProjection.ts";
 import {
   PULL_REQUEST_WS_METHODS,
+  isRetryablePullRequestTransportError,
   makeTrevizeCloudSession,
   trevizeProjectName,
 } from "./cloudSession.ts";
@@ -1183,20 +1189,252 @@ describe("cloudDriver decorators", () => {
           const cfg = yield* session.client[WS_METHODS.serverGetConfig]({});
           expect(cfg.environment.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
 
-          // Transport RpcClientError closes the child scope and forces reconnect on next call.
+          // Single transient transport RpcClientError closes the stale client and retries once automatically.
           failNextList = true;
-          const failedExit = yield* Effect.exit(
+          const recoverFiber = yield* Effect.forkChild(
             session.client[WS_METHODS.pullRequestsList]({ state: "open" }),
           );
+          yield* TestClock.adjust("1 millis");
+          expect(closedScopes).toBe(1);
+          failNextList = false;
+          yield* TestClock.adjust("150 millis");
+          const recovered = yield* Fiber.join(recoverFiber);
+          expect(recovered.viewers["github.com"]).toBe("conn-2");
+          expect(connectInputs).toHaveLength(2);
+
+          // Persistent transport RpcClientError fails after retrying once and closes the stale scope.
+          failNextList = true;
+          const failFiber = yield* Effect.forkChild(
+            Effect.exit(session.client[WS_METHODS.pullRequestsList]({ state: "open" })),
+          );
+          yield* TestClock.adjust("200 millis");
+          const failedExit = yield* Fiber.join(failFiber);
           expect(Exit.isFailure(failedExit)).toBe(true);
+          expect(closedScopes).toBe(3);
+          expect(connectInputs).toHaveLength(3);
+        }),
+      ),
+  );
+
+  it.effect(
+    "reconnects routed pullRequests.subscribeRefreshes stream after a transport RpcClientError",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const http = layerFakeHttp([], (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [] });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          let connectCount = 0;
+          let closedScopes = 0;
+
+          const makeFakePrClient = (connectionIndex: number): WsRpcProtocolClient =>
+            new Proxy(
+              {
+                [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+                  connectionIndex === 1
+                    ? Stream.concat(
+                        Stream.make({ revision: 1 }),
+                        Stream.fail(
+                          new RpcClientError.RpcClientError({
+                            reason: new RpcClientError.RpcClientDefect({
+                              message: "socket closed",
+                              cause: undefined,
+                            }),
+                          }),
+                        ),
+                      )
+                    : Stream.make({ revision: 2 }),
+              },
+              {
+                get(target, prop) {
+                  if (typeof prop === "string" && Object.hasOwn(target, prop)) {
+                    return Reflect.get(target, prop);
+                  }
+                  return undefined;
+                },
+              },
+            ) as unknown as WsRpcProtocolClient;
+
+          const session = yield* makeTrevizeCloudSession({
+            config,
+            cloudServerUrl: "https://cloud-pr.trevize.example.test",
+            pullRequestStreamBackoffBaseMs: 250,
+            makePullRequestRpcClient: () =>
+              Effect.gen(function* () {
+                connectCount += 1;
+                const idx = connectCount;
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    closedScopes += 1;
+                  }),
+                );
+                return makeFakePrClient(idx);
+              }),
+          }).pipe(Effect.provide(http));
+
+          const streamFiber = yield* Effect.forkChild(
+            session.client[WS_METHODS.pullRequestsSubscribeRefreshes]({}).pipe(
+              Stream.take(2),
+              Stream.runCollect,
+            ),
+          );
+          yield* TestClock.adjust("1 millis");
+          expect(connectCount).toBe(1);
           expect(closedScopes).toBe(1);
 
-          failNextList = false;
-          const reconnected = yield* session.client[WS_METHODS.pullRequestsList]({
-            state: "open",
+          yield* TestClock.adjust("250 millis");
+          const events = yield* Fiber.join(streamFiber);
+          expect(Array.from(events)).toEqual([{ revision: 1 }, { revision: 2 }]);
+          expect(connectCount).toBe(2);
+        }),
+      ),
+  );
+
+  it.effect(
+    "maps authentication ConnectionBlockedError to EnvironmentAuthorizationError and never retries",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const http = layerFakeHttp([], (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [] });
+            }
+            return Response.json({}, { status: 404 });
           });
-          expect(reconnected.viewers["github.com"]).toBe("conn-2");
-          expect(connectInputs).toHaveLength(2);
+
+          let connectAttempts = 0;
+          const session = yield* makeTrevizeCloudSession({
+            config,
+            cloudServerUrl: "https://cloud-pr.trevize.example.test",
+            pullRequestStreamBackoffBaseMs: 50,
+            makePullRequestRpcClient: () =>
+              Effect.sync(() => {
+                connectAttempts += 1;
+              }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ConnectionBlockedError({
+                      reason: "authentication",
+                      detail: "Trevize token expired.",
+                      hop: "server",
+                      via: "direct",
+                    }),
+                  ),
+                ),
+              ),
+          }).pipe(Effect.provide(http));
+
+          const unaryExit = yield* Effect.exit(
+            session.client[WS_METHODS.pullRequestsList]({ state: "open" }),
+          );
+          expect(Exit.isFailure(unaryExit)).toBe(true);
+          if (Exit.isFailure(unaryExit)) {
+            const failure = Cause.findErrorOption(unaryExit.cause);
+            expect(Option.isSome(failure)).toBe(true);
+            if (Option.isSome(failure)) {
+              expect(failure.value._tag).toBe("EnvironmentAuthorizationError");
+              expect(failure.value.message).toBe("Trevize token expired.");
+              expect(isRetryablePullRequestTransportError(failure.value)).toBe(false);
+            }
+          }
+          expect(connectAttempts).toBe(1);
+
+          const streamExit = yield* Effect.exit(
+            session.client[WS_METHODS.pullRequestsSubscribeRefreshes]({}).pipe(Stream.runCollect),
+          );
+          expect(Exit.isFailure(streamExit)).toBe(true);
+          if (Exit.isFailure(streamExit)) {
+            const failure = Cause.findErrorOption(streamExit.cause);
+            expect(Option.isSome(failure)).toBe(true);
+            if (Option.isSome(failure)) {
+              expect(failure.value._tag).toBe("EnvironmentAuthorizationError");
+            }
+          }
+          expect(connectAttempts).toBe(2);
+        }),
+      ),
+  );
+
+  it.effect(
+    "times out stalled PR client connects, releases the connect gate, and allows subsequent connects",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const http = layerFakeHttp([], (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({ items: [] });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          let connectAttempts = 0;
+          let closedScopes = 0;
+
+          const makeFakePrClient = (): WsRpcProtocolClient =>
+            new Proxy(
+              {
+                [WS_METHODS.pullRequestsList]: () =>
+                  Effect.succeed({
+                    viewers: { "github.com": "recovered-user" },
+                    entries: [],
+                    providers: [],
+                    errors: [],
+                    truncated: false,
+                  }),
+              },
+              {
+                get(target, prop) {
+                  if (typeof prop === "string" && Object.hasOwn(target, prop)) {
+                    return Reflect.get(target, prop);
+                  }
+                  return undefined;
+                },
+              },
+            ) as unknown as WsRpcProtocolClient;
+
+          const session = yield* makeTrevizeCloudSession({
+            config,
+            cloudServerUrl: "https://cloud-pr.trevize.example.test",
+            pullRequestConnectTimeout: "10 seconds",
+            makePullRequestRpcClient: () =>
+              Effect.gen(function* () {
+                connectAttempts += 1;
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    closedScopes += 1;
+                  }),
+                );
+                if (connectAttempts === 1) {
+                  return yield* Effect.never;
+                }
+                return makeFakePrClient();
+              }),
+          }).pipe(Effect.provide(http));
+
+          const timedOutFiber = yield* Effect.forkChild(
+            Effect.exit(session.client[WS_METHODS.pullRequestsList]({ state: "open" })),
+          );
+          yield* TestClock.adjust("10 seconds");
+          const timedOutExit = yield* Fiber.join(timedOutFiber);
+          expect(Exit.isFailure(timedOutExit)).toBe(true);
+          if (Exit.isFailure(timedOutExit)) {
+            const failure = Cause.findErrorOption(timedOutExit.cause);
+            expect(Option.isSome(failure)).toBe(true);
+            if (Option.isSome(failure)) {
+              expect(failure.value._tag).toBe("RpcClientError");
+              expect(isRetryablePullRequestTransportError(failure.value)).toBe(true);
+            }
+          }
+          expect(closedScopes).toBe(1);
+
+          // Subsequent connect acquires the released gate and succeeds cleanly.
+          const result = yield* session.client[WS_METHODS.pullRequestsList]({ state: "open" });
+          expect(result.viewers["github.com"]).toBe("recovered-user");
+          expect(connectAttempts).toBe(2);
         }),
       ),
   );

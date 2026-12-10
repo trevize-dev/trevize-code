@@ -5,6 +5,7 @@ import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 
 function isNodeSeaExecutable(): boolean {
+  if (typeof process.getBuiltinModule !== "function") return false;
   const sea = process.getBuiltinModule("node:sea");
   return (
     typeof sea === "object" &&

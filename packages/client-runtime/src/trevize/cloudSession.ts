@@ -1,5 +1,7 @@
 import {
+  AuthOrchestrationReadScope,
   DEFAULT_RUNTIME_MODE,
+  EnvironmentAuthorizationError,
   IsoDateTime,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
@@ -113,6 +115,10 @@ const DEFAULT_WAKE_RETRY_SECONDS = 1;
 const THREAD_EVENTS_REOPEN_MS = 1_000;
 /** Longest pause between reconnect attempts after network failures. */
 const THREAD_EVENTS_MAX_BACKOFF_MS = 30_000;
+const DEFAULT_PULL_REQUEST_CONNECT_TIMEOUT = Duration.seconds(10);
+const DEFAULT_PULL_REQUEST_UNARY_RETRY_DELAY = Duration.millis(150);
+const DEFAULT_PULL_REQUEST_STREAM_BACKOFF_BASE_MS = 500;
+const PULL_REQUEST_STREAM_MAX_BACKOFF_MS = 15_000;
 
 function threadEventsBackoffMs(failures: number): number {
   return Math.min(THREAD_EVENTS_MAX_BACKOFF_MS, THREAD_EVENTS_REOPEN_MS * 2 ** failures);
@@ -181,6 +187,9 @@ export interface TrevizeCloudSessionOptions {
     ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
   >;
   readonly cloudServerUrl?: string | null;
+  readonly pullRequestConnectTimeout?: Duration.Input;
+  readonly pullRequestUnaryRetryDelay?: Duration.Input;
+  readonly pullRequestStreamBackoffBaseMs?: number;
   readonly makePullRequestRpcClient?: (
     input: PullRequestRpcClientConnectInput,
   ) => Effect.Effect<WsRpcProtocolClient, ConnectionAttemptError, Scope.Scope>;
@@ -449,9 +458,20 @@ function emptyThreadProjection(input: {
  * environment whose projects are Trevize projects and whose threads stream over
  * SSE without waking sleeping sandboxes on read.
  */
-function mapConnectionAttemptToRpcClientError(
+type PullRequestConnectError = EnvironmentAuthorizationError | RpcClientError.RpcClientError;
+
+function mapConnectionAttemptToPullRequestError(
   error: ConnectionAttemptError,
-): RpcClientError.RpcClientError {
+): PullRequestConnectError {
+  if (
+    error._tag === "ConnectionBlockedError" &&
+    (error.reason === "authentication" || error.reason === "permission")
+  ) {
+    return new EnvironmentAuthorizationError({
+      message: error.detail,
+      requiredScope: AuthOrchestrationReadScope,
+    });
+  }
   return new RpcClientError.RpcClientError({
     reason: new RpcClientError.RpcClientDefect({
       message: error.detail,
@@ -460,16 +480,31 @@ function mapConnectionAttemptToRpcClientError(
   });
 }
 
-function isRpcClientError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "_tag" in error &&
-    error._tag === "RpcClientError"
-  );
+function isRecord(value: unknown): value is { readonly [key: string]: unknown } {
+  return typeof value === "object" && value !== null;
+}
+
+function hasTag(value: unknown, tag: string): boolean {
+  return isRecord(value) && value._tag === tag;
+}
+
+function isRpcClientError(error: unknown): error is RpcClientError.RpcClientError {
+  return hasTag(error, "RpcClientError");
+}
+
+export function isRetryablePullRequestTransportError(error: unknown): boolean {
+  if (!isRpcClientError(error)) return false;
+  if (error.reason._tag === "RpcClientDefect") {
+    if (hasTag(error.reason.cause, "ConnectionBlockedError")) return false;
+    if (error.reason.message.startsWith("Trevize Cloud does not support RPC method")) {
+      return false;
+    }
+  }
+  return true;
 }
 
 type PullRequestRpcError =
+  | EnvironmentAuthorizationError
   | PullRequestOperationError
   | PullRequestUnavailableError
   | RpcClientError.RpcClientError;
@@ -527,6 +562,14 @@ export const makeTrevizeCloudSession: (
   const pollInterval = options.pollInterval ?? DEFAULT_SHELL_POLL_INTERVAL;
   const wakeMaxWaitMs = options.wakeMaxWaitMs ?? DEFAULT_WAKE_MAX_WAIT_MS;
   const cloudPrServer = normalizeCloudServerUrl(options.cloudServerUrl);
+  const pullRequestConnectTimeout =
+    options.pullRequestConnectTimeout ?? DEFAULT_PULL_REQUEST_CONNECT_TIMEOUT;
+  const pullRequestUnaryRetryDelay =
+    options.pullRequestUnaryRetryDelay ?? DEFAULT_PULL_REQUEST_UNARY_RETRY_DELAY;
+  const pullRequestStreamBackoffBaseMs =
+    options.pullRequestStreamBackoffBaseMs ?? DEFAULT_PULL_REQUEST_STREAM_BACKOFF_BASE_MS;
+  const pullRequestStreamBackoffMs = (failures: number): number =>
+    Math.min(PULL_REQUEST_STREAM_MAX_BACKOFF_MS, pullRequestStreamBackoffBaseMs * 2 ** failures);
 
   const wakeProgress =
     options.wakeProgressRef ??
@@ -1762,7 +1805,7 @@ export const makeTrevizeCloudSession: (
 
   const getOrConnectPullRequestClient: Effect.Effect<
     ActivePullRequestClient,
-    RpcClientError.RpcClientError
+    PullRequestConnectError
   > = prClientConnectGate.withPermits(1)(
     Effect.gen(function* () {
       if (cloudPrServer === null) {
@@ -1771,20 +1814,97 @@ export const makeTrevizeCloudSession: (
       const existing = yield* Ref.get(prClientStateRef);
       if (existing !== null) return existing;
       const childScope = yield* Scope.fork(sessionScope, "sequential");
-      const rpcClient = yield* connectPullRequestRpcClient({
+      const maybeClient = yield* connectPullRequestRpcClient({
         httpBaseUrl: cloudPrServer.httpBaseUrl,
         wsBaseUrl: cloudPrServer.wsBaseUrl,
         token: config.apiKey,
       }).pipe(
         Scope.provide(childScope),
+        Effect.timeoutOption(pullRequestConnectTimeout),
         Effect.onError(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)),
-        Effect.mapError(mapConnectionAttemptToRpcClientError),
+        Effect.onInterrupt(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)),
+        Effect.mapError(mapConnectionAttemptToPullRequestError),
       );
-      const active: ActivePullRequestClient = { client: rpcClient, scope: childScope };
+      if (Option.isNone(maybeClient)) {
+        yield* Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+        return yield* mapConnectionAttemptToPullRequestError(
+          new ConnectionTransientError({
+            reason: "network",
+            detail: "Timed out connecting to Trevize Cloud pull request server.",
+            hop: "server",
+            via: "direct",
+          }),
+        );
+      }
+      const active: ActivePullRequestClient = { client: maybeClient.value, scope: childScope };
       yield* Ref.set(prClientStateRef, active);
       return active;
     }),
   );
+
+  const callPullRequestRpcUnary = (
+    method: string,
+    args: ReadonlyArray<unknown>,
+  ): Effect.Effect<unknown, PullRequestRpcError> => {
+    const attempt: (allowRetry: boolean) => Effect.Effect<unknown, PullRequestRpcError> = Effect.fn(
+      "clientRuntime.trevize.cloudSession.callPullRequestRpcUnary",
+    )(function* (allowRetry: boolean) {
+      const active = yield* getOrConnectPullRequestClient;
+      return yield* invokePullRequestRpcUnary(active.client, method, args).pipe(
+        Effect.catchIf(isRetryablePullRequestTransportError, (error) =>
+          closePullRequestClient(active).pipe(
+            Effect.andThen(
+              allowRetry
+                ? Effect.sleep(pullRequestUnaryRetryDelay).pipe(Effect.andThen(attempt(false)))
+                : Effect.fail(error),
+            ),
+          ),
+        ),
+      );
+    });
+    return attempt(true);
+  };
+
+  const callPullRequestRpcStream = (
+    method: string,
+    args: ReadonlyArray<unknown>,
+  ): Stream.Stream<unknown, PullRequestRpcError> => {
+    const sleepBackoff = (failures: number) => {
+      const backoffMs = pullRequestStreamBackoffMs(failures);
+      return backoffMs > 0 ? Effect.sleep(backoffMs) : Effect.void;
+    };
+    const connect = (failures: number): Stream.Stream<unknown, PullRequestRpcError> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const active = yield* getOrConnectPullRequestClient;
+          let emitted = false;
+          return invokePullRequestRpcStream(active.client, method, args).pipe(
+            Stream.tap(() =>
+              Effect.sync(() => {
+                emitted = true;
+              }),
+            ),
+            Stream.catch((error) => {
+              if (!isRetryablePullRequestTransportError(error)) {
+                return Stream.fail(error);
+              }
+              const nextFailures = emitted ? 0 : failures;
+              return Stream.unwrap(
+                closePullRequestClient(active).pipe(
+                  Effect.andThen(sleepBackoff(nextFailures)),
+                  Effect.map(() => connect(nextFailures + 1)),
+                ),
+              );
+            }),
+          );
+        }).pipe(
+          Effect.catchIf(isRetryablePullRequestTransportError, () =>
+            sleepBackoff(failures).pipe(Effect.map(() => connect(failures + 1))),
+          ),
+        ),
+      );
+    return connect(0);
+  };
 
   const client = new Proxy(handlers, {
     get(target, prop) {
@@ -1796,25 +1916,8 @@ export const makeTrevizeCloudSession: (
       const isStream = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
       if (cloudPrServer !== null && PULL_REQUEST_WS_METHODS.has(prop)) {
         return isStream
-          ? (...args: ReadonlyArray<unknown>) =>
-              Stream.unwrap(
-                Effect.map(getOrConnectPullRequestClient, (active) =>
-                  invokePullRequestRpcStream(active.client, prop, args).pipe(
-                    Stream.tapError((error) =>
-                      isRpcClientError(error) ? closePullRequestClient(active) : Effect.void,
-                    ),
-                  ),
-                ),
-              )
-          : (...args: ReadonlyArray<unknown>) =>
-              Effect.gen(function* () {
-                const active = yield* getOrConnectPullRequestClient;
-                return yield* invokePullRequestRpcUnary(active.client, prop, args).pipe(
-                  Effect.tapError((error) =>
-                    isRpcClientError(error) ? closePullRequestClient(active) : Effect.void,
-                  ),
-                );
-              });
+          ? (...args: ReadonlyArray<unknown>) => callPullRequestRpcStream(prop, args)
+          : (...args: ReadonlyArray<unknown>) => callPullRequestRpcUnary(prop, args);
       }
       return isStream
         ? () => Stream.fail(unsupportedRpcError(prop))

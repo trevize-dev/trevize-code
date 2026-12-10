@@ -59,9 +59,8 @@ const cloudPullRequestServices = GitHubPullRequestApi.layer.pipe(
 );
 
 /**
- * Builds a `PullRequestProviderApi` backed by a caller-provided `GitHubCredentials` service and
- * `HttpClient`, with a no-op `GitHubAppSignIn` so cloud callers never touch local sign-in state
- * or the `gh` CLI.
+ * Cloud `PullRequestProviderApi` using caller-provided `GitHubCredentials` and no-op `GitHubAppSignIn`.
+ * Instantiate per user/tenant in multi-tenant servers: host-keyed caches (`viewersByHost`, diffs, ETags, `searchCoverage`, quotas, refresh PubSubs) are single-tenant.
  */
 export const makeCloudGitHubPullRequestProvider = withOwnServices(
   GitHubPullRequestProvider.make,
