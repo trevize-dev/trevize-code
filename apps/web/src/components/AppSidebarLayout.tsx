@@ -64,8 +64,11 @@ import {
   useSidebarVisibility,
 } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { registerAppTabCommands } from "../appTabNavigation";
+import { useAppTabsStore } from "../appTabsStore";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
+import { AppTabBar, AppTabLifecycle } from "./AppTabBar";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -305,6 +308,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   const disposers = [
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
+    registerAppTabCommands(router, () => readRoutePanelsOpen(router)),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
     registerMenuAction("open-settings", () => {
@@ -462,6 +466,7 @@ export function AppSidebarLayout({
     subscribeToWindowFullscreen,
     readWindowFullscreen,
   );
+  const tabsBarVisible = useAppTabsStore((state) => showSidebar && state.tabs.length > 1);
   const windowControlsInsetStyle = (
     isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
@@ -480,6 +485,10 @@ export function AppSidebarLayout({
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
+        data-app-tabs-open={tabsBarVisible ? "true" : undefined}
+        data-app-tabs-macos-inset={
+          tabsBarVisible && isMacosDesktop && !isWindowFullscreen ? "true" : undefined
+        }
       >
         {showSidebar ? (
           <>
@@ -506,6 +515,8 @@ export function AppSidebarLayout({
               <ThreadSidebar routeReveal={sidebarRouteReveal} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
+            <AppTabLifecycle />
+            <AppTabBar />
           </>
         ) : null}
         {children}
