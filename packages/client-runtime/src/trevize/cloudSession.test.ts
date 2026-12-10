@@ -676,6 +676,95 @@ describe("makeTrevizeCloudSession", () => {
     ),
   );
 
+  it.effect("keeps a triage change when a shell poll returns the older state", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) {
+            return Response.json({ items: [{ id: "ws_1", name: "Acme", slug: "acme" }] });
+          }
+          if (req.url.includes("/cloud-providers")) return Response.json({ providers: [] });
+          if (req.url.includes("/api/v1/projects?workspaceId=ws_1")) {
+            return Response.json({
+              projects: [
+                {
+                  id: "proj_1",
+                  workspaceId: "ws_1",
+                  name: "Trevize",
+                  repositories: [],
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                  updatedAt: "2026-10-01T00:00:00.000Z",
+                },
+              ],
+            });
+          }
+          if (req.url.includes("/workspaces/ws_1/repositories")) {
+            return Response.json({ items: [] });
+          }
+          if (req.url.includes("/api/v1/threads?workspaceId=ws_1&spaceId=none")) {
+            // The server has not caught up with the settle yet.
+            return Response.json({
+              threads: [
+                {
+                  id: "tvz_thr_1",
+                  environmentId: "env_1",
+                  workspaceId: "ws_1",
+                  projectId: "proj_1",
+                  runtimeThreadId: "rt_thr_1",
+                  title: "Cloud task",
+                  sourceKind: "manual",
+                  status: "idle",
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                },
+              ],
+            });
+          }
+          if (req.method === "PATCH" && req.url.endsWith("/threads/rt_thr_1/user-state")) {
+            return Response.json({
+              pinnedAt: null,
+              settledOverride: "settled",
+              settledAt: "2026-12-10T10:00:00.000Z",
+              unsettledAt: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastVisitedAt: null,
+            });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+
+        yield* session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.settle",
+          commandId: CommandId.make("c1"),
+          threadId,
+        });
+
+        const shellThread = Effect.gen(function* () {
+          const items = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          const first = items[0];
+          return first?.kind === "snapshot"
+            ? first.snapshot.threads.find((thread) => thread.id === threadId)
+            : undefined;
+        });
+
+        // A poll that started before the save finished keeps the saved state.
+        const racing = yield* shellThread;
+        expect(racing?.settledOverride).toBe("settled");
+
+        // Later polls trust the server again.
+        yield* TestClock.adjust("1 second");
+        const later = yield* shellThread;
+        expect(later?.settledOverride ?? null).toBeNull();
+      }),
+    ),
+  );
+
   it.effect("shows a sent message under the composer's message id", () =>
     Effect.scoped(
       Effect.gen(function* () {
