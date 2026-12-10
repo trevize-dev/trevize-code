@@ -58,6 +58,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 import { readCloudSessionEnvironmentIds } from "../trevize/cloudSessions";
+import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -134,7 +135,8 @@ export function useThreadActionMenu(input: {
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
-      titleRegeneration: configLoaded,
+      // Trevize: cloud threads cannot regenerate titles yet.
+      titleRegeneration: configLoaded && !isTrevizeCloudEnvironment(threadRef.environmentId),
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);

@@ -9,6 +9,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -609,6 +610,174 @@ describe("makeTrevizeCloudSession", () => {
         );
         expect(Exit.isFailure(iconExit)).toBe(true);
         expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("stores thread triage in Trevize as this user's state", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) return Response.json({ items: [] });
+          if (req.method === "PATCH" && req.url.endsWith("/threads/rt_thr_1/user-state")) {
+            return Response.json({
+              pinnedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastVisitedAt: null,
+              ...(typeof req.body === "object" ? req.body : {}),
+            });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+        const dispatch = session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+
+        yield* dispatch({ type: "thread.pin", commandId: CommandId.make("c1"), threadId });
+        yield* dispatch({ type: "thread.unpin", commandId: CommandId.make("c2"), threadId });
+        yield* dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("c3"),
+          threadId,
+          snoozedUntil: "2026-12-11T09:00:00.000Z",
+        });
+        yield* dispatch({
+          type: "thread.visit",
+          commandId: CommandId.make("c4"),
+          threadId,
+          visitedAt: "2026-12-10T10:00:00.000Z",
+        });
+        yield* dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("c5"),
+          threadId,
+          reason: "user",
+          restoreUnsettledAt: "2026-12-01T00:00:00.000Z",
+        });
+
+        const bodies = calls.filter((call) => call.method === "PATCH").map((call) => call.body);
+        expect(bodies).toHaveLength(5);
+        expect(bodies[0]).toMatchObject({ pinnedAt: expect.any(String) });
+        expect(bodies[1]).toEqual({ pinnedAt: null });
+        expect(bodies[2]).toMatchObject({ snoozedUntil: "2026-12-11T09:00:00.000Z" });
+        expect(bodies[3]).toEqual({ lastVisitedAt: "2026-12-10T10:00:00.000Z" });
+        expect(bodies[4]).toEqual({
+          settledOverride: "active",
+          settledAt: null,
+          unsettledAt: "2026-12-01T00:00:00.000Z",
+        });
+      }),
+    ),
+  );
+
+  it.effect("sends a model or permission change with the thread's next message only", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) return Response.json({ items: [] });
+          if (req.url.endsWith("/api/v1/threads/rt_thr_1/messages")) {
+            return Response.json({ threadId: "rt_thr_1", messageId: "m", commandId: "c" });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+        const dispatch = session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.5",
+        };
+
+        yield* dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make("c1"),
+          threadId,
+          modelSelection,
+        });
+        yield* dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("c2"),
+          threadId,
+          runtimeMode: "approval-required",
+        });
+        const send = (text: string) =>
+          dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`cmd_${text}`),
+            threadId,
+            messageId: MessageId.make(`msg_${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+        yield* send("first");
+        yield* send("second");
+
+        const messages = calls.filter((call) => call.url.endsWith("/threads/rt_thr_1/messages"));
+        expect(messages[0]?.body).toMatchObject({
+          prompt: "first",
+          modelSelection,
+          runtimeMode: "approval-required",
+        });
+        expect(messages[1]?.body).toEqual({ prompt: "second", commandId: "cmd_second" });
+      }),
+    ),
+  );
+
+  it.effect("renames and deletes threads through Trevize", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<RecordedCall> = [];
+        const http = layerFakeHttp(calls, (req) => {
+          if (req.url.endsWith("/api/v1/workspaces")) return Response.json({ items: [] });
+          if (req.method === "PATCH" && req.url.endsWith("/api/v1/threads/rt_thr_1")) {
+            return Response.json({ threadId: "rt_thr_1", title: "New title" });
+          }
+          if (req.method === "DELETE" && req.url.endsWith("/api/v1/threads/rt_thr_1")) {
+            return Response.json({ threadId: "rt_thr_1", deleted: true });
+          }
+          return Response.json({}, { status: 404 });
+        });
+        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+        const threadId = ThreadId.make("rt_thr_1");
+        const dispatch = session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+
+        yield* dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("c1"),
+          threadId,
+          title: TrimmedNonEmptyString.make("New title"),
+        });
+        const branchExit = yield* Effect.exit(
+          dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("c2"),
+            threadId,
+            branch: "feature",
+          }),
+        );
+        expect(Exit.isFailure(branchExit)).toBe(true);
+
+        yield* dispatch({
+          type: "provider-session.detach",
+          commandId: CommandId.make("c3"),
+          threadId,
+          providerSessionId: ProviderSessionId.make("ps_1"),
+        });
+        yield* dispatch({ type: "thread.delete", commandId: CommandId.make("c4"), threadId });
+
+        expect(calls.filter((call) => call.method !== "GET")).toMatchObject([
+          { method: "PATCH", body: { title: "New title" } },
+          { method: "DELETE" },
+        ]);
       }),
     ),
   );
