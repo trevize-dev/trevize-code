@@ -23,6 +23,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 
 const THREADS_EXPANDED_STORAGE_KEY = "t3code:trevize:hosted-threads-expanded:v1";
+const DEFAULT_SETTINGS = Trevize.defaultTrevizeSettings();
 
 export function HostedThreadsSidebarSection() {
   const gt = useGT();
@@ -38,7 +39,15 @@ export function HostedThreadsSidebarSection() {
     true,
     Schema.Boolean,
   );
+  const [settings] = useLocalStorage(
+    Trevize.TREVIZE_SETTINGS_STORAGE_KEY,
+    DEFAULT_SETTINGS,
+    Trevize.TrevizeClientSettings,
+  );
   if (!sync.signedIn) return null;
+  // With the cloud adapter on, cloud threads are listed with every other
+  // thread, and the old listing behind this section never syncs.
+  if (settings.cloudAdapter) return null;
   const threads = hostedSidebarThreads(sync.spaceThreads, sync.environments);
   const environmentsById = new Map(
     sync.environments.map((environment) => [environment.id, environment]),
