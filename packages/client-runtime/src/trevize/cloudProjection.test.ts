@@ -54,7 +54,8 @@ describe("cloudProjection", () => {
       expect(config.environment.capabilities.threadStop).toBe(true);
       expect(config.environment.capabilities.attachmentUploads).toBeUndefined();
       expect(config.environment.capabilities.fileAttachments).toBeUndefined();
-      expect(config.environment.capabilities.vcsBranchStatus).toBeUndefined();
+      // Rows read the session's "not a repository" branch stream.
+      expect(config.environment.capabilities.vcsBranchStatus).toBe(true);
       expect(config.environment.capabilities.pullRequests).toBeUndefined();
       expect(config.environment.capabilities.serverBrowser).toBeUndefined();
     });

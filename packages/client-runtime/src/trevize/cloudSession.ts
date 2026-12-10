@@ -11,11 +11,16 @@ import {
   TrimmedNonEmptyString,
   WS_METHODS,
   WsRpcGroup,
+  type CommandId,
   type ModelSelection,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type OrchestrationV2Command,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadLaunchResult,
@@ -23,7 +28,10 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type Project,
   type ProjectMutation,
+  type ProviderRuntimeModeLimitsResult,
   type ServerConfigStreamEvent,
+  type VcsBranchStatus,
+  type VcsStatusStreamEvent,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -58,7 +66,11 @@ import {
   listWorkspaceThreads,
   listWorkspaces,
   respondToThreadOnce,
+  deleteThreadOnce,
+  renameThreadOnce,
   sendThreadMessageOnce,
+  setThreadArchivedOnce,
+  updateThreadUserState,
   startCloudThread,
   stopThread,
   streamThreadEvents,
@@ -70,6 +82,9 @@ import {
   type TrevizeThread,
   type TrevizeThreadEventFrame,
   type TrevizeThreadMessageMode,
+  type TrevizeThreadTurnSettings,
+  type TrevizeThreadUserState,
+  type TrevizeThreadUserStatePatch,
 } from "./api.ts";
 import {
   decodeCloudThreadStreamItem,
@@ -133,6 +148,100 @@ export interface TrevizeCloudSession extends RpcSession {
   ) => Effect.Effect<Option.Option<TrevizeCloudThreadMapping>>;
 }
 
+/**
+ * Cloud projects have no checkout on this client's side, so git status always
+ * reads "not a repository" and the branch and diff controls stay hidden.
+ */
+const NOT_A_REPOSITORY_STATUS: VcsStatusStreamEvent = {
+  _tag: "snapshot",
+  local: {
+    isRepo: false,
+    hasPrimaryRemote: false,
+    isDefaultRef: false,
+    refName: null,
+    hasWorkingTreeChanges: false,
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+  },
+  remote: null,
+};
+const NOT_A_REPOSITORY_BRANCH: VcsBranchStatus = { refName: null, isRepo: false };
+const NO_RUNTIME_MODE_LIMITS: ProviderRuntimeModeLimitsResult = { limits: [] };
+
+const nowIso = Clock.currentTimeMillis.pipe(
+  Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
+);
+
+interface ChosenTurnSettings {
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode;
+  /** Chosen since the thread's last delivered message. */
+  readonly unsent?: boolean;
+}
+
+function turnSettingsOf(chosen: ChosenTurnSettings): TrevizeThreadTurnSettings {
+  return {
+    ...(chosen.modelSelection
+      ? {
+          modelSelection: {
+            instanceId: chosen.modelSelection.instanceId,
+            model: chosen.modelSelection.model,
+            ...(chosen.modelSelection.options !== undefined
+              ? { options: chosen.modelSelection.options }
+              : {}),
+          },
+        }
+      : {}),
+    ...(chosen.runtimeMode ? { runtimeMode: chosen.runtimeMode } : {}),
+    ...(chosen.interactionMode ? { interactionMode: chosen.interactionMode } : {}),
+  };
+}
+
+function applyChosenSettings(
+  shell: OrchestrationV2ThreadShell,
+  chosen: ChosenTurnSettings,
+): OrchestrationV2ThreadShell {
+  return {
+    ...shell,
+    ...(chosen.modelSelection
+      ? {
+          modelSelection: chosen.modelSelection,
+          providerInstanceId: chosen.modelSelection.instanceId,
+        }
+      : {}),
+    ...(chosen.runtimeMode ? { runtimeMode: chosen.runtimeMode } : {}),
+    ...(chosen.interactionMode ? { interactionMode: chosen.interactionMode } : {}),
+  };
+}
+
+function utcOrNull(value: string | null): DateTime.Utc | null {
+  if (value === null) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? DateTime.makeUnsafe(ms) : null;
+}
+
+/** Applies the triage state Trevize saved for this user to a thread's shell. */
+function applyUserState(
+  shell: OrchestrationV2ThreadShell,
+  state: TrevizeThreadUserState,
+): OrchestrationV2ThreadShell {
+  return {
+    ...shell,
+    pinnedAt: utcOrNull(state.pinnedAt),
+    settledOverride: state.settledOverride,
+    settledAt:
+      state.settledOverride === "settled"
+        ? (utcOrNull(state.settledAt) ?? shell.updatedAt)
+        : state.settledOverride === "active"
+          ? null
+          : shell.settledAt,
+    unsettledAt: utcOrNull(state.unsettledAt),
+    snoozedUntil: utcOrNull(state.snoozedUntil),
+    snoozedAt: utcOrNull(state.snoozedAt),
+    lastVisitedAt: utcOrNull(state.lastVisitedAt),
+  };
+}
+
 interface ProjectTitle {
   /** The name stored in Trevize. */
   readonly name: string;
@@ -156,7 +265,10 @@ export function trevizeProjectName(title: string, known: ProjectTitle): string {
 function unsupportedRpcError(method: string): RpcClientError.RpcClientError {
   return new RpcClientError.RpcClientError({
     reason: new RpcClientError.RpcClientDefect({
-      message: `Trevize Cloud does not support RPC method "${method}".`,
+      message:
+        method === WS_METHODS.attachmentsCreateUploadUrl
+          ? "Attachments are not supported in Trevize Cloud threads yet. Remove them to send."
+          : `Trevize Cloud does not support RPC method "${method}".`,
       cause: undefined,
     }),
   });
@@ -305,6 +417,16 @@ export const makeTrevizeCloudSession: (
     new Map(),
   );
   const projectWorkspaceRef = yield* Ref.make<ReadonlyMap<ProjectId, string>>(new Map());
+  /** The latest shell of every listed thread, active and archived. */
+  const threadShellsRef = yield* Ref.make<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>(
+    new Map(),
+  );
+  /**
+   * Model, permission and interaction choices made here for each thread. Trevize
+   * does not list them, so they overlay its shells, and the next message carries
+   * the ones the sandbox has not received yet.
+   */
+  const chosenSettingsRef = yield* Ref.make<ReadonlyMap<ThreadId, ChosenTurnSettings>>(new Map());
   /** Each project's shown title, which carries a workspace suffix when names clash. */
   const projectTitlesRef = yield* Ref.make<ReadonlyMap<ProjectId, ProjectTitle>>(new Map());
   const pendingCreatesRef = yield* Ref.make<ReadonlyMap<ThreadId, PendingThreadCreate>>(new Map());
@@ -466,6 +588,17 @@ export const makeTrevizeCloudSession: (
         }
       }
 
+      const chosenSettings = yield* Ref.get(chosenSettingsRef);
+      const withChosen = (shell: OrchestrationV2ThreadShell) => {
+        const chosen = chosenSettings.get(shell.id);
+        return chosen ? applyChosenSettings(shell, chosen) : shell;
+      };
+      activeThreads.splice(0, activeThreads.length, ...activeThreads.map(withChosen));
+      archivedThreads.splice(0, archivedThreads.length, ...archivedThreads.map(withChosen));
+      yield* Ref.set(
+        threadShellsRef,
+        new Map([...activeThreads, ...archivedThreads].map((shell) => [shell.id, shell])),
+      );
       const snapshotSequence = yield* nextShellSequence;
       yield* bumpInboundFrames;
       return {
@@ -707,6 +840,84 @@ export const makeTrevizeCloudSession: (
       }),
     );
 
+  /** Applies `change` to a listed thread's shell and pushes it to subscribers right away. */
+  const publishShellChange = Effect.fn("clientRuntime.trevize.cloudSession.publishShellChange")(
+    function* (
+      threadId: ThreadId,
+      change: (shell: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
+    ) {
+      const shell = (yield* Ref.get(threadShellsRef)).get(threadId);
+      if (shell === undefined) return;
+      const next = change(shell);
+      yield* Ref.update(threadShellsRef, (existing) => new Map(existing).set(threadId, next));
+      const sequence = yield* nextShellSequence;
+      yield* PubSub.publish(shellDirectItemsPubSub, {
+        kind: "thread.updated",
+        sequence,
+        location: next.archivedAt !== null ? "archive" : "active",
+        thread: next,
+      });
+    },
+  );
+
+  const apiThreadIdOf = (threadId: ThreadId) =>
+    Ref.get(threadIndexRef).pipe(
+      Effect.map((index) => {
+        const mapping = index.get(threadId);
+        return { apiThreadId: mapping?.trevizeThreadId ?? threadId, mapping };
+      }),
+    );
+
+  /** Saves this user's triage state on Trevize; no sandbox has to run for it. */
+  const setUserState = Effect.fn("clientRuntime.trevize.cloudSession.setUserState")(function* (
+    command: { readonly commandId: CommandId; readonly type: string; readonly threadId: ThreadId },
+    patch: TrevizeThreadUserStatePatch,
+  ) {
+    const { apiThreadId } = yield* apiThreadIdOf(command.threadId);
+    const saved = yield* provideHttp(updateThreadUserState(config, apiThreadId, patch)).pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestrationV2DispatchCommandError({
+            commandId: command.commandId,
+            commandType: command.type,
+            message: error.message,
+            cause: error,
+          }),
+      ),
+    );
+    yield* publishShellChange(command.threadId, (shell) => applyUserState(shell, saved));
+    return { sequence: yield* nextCommandSequence };
+  });
+
+  /** Remembers a picker choice; the thread's next message carries it to the sandbox. */
+  const chooseSettings = Effect.fn("clientRuntime.trevize.cloudSession.chooseSettings")(function* (
+    threadId: ThreadId,
+    choice: ChosenTurnSettings,
+  ) {
+    const merged = yield* Ref.modify(chosenSettingsRef, (existing) => {
+      const next = { ...existing.get(threadId), ...choice, unsent: true };
+      return [next, new Map(existing).set(threadId, next)] as const;
+    });
+    yield* publishShellChange(threadId, (shell) => applyChosenSettings(shell, merged));
+    return { sequence: yield* nextCommandSequence };
+  });
+
+  /** The choices the sandbox has not received yet, marked as sent. */
+  const takeUnsentSettings = (threadId: ThreadId) =>
+    Ref.modify(
+      chosenSettingsRef,
+      (
+        existing,
+      ): readonly [TrevizeThreadTurnSettings, ReadonlyMap<ThreadId, ChosenTurnSettings>] => {
+        const chosen = existing.get(threadId);
+        if (chosen === undefined || !chosen.unsent) return [{}, existing];
+        return [
+          turnSettingsOf(chosen),
+          new Map(existing).set(threadId, { ...chosen, unsent: false }),
+        ];
+      },
+    );
+
   const dispatchCommand: (
     command: OrchestrationV2Command,
   ) => Effect.Effect<{ readonly sequence: number }, OrchestrationV2DispatchCommandError> =
@@ -824,13 +1035,29 @@ export const makeTrevizeCloudSession: (
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
           const mode = resolveDispatchSendMode(command);
+          if (command.modelSelection !== undefined) {
+            yield* chooseSettings(command.threadId, { modelSelection: command.modelSelection });
+          }
+          const settings = yield* takeUnsentSettings(command.threadId);
           yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
             sendThreadMessageOnce(config, apiThreadId, {
               prompt: command.text,
               ...(mode !== undefined ? { mode } : {}),
               commandId: command.commandId,
+              ...settings,
             }),
           ).pipe(
+            // Not delivered: the next message carries the settings again.
+            Effect.tapError(() =>
+              Object.keys(settings).length > 0
+                ? Ref.update(chosenSettingsRef, (existing) => {
+                    const chosen = existing.get(command.threadId);
+                    return chosen
+                      ? new Map(existing).set(command.threadId, { ...chosen, unsent: true })
+                      : existing;
+                  })
+                : Effect.void,
+            ),
             Effect.mapError(
               (error) =>
                 new OrchestrationV2DispatchCommandError({
@@ -910,10 +1137,164 @@ export const makeTrevizeCloudSession: (
           return { sequence: yield* nextCommandSequence };
         }
 
+        case "thread.stop":
         case "run.interrupt": {
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
           yield* provideHttp(stopThread(config, apiThreadId)).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: error.message,
+                  cause: error,
+                }),
+            ),
+          );
+          yield* PubSub.publish(shellRefreshPubSub, undefined);
+          return { sequence: yield* nextCommandSequence };
+        }
+
+        case "thread.pin":
+          return yield* setUserState(command, { pinnedAt: yield* nowIso });
+        case "thread.unpin":
+          return yield* setUserState(command, { pinnedAt: null });
+        case "thread.settle":
+          return yield* setUserState(command, {
+            settledOverride: "settled",
+            settledAt: command.settledAt ? DateTime.formatIso(command.settledAt) : yield* nowIso,
+            unsettledAt: null,
+          });
+        case "thread.unsettle":
+          return yield* setUserState(command, {
+            settledOverride: "active",
+            settledAt: null,
+            unsettledAt: command.restoreUnsettledAt ?? (yield* nowIso),
+          });
+        case "thread.snooze":
+          return yield* setUserState(command, {
+            snoozedUntil: command.snoozedUntil,
+            snoozedAt: yield* nowIso,
+          });
+        case "thread.unsnooze":
+          return yield* setUserState(command, { snoozedUntil: null, snoozedAt: null });
+        case "thread.visit":
+          return yield* setUserState(command, { lastVisitedAt: command.visitedAt });
+        case "thread.mark-unread": {
+          // Like Trevize Code: move the read watermark just before the latest activity.
+          const shell = (yield* Ref.get(threadShellsRef)).get(command.threadId);
+          const latest = shell?.latestRunCompletedAt ?? shell?.updatedAt ?? null;
+          return yield* setUserState(command, {
+            lastVisitedAt:
+              latest === null
+                ? null
+                : DateTime.formatIso(DateTime.subtract(latest, { milliseconds: 1 })),
+          });
+        }
+
+        case "thread.model-selection.set":
+          return yield* chooseSettings(command.threadId, {
+            modelSelection: command.modelSelection,
+          });
+        case "thread.runtime-mode.set":
+          return yield* chooseSettings(command.threadId, { runtimeMode: command.runtimeMode });
+        case "thread.interaction-mode.set":
+          return yield* chooseSettings(command.threadId, {
+            interactionMode: command.interactionMode,
+          });
+
+        case "thread.metadata.update": {
+          const { type: _type, commandId: _commandId, threadId, title, ...rest } = command;
+          const other = Object.entries(rest)
+            .filter(([, value]) => value !== undefined)
+            .map(([key]) => key);
+          if (title === undefined || other.length > 0) {
+            return yield* new OrchestrationV2DispatchCommandError({
+              commandId: command.commandId,
+              commandType: command.type,
+              message:
+                other.length > 0
+                  ? `Trevize Cloud threads cannot change ${other.join(", ")}.`
+                  : "Nothing to change.",
+            });
+          }
+          const { apiThreadId, mapping } = yield* apiThreadIdOf(threadId);
+          const renamed = yield* retryOnWakeConflict(threadId, mapping?.environmentId ?? null, () =>
+            renameThreadOnce(config, apiThreadId, title),
+          ).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: error.message,
+                  cause: error,
+                }),
+            ),
+          );
+          yield* publishShellChange(threadId, (shell) => ({ ...shell, title: renamed.title }));
+          return { sequence: yield* nextCommandSequence };
+        }
+
+        case "thread.delete": {
+          // A draft that never sent its first message exists only here.
+          const draft = yield* Ref.modify(pendingCreatesRef, (existing) => {
+            if (!existing.has(command.threadId)) return [false, existing] as const;
+            const next = new Map(existing);
+            next.delete(command.threadId);
+            return [true, next] as const;
+          });
+          if (draft || command.onlyIfUnused === true) {
+            return { sequence: yield* nextCommandSequence };
+          }
+          const { apiThreadId, mapping } = yield* apiThreadIdOf(command.threadId);
+          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
+            deleteThreadOnce(config, apiThreadId),
+          ).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: error.message,
+                  cause: error,
+                }),
+            ),
+          );
+          const removed = (yield* Ref.get(threadShellsRef)).get(command.threadId);
+          yield* Ref.update(threadShellsRef, (existing) => {
+            const next = new Map(existing);
+            next.delete(command.threadId);
+            return next;
+          });
+          yield* Ref.update(chosenSettingsRef, (existing) => {
+            const next = new Map(existing);
+            next.delete(command.threadId);
+            return next;
+          });
+          const sequence = yield* nextShellSequence;
+          yield* PubSub.publish(shellDirectItemsPubSub, {
+            kind: "thread.removed",
+            sequence,
+            location: removed?.archivedAt != null ? "archive" : "active",
+            threadId: command.threadId,
+          });
+          yield* PubSub.publish(shellRefreshPubSub, undefined);
+          return { sequence: yield* nextCommandSequence };
+        }
+
+        // Cloud threads expose no provider sessions (see getThreadProjection).
+        case "provider-session.detach":
+          return { sequence: yield* nextCommandSequence };
+
+        case "thread.archive":
+        case "thread.unarchive": {
+          const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
+          const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
+          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
+            setThreadArchivedOnce(config, apiThreadId, command.type === "thread.archive"),
+          ).pipe(
             Effect.mapError(
               (error) =>
                 new OrchestrationV2DispatchCommandError({
@@ -936,6 +1317,31 @@ export const makeTrevizeCloudSession: (
           });
       }
     });
+
+  // The cloud session streams thread history but keeps no projection records:
+  // callers that read one (stopping provider sessions before a delete) get the
+  // thread with no runs or sessions.
+  const getThreadProjection = Effect.fn("clientRuntime.trevize.cloudSession.getThreadProjection")(
+    function* (input: OrchestrationV2GetThreadProjectionInput) {
+      const shell = (yield* Ref.get(threadShellsRef)).get(input.threadId);
+      const mapping = (yield* Ref.get(threadIndexRef)).get(input.threadId);
+      const projectId = shell?.projectId ?? mapping?.projectId;
+      if (shell === undefined || projectId === undefined) {
+        return yield* unsupportedRpcError(ORCHESTRATION_V2_WS_METHODS.getThreadProjection);
+      }
+      const projection = emptyThreadProjection({
+        threadId: input.threadId,
+        projectId,
+        title: shell.title,
+        modelSelection: shell.modelSelection,
+        now: shell.updatedAt,
+      });
+      return {
+        ...projection,
+        thread: { ...projection.thread, createdAt: shell.createdAt, archivedAt: shell.archivedAt },
+      };
+    },
+  );
 
   // Trevize projects only have a name to change here; their repositories are
   // edited in project settings through the Trevize API.
@@ -1121,6 +1527,16 @@ export const makeTrevizeCloudSession: (
       ...args: ReadonlyArray<never>
     ) => unknown,
     [WS_METHODS.projectsMutate]: mutateProject as (...args: ReadonlyArray<never>) => unknown,
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: getThreadProjection as (
+      ...args: ReadonlyArray<never>
+    ) => unknown,
+    [WS_METHODS.subscribeVcsStatus]: () =>
+      Stream.concat(Stream.succeed(NOT_A_REPOSITORY_STATUS), Stream.never),
+    [WS_METHODS.subscribeVcsBranch]: () =>
+      Stream.concat(Stream.succeed(NOT_A_REPOSITORY_BRANCH), Stream.never),
+    [WS_METHODS.vcsRefreshBranch]: () => Effect.void,
+    [WS_METHODS.subscribeWorktreeSetup]: () => Stream.never,
+    [WS_METHODS.serverGetProviderRuntimeModeLimits]: () => Effect.succeed(NO_RUNTIME_MODE_LIMITS),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: launchThread as (
       ...args: ReadonlyArray<never>
     ) => unknown,

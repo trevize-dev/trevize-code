@@ -100,6 +100,19 @@ export type TrevizeThreadPullRequest = typeof TrevizeThreadPullRequest.Type;
  * Decoded tolerantly: kinds and statuses are open strings, and the live
  * thread status fields are optional until Trevize reports them.
  */
+/** The calling user's own triage state for a thread; every field is optional to set. */
+export const TrevizeThreadUserState = Schema.Struct({
+  pinnedAt: Schema.NullOr(Schema.String),
+  settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
+  settledAt: Schema.NullOr(Schema.String),
+  unsettledAt: Schema.NullOr(Schema.String),
+  snoozedUntil: Schema.NullOr(Schema.String),
+  snoozedAt: Schema.NullOr(Schema.String),
+  lastVisitedAt: Schema.NullOr(Schema.String),
+});
+export type TrevizeThreadUserState = typeof TrevizeThreadUserState.Type;
+export type TrevizeThreadUserStatePatch = Partial<TrevizeThreadUserState>;
+
 export const TrevizeThread = Schema.Struct({
   id: Schema.String,
   environmentId: Schema.String,
@@ -128,6 +141,8 @@ export const TrevizeThread = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(TrevizeThreadPullRequest)),
   pendingRuntimeRequest: Schema.optional(Schema.Unknown),
   archived: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** Older Trevize servers omit it. */
+  userState: Schema.optional(Schema.NullOr(TrevizeThreadUserState)),
 });
 export type TrevizeThread = typeof TrevizeThread.Type;
 
@@ -1145,7 +1160,18 @@ export const getThreadHistory = Effect.fn("clientRuntime.trevize.getThreadHistor
 
 export type TrevizeThreadMessageMode = "steer" | "queue";
 
-export interface TrevizeSendThreadMessageInput {
+/** Thread settings applied before a message's turn, like the composer's pickers. */
+export interface TrevizeThreadTurnSettings {
+  readonly modelSelection?: {
+    readonly instanceId: string;
+    readonly model: string;
+    readonly options?: unknown;
+  };
+  readonly runtimeMode?: string;
+  readonly interactionMode?: string;
+}
+
+export interface TrevizeSendThreadMessageInput extends TrevizeThreadTurnSettings {
   readonly prompt: string;
   readonly mode?: TrevizeThreadMessageMode;
   readonly commandId?: string;
@@ -1172,6 +1198,9 @@ export const sendThreadMessageOnce = Effect.fn("clientRuntime.trevize.sendThread
         prompt: input.prompt,
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.commandId ? { commandId: input.commandId } : {}),
+        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
+        ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
       }),
     );
     return yield* execute(config, request, TrevizeSendThreadMessageResult);
@@ -1235,6 +1264,71 @@ export const stopThread = Effect.fn("clientRuntime.trevize.stopThread")(function
     apiUrl(config, `/threads/${encodeURIComponent(threadId)}/stop`),
   );
   return yield* execute(config, request, TrevizeStopThreadResult);
+});
+
+const TrevizeThreadArchiveResult = Schema.Struct({
+  threadId: Schema.String,
+  archived: Schema.Boolean,
+  changed: Schema.Boolean,
+});
+
+/**
+ * Archives or restores a thread once. Answers 409 with `retryAfterSeconds`
+ * while its sandbox wakes; callers retry.
+ */
+export const setThreadArchivedOnce = Effect.fn("clientRuntime.trevize.setThreadArchivedOnce")(
+  function* (config: TrevizeApiConfig, threadId: string, archived: boolean) {
+    const request = HttpClientRequest.post(
+      apiUrl(
+        config,
+        `/threads/${encodeURIComponent(threadId)}/${archived ? "archive" : "unarchive"}`,
+      ),
+    );
+    return yield* execute(config, request, TrevizeThreadArchiveResult);
+  },
+);
+
+/** Sets the calling user's pin, settle, snooze or read state for a thread. */
+export const updateThreadUserState = Effect.fn("clientRuntime.trevize.updateThreadUserState")(
+  function* (config: TrevizeApiConfig, threadId: string, patch: TrevizeThreadUserStatePatch) {
+    const request = HttpClientRequest.patch(
+      apiUrl(config, `/threads/${encodeURIComponent(threadId)}/user-state`),
+    ).pipe(HttpClientRequest.bodyJsonUnsafe(patch));
+    return yield* execute(config, request, TrevizeThreadUserState);
+  },
+);
+
+const TrevizeThreadRenameResult = Schema.Struct({
+  threadId: Schema.String,
+  title: Schema.String,
+});
+
+/** Renames a thread once; 409 with `retryAfterSeconds` while its sandbox wakes. */
+export const renameThreadOnce = Effect.fn("clientRuntime.trevize.renameThreadOnce")(function* (
+  config: TrevizeApiConfig,
+  threadId: string,
+  title: string,
+) {
+  const request = HttpClientRequest.patch(
+    apiUrl(config, `/threads/${encodeURIComponent(threadId)}`),
+  ).pipe(HttpClientRequest.bodyJsonUnsafe({ title }));
+  return yield* execute(config, request, TrevizeThreadRenameResult);
+});
+
+const TrevizeThreadDeleteResult = Schema.Struct({
+  threadId: Schema.String,
+  deleted: Schema.Boolean,
+});
+
+/** Deletes a thread and its history once; 409 with `retryAfterSeconds` while its sandbox wakes. */
+export const deleteThreadOnce = Effect.fn("clientRuntime.trevize.deleteThreadOnce")(function* (
+  config: TrevizeApiConfig,
+  threadId: string,
+) {
+  const request = HttpClientRequest.delete(
+    apiUrl(config, `/threads/${encodeURIComponent(threadId)}`),
+  );
+  return yield* execute(config, request, TrevizeThreadDeleteResult);
 });
 
 /** Lists cloud providers configured for a workspace; falls back to `[]` when the server returns 404. */

@@ -31,6 +31,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isTrevizeCloudEnvironment } from "../../trevize/cloudEnvironment";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -165,7 +166,14 @@ function AssistantForkButton({
   });
 
   const onForkFromRun = ctx.onForkFromRun;
-  if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
+  if (
+    !canFork ||
+    onForkFromRun === undefined ||
+    projectedItem.item.runId === null ||
+    // Trevize: cloud threads cannot fork yet.
+    isTrevizeCloudEnvironment(ctx.activeThreadEnvironmentId)
+  )
+    return null;
   const runId = projectedItem.item.runId;
 
   return (

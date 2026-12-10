@@ -284,6 +284,10 @@ export function synthesizeCloudServerConfig(options?: {
       capabilities: {
         repositoryIdentity: true,
         threadStop: true,
+        // The session answers git status with "not a repository" (one branch
+        // stream per row instead of a status stream).
+        vcsBranchStatus: true,
+        threadForceStop: true,
       },
     },
     auth: TREVIZE_CLOUD_AUTH,
@@ -509,7 +513,10 @@ export function mapTrevizeThreadToThreadShell(
   const activeRunId = thread.activeRunId ? RunId.make(thread.activeRunId) : null;
   const branch = thread.branch?.trim() ? GitRefName.make(thread.branch.trim()) : null;
   const status = mapTrevizeThreadStatus(thread);
-  const settledAt = cloudThreadSettledAt(thread, {
+  const userState = thread.userState ?? null;
+  const userTime = (value: string | null | undefined) =>
+    value ? safeDateTimeUtc(value, fallbackNow) : null;
+  const autoSettledAt = cloudThreadSettledAt(thread, {
     nowMs: DateTime.toEpochMillis(fallbackNow),
     autoSettleAfterDays:
       options?.autoSettleAfterDays === undefined
@@ -556,8 +563,19 @@ export function mapTrevizeThreadToThreadShell(
     createdAt,
     updatedAt,
     archivedAt: thread.archived === true ? updatedAt : null,
-    settledOverride: null,
-    settledAt,
+    // A settle or unsettle by this user wins over the derived auto-settle.
+    settledOverride: userState?.settledOverride ?? null,
+    settledAt:
+      userState?.settledOverride === "settled"
+        ? (userTime(userState.settledAt) ?? updatedAt)
+        : userState?.settledOverride === "active"
+          ? null
+          : autoSettledAt,
+    unsettledAt: userTime(userState?.unsettledAt),
+    snoozedUntil: userTime(userState?.snoozedUntil),
+    snoozedAt: userTime(userState?.snoozedAt),
+    pinnedAt: userTime(userState?.pinnedAt),
+    lastVisitedAt: userTime(userState?.lastVisitedAt),
     deletedAt: null,
   };
 }

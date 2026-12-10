@@ -60,6 +60,7 @@ import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { isTrevizeCloudEnvironment } from "../../trevize/cloudEnvironment";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -265,7 +266,8 @@ export function QueuedRunsControl({
     },
   }));
 
-  if (items.length === 0) return null;
+  // Trevize: cloud threads cannot edit, reorder or cancel queued runs yet.
+  if (items.length === 0 || isTrevizeCloudEnvironment(props.environmentId)) return null;
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
