@@ -57,7 +57,15 @@ describe("cloudProjection", () => {
       // Rows read the session's "not a repository" branch stream.
       expect(config.environment.capabilities.vcsBranchStatus).toBe(true);
       expect(config.environment.capabilities.pullRequests).toBeUndefined();
+      expect(config.environment.capabilities.pullRequestChecks).toBeUndefined();
       expect(config.environment.capabilities.serverBrowser).toBeUndefined();
+    });
+
+    it("advertises pullRequests and pullRequestChecks capabilities when enabled", () => {
+      const config = synthesizeCloudServerConfig({ nowIso: NOW_ISO, pullRequests: true });
+
+      expect(config.environment.capabilities.pullRequests).toBe(true);
+      expect(config.environment.capabilities.pullRequestChecks).toBe(true);
     });
   });
 

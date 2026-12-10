@@ -1,6 +1,23 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { syncSettings } from "./settingsStore";
+import {
+  defaultTrevizeCloudServerUrl,
+  defaultTrevizeSettings,
+  syncSettings,
+} from "./settingsStore";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("defaultTrevizeSettings", () => {
+  it("keeps cloudServerUrl null even when VITE_TREVIZE_CLOUD_SERVER_URL is set", () => {
+    vi.stubEnv("VITE_TREVIZE_CLOUD_SERVER_URL", "  https://cloud-pr.trevize.example.test  ");
+
+    expect(defaultTrevizeCloudServerUrl()).toBe("https://cloud-pr.trevize.example.test");
+    expect(defaultTrevizeSettings().cloudServerUrl).toBeNull();
+  });
+});
 
 describe("syncSettings", () => {
   const settings = {
@@ -8,6 +25,7 @@ describe("syncSettings", () => {
     workspaceId: null,
     autoConnect: true,
     cloudAdapter: false,
+    cloudServerUrl: null,
     managedOrigins: [],
   };
 

@@ -13,17 +13,22 @@ import * as ConnectionDriver from "../connection/driver.ts";
 import { connectionRoutes } from "../connection/routes.ts";
 import * as Wakeups from "../connection/wakeups.ts";
 import * as BoundedThreadSnapshotLoader from "../state/boundedThreadSnapshotHttp.ts";
+import * as PullRequestDiffLoader from "../state/pullRequestDiffHttp.ts";
 import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
 import { TREVIZE_CLOUD_ENVIRONMENT_ID, TREVIZE_CLOUD_LABEL } from "./cloudProjection.ts";
 import {
   cloudApiConfigFromPrepared,
   makeTrevizeCloudSession,
+  normalizeCloudServerUrl,
   type TrevizeCloudWakeProgress,
 } from "./cloudSession.ts";
 import { loadTrevizeApiKey } from "./connect.ts";
 
 type ConnectionDriverService = Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>;
+type PullRequestDiffLoaderService = Context.Service.Shape<
+  typeof PullRequestDiffLoader.PullRequestDiffLoader
+>;
 type ShellSnapshotLoaderService = Context.Service.Shape<
   typeof ShellSnapshotLoader.ShellSnapshotLoader
 >;
@@ -35,6 +40,7 @@ export interface TrevizeCloudDriverOptions {
   readonly wakeProgressRef?: SubscriptionRef.SubscriptionRef<
     ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
   >;
+  readonly getCloudServerUrl?: () => string | null;
 }
 
 /**
@@ -112,10 +118,12 @@ export const decorateConnectionDriverForTrevizeCloud: (
         target: entry.target,
       };
       yield* reportProgress({ stage: "opening", prepared });
+      const cloudServerUrl = options?.getCloudServerUrl?.() ?? null;
       const session = yield* makeTrevizeCloudSession({
         config: cloudApiConfigFromPrepared({ httpBaseUrl: profile.httpBaseUrl, token }),
         ...(Option.isSome(focusWakeups) ? { wakeups: focusWakeups.value } : {}),
         ...(options?.wakeProgressRef ? { wakeProgressRef: options.wakeProgressRef } : {}),
+        ...(cloudServerUrl !== null ? { cloudServerUrl } : {}),
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       yield* reportProgress({ stage: "synchronizing", prepared, session });
       yield* session.ready;
@@ -202,3 +210,37 @@ export const layerBoundedThreadSnapshotLoaderWithTrevizeCloud: Layer.Layer<
     decorateBoundedThreadSnapshotLoaderForTrevizeCloud,
   ),
 ).pipe(Layer.provide(BoundedThreadSnapshotLoader.layer));
+
+/**
+ * Rewrites `httpBaseUrl` for `trevize-cloud` PR diff fetches to the configured
+ * Trevize Cloud server URL. Other environments and unconfigured cloud setups
+ * pass through unchanged.
+ */
+export function decoratePullRequestDiffLoaderForTrevizeCloud(
+  base: PullRequestDiffLoaderService,
+  options?: Pick<TrevizeCloudDriverOptions, "getCloudServerUrl">,
+): PullRequestDiffLoaderService {
+  return PullRequestDiffLoader.PullRequestDiffLoader.of({
+    load: Effect.fn("PullRequestDiffLoader.trevizeCloud.load")((prepared, input) => {
+      if (prepared.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
+        return base.load(prepared, input);
+      }
+      const normalized = normalizeCloudServerUrl(options?.getCloudServerUrl?.() ?? null);
+      if (normalized === null) {
+        return base.load(prepared, input);
+      }
+      return base.load({ ...prepared, httpBaseUrl: normalized.httpBaseUrl }, input);
+    }),
+  });
+}
+
+export function layerPullRequestDiffLoaderWithTrevizeCloud(
+  options?: Pick<TrevizeCloudDriverOptions, "getCloudServerUrl">,
+): Layer.Layer<PullRequestDiffLoader.PullRequestDiffLoader, never, HttpClient.HttpClient> {
+  return Layer.effect(
+    PullRequestDiffLoader.PullRequestDiffLoader,
+    Effect.map(PullRequestDiffLoader.PullRequestDiffLoader, (base) =>
+      decoratePullRequestDiffLoaderForTrevizeCloud(base, options),
+    ),
+  ).pipe(Layer.provide(PullRequestDiffLoader.layer));
+}
