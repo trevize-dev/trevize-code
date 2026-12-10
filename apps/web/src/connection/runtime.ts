@@ -1,7 +1,6 @@
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
 import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +11,11 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
-import { layerTrevizeSettingsStore } from "../trevize/settingsStore";
+import {
+  defaultTrevizeCloudServerUrl,
+  layerTrevizeSettingsStore,
+  readStoredTrevizeSettings,
+} from "../trevize/settingsStore";
 import * as ConnectionPlatform from "./platform";
 
 /** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
@@ -35,12 +38,17 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
+const getTrevizeCloudServerUrl = (): string | null =>
+  readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl();
+
 const layerSnapshotLoader = Layer.mergeAll(
   // Trevize: bypass HTTP snapshots for the virtual `trevize-cloud` environment so state uses its session streams.
   TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
   TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
   ThreadHistoryController.layer,
-  PullRequestDiffLoader.layer,
+  TrevizeCloudDriver.layerPullRequestDiffLoaderWithTrevizeCloud({
+    getCloudServerUrl: getTrevizeCloudServerUrl,
+  }),
 );
 
 type ConnectionLayerSource =
@@ -57,7 +65,10 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       pingInterval: "10 seconds",
-      decorateDriver: TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud,
+      decorateDriver: (base) =>
+        TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud(base, {
+          getCloudServerUrl: getTrevizeCloudServerUrl,
+        }),
     }),
   ),
   Layer.provideMerge(

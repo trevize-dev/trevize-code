@@ -267,6 +267,7 @@ const KEYBINDING_GROUPS = [
     title: msg("Navigation"),
     prefixes: [
       "navigation",
+      "tab",
       "sidebar",
       "rightPanel",
       "commandPalette",
@@ -569,6 +570,10 @@ const USAGE_COMMAND_LABELS: Record<
 
 const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "view.reopenClosed": msg("Reopen Closed Tab"),
+  "tab.new": msg("Tab: New"),
+  "tab.close": msg("Tab: Close"),
+  "tab.previous": msg("Tab: Previous"),
+  "tab.next": msg("Tab: Next"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
 };
@@ -586,6 +591,9 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
   }
   if (raw.startsWith("modelPicker.jump.")) {
     return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
+  }
+  if (raw.startsWith("tab.jump.")) {
+    return resolve(msg`Tab: Jump: ${{ n: raw.slice("tab.jump.".length) }}`);
   }
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(

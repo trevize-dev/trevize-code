@@ -1,0 +1,55 @@
+{
+  "name": "@t3tools/pull-request-service",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./PullRequestService": {
+      "types": "./src/PullRequestService.ts",
+      "import": "./src/PullRequestService.ts"
+    },
+    "./PullRequestProviderRegistry": {
+      "types": "./src/PullRequestProviderRegistry.ts",
+      "import": "./src/PullRequestProviderRegistry.ts"
+    },
+    "./PullRequestReadCache": {
+      "types": "./src/PullRequestReadCache.ts",
+      "import": "./src/PullRequestReadCache.ts"
+    },
+    "./ports": {
+      "types": "./src/ports.ts",
+      "import": "./src/ports.ts"
+    },
+    "./pullRequestSyncKey": {
+      "types": "./src/pullRequestSyncKey.ts",
+      "import": "./src/pullRequestSyncKey.ts"
+    },
+    "./pullRequestViewedFiles": {
+      "types": "./src/pullRequestViewedFiles.ts",
+      "import": "./src/pullRequestViewedFiles.ts"
+    },
+    "./pullRequestChangeBreakdown": {
+      "types": "./src/pullRequestChangeBreakdown.ts",
+      "import": "./src/pullRequestChangeBreakdown.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/source-control-core": "workspace:*",
+    "@t3tools/source-control-definitions": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

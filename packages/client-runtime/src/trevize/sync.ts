@@ -77,18 +77,25 @@ export const TrevizeClientSettings = Schema.Struct({
   autoConnect: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   /** Opt-in virtual `trevize-cloud` environment adapter; off until per-sandbox pairing is retired. */
   cloudAdapter: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  cloudServerUrl: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   managedOrigins: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
 });
 export type TrevizeClientSettings = typeof TrevizeClientSettings.Type;
 
-export function defaultTrevizeClientSettings(baseUrl = DEFAULT_TREVIZE_API_URL) {
+export function defaultTrevizeClientSettings(
+  baseUrl = DEFAULT_TREVIZE_API_URL,
+  cloudServerUrl: string | null = null,
+) {
   return {
     baseUrl,
     workspaceId: null,
     autoConnect: true,
     cloudAdapter: false,
+    cloudServerUrl,
     managedOrigins: [],
   };
 }
