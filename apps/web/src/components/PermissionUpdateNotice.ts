@@ -9,6 +9,7 @@ import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
+import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 import { toastManager } from "./ui/toast";
 
 interface LegacyPermissionEnvironment {
@@ -19,6 +20,9 @@ interface LegacyPermissionEnvironment {
 /** Environments whose settled session still carries pre-scope permissions. */
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   get(environmentSummaries.identitiesAtom).filter(({ environmentId }) => {
+    // Trevize Cloud's session is synthesized by the client, not paired: there is
+    // no link to renew, and Trevize enforces access on every request.
+    if (isTrevizeCloudEnvironment(environmentId)) return false;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     return (
       session._tag === "Success" && !session.waiting && sessionHasLegacyPermissions(session.value)
