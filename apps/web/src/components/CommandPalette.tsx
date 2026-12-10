@@ -85,11 +85,13 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PlusIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
   UsersIcon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
@@ -108,6 +110,8 @@ import {
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
+import { closeActiveAppTab, openNewAppTab, reopenClosedAppTab } from "../appTabNavigation";
+import { useAppTabsStore } from "../appTabsStore";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
@@ -527,6 +531,8 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const { available: spacesAvailable, spaces } = useSpaces();
+  const hasMultipleTabs = useAppTabsStore((state) => state.tabs.length > 1);
+  const hasClosedTabs = useAppTabsStore((state) => state.closedTabs.length > 0);
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -2108,6 +2114,46 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: direction === 1 ? "workspace.focusNext" : "workspace.focusPrevious",
       run: async () => {
         queueWorkspaceFocusFromPalette(direction);
+      },
+    });
+  }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-tab",
+    searchTerms: ["new tab", "tab", "open tab"],
+    title: gt`New tab`,
+    icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "tab.new",
+    run: async () => {
+      openNewAppTab(router, "/");
+    },
+  });
+
+  if (hasMultipleTabs) {
+    actionItems.push({
+      kind: "action",
+      value: "action:close-tab",
+      searchTerms: ["close tab", "tab"],
+      title: gt`Close tab`,
+      icon: <XIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "tab.close",
+      run: async () => {
+        closeActiveAppTab(router);
+      },
+    });
+  }
+
+  if (hasClosedTabs) {
+    actionItems.push({
+      kind: "action",
+      value: "action:reopen-closed-tab",
+      searchTerms: ["reopen closed tab", "reopen tab", "tab"],
+      title: gt`Reopen closed tab`,
+      icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "view.reopenClosed",
+      run: async () => {
+        reopenClosedAppTab(router);
       },
     });
   }

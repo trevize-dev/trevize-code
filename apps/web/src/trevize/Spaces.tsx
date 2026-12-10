@@ -6,13 +6,19 @@ import {
   type TrevizeApi,
 } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { msg, T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { DynamicIcon } from "lucide-react/dynamic";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
+import {
+  openAppTabOnAuxClick,
+  openAppTabOnModClick,
+  preventMiddleClickMouseDown,
+} from "~/appTabNavigation";
+import { buildSpaceTabUrl } from "~/appTabsStore";
 import { Button } from "~/components/ui/button";
 import { CollapsibleSectionHeader } from "~/components/ui/collapsible-section-header";
 import {
@@ -186,6 +192,7 @@ export function SpacesSidebarSection() {
   const gt = useGT();
   const { available, spaces, threads, environments } = useSpaces();
   const navigate = useNavigate();
+  const router = useRouter();
   const activeSpaceId = useParams({
     strict: false,
     select: (params) => ("spaceId" in params ? params.spaceId : undefined),
@@ -231,7 +238,17 @@ export function SpacesSidebarSection() {
               <SidebarMenuItem key={space.id}>
                 <SidebarMenuButton
                   isActive={space.id === activeSpaceId}
-                  onClick={() => {
+                  onMouseDown={preventMiddleClickMouseDown}
+                  onAuxClick={(event) => {
+                    if (openAppTabOnAuxClick(event, router, buildSpaceTabUrl(space.id))) {
+                      if (isMobile) setOpenMobile(false);
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (openAppTabOnModClick(event, router, buildSpaceTabUrl(space.id))) {
+                      if (isMobile) setOpenMobile(false);
+                      return;
+                    }
                     void navigate({ to: "/spaces/$spaceId", params: { spaceId: space.id } });
                     if (isMobile) setOpenMobile(false);
                   }}

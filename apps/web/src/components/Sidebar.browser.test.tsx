@@ -390,10 +390,9 @@ describe("sidebar render isolation", () => {
     await expect.element(row(1)).toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
 
-    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: [modifier] });
+    await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: ["Shift"] });
     expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
-      new Set([keys[1], keys[3]]),
+      new Set([keys[1], keys[2], keys[3]]),
     );
     expect(router.state.location.pathname).toBe("/local/thread-1");
 

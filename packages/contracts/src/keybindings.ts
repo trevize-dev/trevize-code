@@ -34,6 +34,27 @@ export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
 export type ModelPickerJumpKeybindingCommand =
   (typeof MODEL_PICKER_JUMP_KEYBINDING_COMMANDS)[number];
 
+export const TAB_JUMP_KEYBINDING_COMMANDS = [
+  "tab.jump.1",
+  "tab.jump.2",
+  "tab.jump.3",
+  "tab.jump.4",
+  "tab.jump.5",
+  "tab.jump.6",
+  "tab.jump.7",
+  "tab.jump.8",
+  "tab.jump.9",
+] as const;
+export type TabJumpKeybindingCommand = (typeof TAB_JUMP_KEYBINDING_COMMANDS)[number];
+
+const TAB_KEYBINDING_COMMANDS = [
+  "tab.new",
+  "tab.close",
+  "tab.previous",
+  "tab.next",
+  ...TAB_JUMP_KEYBINDING_COMMANDS,
+] as const;
+
 const THREAD_KEYBINDING_COMMANDS = [
   "thread.stop",
   "thread.steerQueuedMessage",
@@ -119,6 +140,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "usage.period.month",
   "usage.period.quarter",
   ...MODEL_PICKER_KEYBINDING_COMMANDS,
+  ...TAB_KEYBINDING_COMMANDS,
   ...THREAD_KEYBINDING_COMMANDS,
 ] as const;
 
