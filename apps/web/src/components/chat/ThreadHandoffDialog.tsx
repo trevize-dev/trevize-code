@@ -4,16 +4,26 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { TrevizeCloudProjection, TrevizeSpaces } from "@t3tools/client-runtime/trevize";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedThreadRef,
+  ThreadHandoffOption,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useProject, useThreadShell } from "~/state/entities";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { continueThreadInCloud } from "~/trevize/cloudHandoff";
+import { openTrevizePage, useCloudSessionPlacement } from "~/trevize/cloudSessions";
+import { syncStateValueAtom } from "~/trevize/commands";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -42,6 +52,43 @@ export function ThreadHandoffDialogHost() {
   );
 }
 
+/**
+ * Trevize Cloud as one more machine: a new sandbox for the thread's GitHub repository. Null when
+ * the thread cannot go there: signed out of Trevize, no GitHub remote, or already in a sandbox.
+ */
+function useCloudOption(threadRef: ScopedThreadRef) {
+  const gt = useGT();
+  const thread = useThreadShell(threadRef);
+  const project = useProject(
+    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
+  );
+  const identity = project?.repositoryIdentity;
+  const placement = useCloudSessionPlacement(identity);
+  const inSandbox = useAtomValue(syncStateValueAtom).managedEnvironments.has(
+    threadRef.environmentId,
+  );
+  const repository = TrevizeSpaces.githubRepositorySlug(identity);
+  if (thread === null || placement === null || repository === null || inSandbox) return null;
+  const workspace = placement.workspaceName;
+  const option: ThreadHandoffOption = {
+    environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+    label: workspace === null ? gt`Trevize Cloud` : gt`Trevize Cloud · ${{ workspace }}`,
+    projectId: null,
+    reason:
+      placement.status === "not-connected" ? gt`Trevize cannot clone ${{ repository }} yet.` : null,
+  };
+  return {
+    option,
+    connectUrl: placement.connectUrl,
+    move: {
+      threadRef,
+      repository,
+      repositoryKey: identity?.canonicalKey ?? null,
+      title: thread.title,
+    },
+  };
+}
+
 function ThreadHandoffDialog({
   threadRef,
   onClose,
@@ -59,9 +106,11 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const options = targets.data?.options ?? [];
+  const cloud = useCloudOption(threadRef);
+  const options = [...(cloud === null ? [] : [cloud.option]), ...(targets.data?.options ?? [])];
   const chosen = defaultHandoffTarget(options, picked);
-  const needsProject = chosen?.projectSelectionRequired === true;
+  const toCloud = cloud !== null && chosen?.environmentId === cloud.option.environmentId;
+  const needsProject = !toCloud && chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
     chosen?.environmentId,
@@ -74,6 +123,10 @@ function ThreadHandoffDialog({
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
     onClose();
+    if (toCloud) {
+      void continueThreadInCloud(cloud.move);
+      return;
+    }
     void start({
       environmentId: threadRef.environmentId,
       input: {
@@ -114,12 +167,12 @@ function ThreadHandoffDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {targets.data === null && targets.error === null ? (
+          {targets.data === null && targets.error === null && cloud === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />
               <T>Asking linked machines…</T>
             </p>
-          ) : targets.data === null ? (
+          ) : targets.data === null && cloud === null ? (
             <p role="alert" className="text-destructive text-sm">
               {targets.error}
             </p>
@@ -149,7 +202,12 @@ function ThreadHandoffDialog({
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center gap-1.5 font-medium">
                       <EnvironmentMachineIcon
-                        kind={machines.get(option.environmentId) ?? "server"}
+                        kind={
+                          machines.get(option.environmentId) ??
+                          (option.environmentId === cloud?.option.environmentId
+                            ? "cloud"
+                            : "server")
+                        }
                         className="size-3.5 shrink-0"
                       />
                       <span className="truncate">
@@ -159,6 +217,24 @@ function ThreadHandoffDialog({
                     {option.reason === null ? null : (
                       <span className="text-muted-foreground text-xs">{option.reason}</span>
                     )}
+                    {cloud !== null &&
+                    option.reason === null &&
+                    option.environmentId === cloud.option.environmentId ? (
+                      <span className="text-muted-foreground text-xs">
+                        <T>
+                          A new sandbox for <Var>{cloud.move.repository}</Var>
+                        </T>
+                      </span>
+                    ) : null}
+                    {cloud?.connectUrl && option.environmentId === cloud.option.environmentId ? (
+                      <button
+                        type="button"
+                        className="w-fit text-xs underline"
+                        onClick={() => openTrevizePage(cloud.connectUrl!)}
+                      >
+                        <T>Connect it in Trevize</T>
+                      </button>
+                    ) : null}
                   </span>
                 </label>
               ))}

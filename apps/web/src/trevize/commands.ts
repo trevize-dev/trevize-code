@@ -322,6 +322,13 @@ export const launchSession = createRuntimeCommand(connectionAtomRuntime, {
     TrevizeSync.TrevizeCloudSync.pipe(Effect.flatMap((sync) => sync.launchSession(input))),
 });
 
+/** Starts a sandbox a local thread can move to, and a pairing code to link it. */
+export const prepareCloudHandoff = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:prepare-cloud-handoff",
+  execute: (input: Parameters<TrevizeSync.TrevizeCloudSync["Service"]["prepareHandoff"]>[0]) =>
+    TrevizeSync.TrevizeCloudSync.pipe(Effect.flatMap((sync) => sync.prepareHandoff(input))),
+});
+
 /** Archives a cloud session's environment on Trevize and forgets it here. */
 export const archiveSession = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:archive-session",
