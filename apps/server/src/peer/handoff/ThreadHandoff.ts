@@ -446,6 +446,8 @@ const make = Effect.gen(function* () {
               );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
+      const repository =
+        cwd === undefined ? undefined : (yield* repositoryIdentities.resolve(cwd))?.canonicalKey;
       const importThere = forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_import,
@@ -475,6 +477,7 @@ const make = Effect.gen(function* () {
                   branch: packed.branch,
                   tip: packed.tip,
                   snapshot: packed.snapshot,
+                  ...(repository === undefined ? {} : { repository }),
                 },
               }),
         },

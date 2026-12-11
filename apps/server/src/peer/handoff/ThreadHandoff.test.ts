@@ -616,6 +616,54 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a thread moved into a project of several repositories lands in its own", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      // The box's project is a folder of checkouts, as a Trevize sandbox's is; the
+      // other repository sorts first.
+      const workspace = path.join(root, "workspace");
+      const api = path.join(workspace, "api");
+      yield* fileSystem.makeDirectory(api, { recursive: true });
+      yield* git(api, ["init", "--quiet", "--initial-branch=main"]);
+      yield* git(api, ["commit", "--quiet", "--allow-empty", "-m", "api"]);
+      yield* git(api, ["remote", "add", "origin", "https://github.com/acme/api.git"]);
+      yield* fileSystem.rename(boxRepo, path.join(workspace, "app"));
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(workspace, path.join(root, "box-state"), turns, [
+        projectAt("project:box", workspace),
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const worktree = there.thread.worktreePath!;
+      expect((yield* git(worktree, ["config", "--get", "remote.origin.url"])).trim()).toBe(
+        "https://github.com/acme/handoff-app.git",
+      );
+      expect(yield* fileSystem.readFileString(path.join(worktree, "app.ts"))).toBe(
+        "export const version = 2;\n",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread outside git does not arrive without its files", () =>
   Effect.scoped(
     Effect.gen(function* () {

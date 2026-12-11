@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
@@ -21,7 +22,7 @@ it.effect("checks bundle ownership before looking up the upload", () =>
     const failure = yield* handoffs
       .applyBundle({
         projectId: ProjectId.make("project-1"),
-        repoRoot: "/unused",
+        project: { workspaceRoot: "/unused" },
         handoffId: "handoff",
         uploadOwner: "client:other",
         fenced: false,
@@ -38,6 +39,7 @@ it.effect("checks bundle ownership before looking up the upload", () =>
     Effect.provide(
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
         Layer.provide(Layer.mock(HandoffGit.HandoffGit)({})),
+        Layer.provide(Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({})),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-import-" })),
         Layer.provide(NodeServices.layer),

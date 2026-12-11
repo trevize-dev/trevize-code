@@ -26,6 +26,7 @@ import {
   TrevizeRepositoryNotConnectedError,
   archiveEnvironment,
   archiveSpace as archiveTrevizeSpace,
+  connectWhenReady,
   createEnvironment as createTrevizeEnvironment,
   createSpace as createTrevizeSpace,
   dispatchThread,
@@ -389,6 +390,18 @@ export interface LaunchedSession {
   readonly unsent: ReadonlyArray<string>;
 }
 
+/**
+ * A fresh cloud sandbox a thread can move to: saved on this device as
+ * `environmentId`, and reached at `url` by another environment that links to
+ * it with the one-time `pairingCode`.
+ */
+export interface CloudHandoffTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly url: string;
+  readonly pairingCode: string;
+}
+
 /** A cloud session environment's title: the prompt's first line, shortened. */
 export function cloudSessionTitle(prompt: string): string {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- persisted as the cloud environment's title in Trevize, like user content
@@ -474,6 +487,18 @@ export class TrevizeCloudSync extends Context.Service<
     readonly launchSession: (
       input: LaunchSessionInput,
     ) => Effect.Effect<LaunchedSession, TrevizeApiError | TrevizeRepositoryNotConnectedError>;
+    /**
+     * Starts a cloud session environment for one repository with no thread,
+     * pairs this device with it, and returns a pairing code for linking
+     * another environment to it, which then moves a thread there.
+     */
+    readonly prepareHandoff: (input: {
+      /** `owner/repo`, cloned into the new environment. */
+      readonly repository: string;
+      /** Names the environment, like a session's first prompt. */
+      readonly title: string;
+      readonly onPhase?: (phase: Exclude<CloudLaunchPhase, "starting-agent">) => void;
+    }) => Effect.Effect<CloudHandoffTarget, TrevizeApiError | TrevizeRepositoryNotConnectedError>;
     /**
      * Archives a cloud session's environment on Trevize and forgets it on
      * this device. Needs only Trevize, so it works while the sandbox is
@@ -1177,10 +1202,16 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     yield* syncNow;
   });
 
-  const launchSession = Effect.fn("TrevizeCloudSync.launchSession")(function* (
-    input: LaunchSessionInput,
+  /** Creates a session environment for one repository and pairs this device with it. */
+  const startSessionEnvironment = Effect.fn("TrevizeCloudSync.startSessionEnvironment")(function* (
+    action: string,
+    input: {
+      readonly repository: string;
+      readonly title: string;
+      readonly onPhase?: ((phase: Exclude<CloudLaunchPhase, "starting-agent">) => void) | undefined;
+    },
   ) {
-    const { config, settings } = yield* requireConfig("start a cloud session");
+    const { config, settings } = yield* requireConfig(action);
     input.onPhase?.("creating");
     const workspaceId = yield* workspaceForRepositories(config, settings.workspaceId, [
       input.repository,
@@ -1188,7 +1219,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     const environment = yield* createTrevizeEnvironment(config, {
       workspaceId,
       repositoryIds: [input.repository],
-      title: cloudSessionTitle(input.prompt),
+      title: input.title,
     }).pipe(Effect.provideContext(context));
     input.onPhase?.("starting");
     const environmentId = yield* connect(config, environment);
@@ -1198,6 +1229,20 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       managedEnvironments: new Map([...current.managedEnvironments, [environmentId, environment]]),
       sessionEnvironments: new Map([...current.sessionEnvironments, [environmentId, environment]]),
     }));
+    return { config, environment, environmentId };
+  });
+
+  const launchSession = Effect.fn("TrevizeCloudSync.launchSession")(function* (
+    input: LaunchSessionInput,
+  ) {
+    const { config, environment, environmentId } = yield* startSessionEnvironment(
+      "start a cloud session",
+      {
+        repository: input.repository,
+        title: cloudSessionTitle(input.prompt),
+        onPhase: input.onPhase,
+      },
+    );
     input.onPhase?.("starting-agent");
     const dispatched = yield* dispatchThread(config, environment.id, {
       repositoryId: input.repository,
@@ -1235,6 +1280,26 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       unsent,
     };
     return launched;
+  });
+
+  const prepareHandoff: TrevizeCloudSync["Service"]["prepareHandoff"] = Effect.fn(
+    "TrevizeCloudSync.prepareHandoff",
+  )(function* (input) {
+    const { config, environment, environmentId } = yield* startSessionEnvironment(
+      "continue a thread in the cloud",
+      { ...input, title: cloudSessionTitle(input.title) },
+    );
+    // The device used the first code; the environment runs now, so this one is quick.
+    const ready = yield* connectWhenReady(config, environment.id).pipe(
+      Effect.provideContext(context),
+    );
+    yield* syncNow;
+    return {
+      environmentId,
+      label: environment.title?.trim() || ready.label,
+      url: ready.httpBaseUrl,
+      pairingCode: ready.pairingToken,
+    };
   });
 
   const archiveSession = Effect.fn("TrevizeCloudSync.archiveSession")(function* (
@@ -1369,6 +1434,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     setSpaceMember,
     removeSpaceMember,
     launchSession,
+    prepareHandoff,
     archiveSession,
     forgetManagedEnvironments,
   });
