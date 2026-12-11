@@ -721,6 +721,11 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       branch: Schema.NullOr(GitRefName),
       tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
       snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      /**
+       * The repository's canonical key. In a project whose folder holds several
+       * repositories, the bundle lands in the one with this key.
+       */
+      repository: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
     }),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),

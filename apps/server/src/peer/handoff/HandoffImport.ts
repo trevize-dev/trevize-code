@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type ProjectId,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -14,22 +18,27 @@ import {
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /**
- * The checkout a handed-off thread works in here: its bundle, uploaded as a
- * pending attachment, applied in a new worktree of the project. The upload is
- * spent either way; the worktree and branch are undone if the import fails.
+ * The checkout a handed-off thread works in here: its uploaded bundle, applied in a
+ * new worktree of the project's repository with the bundle's key (the project folder
+ * or one it holds). The upload is spent either way; a failed import undoes the rest.
  */
 export class HandoffImport extends Context.Service<
   HandoffImport,
   {
     readonly applyBundle: (input: {
       readonly projectId: ProjectId;
-      readonly repoRoot: string;
+      readonly project: {
+        readonly workspaceRoot: string;
+        readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
+      };
       readonly handoffId: string;
       readonly uploadOwner: string;
       readonly fenced: boolean;
@@ -38,6 +47,7 @@ export class HandoffImport extends Context.Service<
         readonly branch: string | null;
         readonly tip: string;
         readonly snapshot: string;
+        readonly repository?: string | undefined;
       };
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
@@ -50,6 +60,28 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+  const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+
+  /** The project's repository with `key`, else the project folder as before keys were sent. */
+  const repositoryRoot = Effect.fn("HandoffImport.repositoryRoot")(function* (
+    project: Parameters<HandoffImport["Service"]["applyBundle"]>[0]["project"],
+    key: string | undefined,
+  ) {
+    const matches = (folder: string) =>
+      identities.resolve(folder).pipe(Effect.map((identity) => identity?.canonicalKey === key));
+    if (key === undefined || (yield* matches(project.workspaceRoot))) return project.workspaceRoot;
+    const folders = yield* projectFolders({
+      workspaceRoot: project.workspaceRoot,
+      trackedFolders: project.trackedFolders ?? [],
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    for (const folder of folders) {
+      if (yield* matches(folder.path)) return folder.path;
+    }
+    return project.workspaceRoot;
+  });
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
@@ -113,7 +145,8 @@ const make = Effect.gen(function* () {
       // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
       const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
+      const repoRoot = yield* repositoryRoot(input.project, input.bundle.repository);
+      const preferred = path.join(parent, path.basename(repoRoot), name);
       // An earlier move of the same branch may still have its checkout there.
       const worktreePath = (yield* fileSystem
         .exists(preferred)
@@ -122,7 +155,7 @@ const make = Effect.gen(function* () {
         : preferred;
       const applied = yield* git
         .apply({
-          repoRoot: input.repoRoot,
+          repoRoot,
           worktreePath,
           handoffId: input.handoffId,
           bundlePath,
