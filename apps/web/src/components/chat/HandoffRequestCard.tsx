@@ -19,7 +19,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -29,6 +29,8 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { continueThreadInCloud, useCloudHandoffOption } from "~/trevize/cloudHandoff";
+import { openTrevizePage } from "~/trevize/cloudSessions";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
@@ -103,10 +105,16 @@ function PendingHandoffRequest(props: {
       mayLink.has(machine.environmentId) &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const cloud = useCloudHandoffOption({
+    environmentId: props.environmentId,
+    threadId: item.threadId,
+  });
   const wanted = picked ?? item.environmentId;
-  const toLink = linkable.find((machine) => machine.environmentId === wanted);
-  const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
-  const target = toLink ?? chosen;
+  const toCloud = cloud !== null && wanted === cloud.option.environmentId;
+  const toLink = toCloud ? undefined : linkable.find((machine) => machine.environmentId === wanted);
+  const chosen =
+    toCloud || toLink !== undefined ? undefined : handoffRequestTarget(options, wanted);
+  const target = toCloud ? cloud.option : (toLink ?? chosen);
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
@@ -184,8 +192,21 @@ function PendingHandoffRequest(props: {
     await answer(() => move(machine.environmentId, projectId));
   };
 
+  /** Starts a sandbox and moves the thread there; the toast shows how it goes. */
+  const moveToCloud = async (move: NonNullable<typeof cloud>["move"]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    await continueThreadInCloud({ ...move, turnItemId: item.id }).finally(() => {
+      inFlight.current = false;
+      setSubmitting(false);
+    });
+  };
+
   const moveToTarget = (projectId?: ProjectId) => {
-    if (toLink !== undefined) void linkAndMove(toLink, projectId);
+    if (toCloud) void moveToCloud(cloud.move);
+    else if (toLink !== undefined) void linkAndMove(toLink, projectId);
     else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
   };
 
@@ -209,7 +230,7 @@ function PendingHandoffRequest(props: {
       </div>
       <Select
         value={target?.environmentId ?? null}
-        disabled={disabled || (options.length === 0 && linkable.length === 0)}
+        disabled={disabled || (options.length === 0 && linkable.length === 0 && cloud === null)}
         onValueChange={(value) => {
           if (value) setPicked(value);
         }}
@@ -223,6 +244,13 @@ function PendingHandoffRequest(props: {
           </SelectValue>
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
+          {cloud === null ? null : (
+            <SelectItem value={cloud.option.environmentId} disabled={cloud.option.reason !== null}>
+              {cloud.option.reason === null
+                ? cloud.option.label
+                : `${cloud.option.label}: ${cloud.option.reason}`}
+            </SelectItem>
+          )}
           {options.map((option) => (
             <SelectItem
               key={option.environmentId}
@@ -241,6 +269,22 @@ function PendingHandoffRequest(props: {
           ))}
         </SelectPopup>
       </Select>
+      {toCloud ? (
+        <p className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
+          <T>
+            A new sandbox for <Var>{cloud.move.repository}</Var>
+          </T>
+          {cloud.connectUrl ? (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => openTrevizePage(cloud.connectUrl!)}
+            >
+              <T>Connect it in Trevize</T>
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">

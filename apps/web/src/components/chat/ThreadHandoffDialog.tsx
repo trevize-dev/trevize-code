@@ -4,26 +4,18 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { TrevizeCloudProjection, TrevizeSpaces } from "@t3tools/client-runtime/trevize";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadHandoffOption,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useProject, useThreadShell } from "~/state/entities";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { continueThreadInCloud } from "~/trevize/cloudHandoff";
-import { openTrevizePage, useCloudSessionPlacement } from "~/trevize/cloudSessions";
-import { syncStateValueAtom } from "~/trevize/commands";
+import { continueThreadInCloud, useCloudHandoffOption } from "~/trevize/cloudHandoff";
+import { openTrevizePage } from "~/trevize/cloudSessions";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -52,43 +44,6 @@ export function ThreadHandoffDialogHost() {
   );
 }
 
-/**
- * Trevize Cloud as one more machine: a new sandbox for the thread's GitHub repository. Null when
- * the thread cannot go there: signed out of Trevize, no GitHub remote, or already in a sandbox.
- */
-function useCloudOption(threadRef: ScopedThreadRef) {
-  const gt = useGT();
-  const thread = useThreadShell(threadRef);
-  const project = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
-  );
-  const identity = project?.repositoryIdentity;
-  const placement = useCloudSessionPlacement(identity);
-  const inSandbox = useAtomValue(syncStateValueAtom).managedEnvironments.has(
-    threadRef.environmentId,
-  );
-  const repository = TrevizeSpaces.githubRepositorySlug(identity);
-  if (thread === null || placement === null || repository === null || inSandbox) return null;
-  const workspace = placement.workspaceName;
-  const option: ThreadHandoffOption = {
-    environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
-    label: workspace === null ? gt`Trevize Cloud` : gt`Trevize Cloud · ${{ workspace }}`,
-    projectId: null,
-    reason:
-      placement.status === "not-connected" ? gt`Trevize cannot clone ${{ repository }} yet.` : null,
-  };
-  return {
-    option,
-    connectUrl: placement.connectUrl,
-    move: {
-      threadRef,
-      repository,
-      repositoryKey: identity?.canonicalKey ?? null,
-      title: thread.title,
-    },
-  };
-}
-
 function ThreadHandoffDialog({
   threadRef,
   onClose,
@@ -106,7 +61,7 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const cloud = useCloudOption(threadRef);
+  const cloud = useCloudHandoffOption(threadRef);
   const options = [...(cloud === null ? [] : [cloud.option]), ...(targets.data?.options ?? [])];
   const chosen = defaultHandoffTarget(options, picked);
   const toCloud = cloud !== null && chosen?.environmentId === cloud.option.environmentId;
