@@ -1,0 +1,26 @@
+// Trevize-only WebSocket RPCs. rpc.ts and clientRpcPermissions.ts merge these in with one
+// line each, so adding one here never conflicts with an upstream sync.
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+
+import { AuthTerminalOperateScope, EnvironmentAuthorizationError } from "./auth.ts";
+import { RemoteDesktopError, RemoteDesktopPrepareResult } from "./remoteDesktop.ts";
+
+export const TREVIZE_WS_METHODS = {
+  desktopPrepare: "desktop.prepare",
+} as const;
+
+const WsDesktopPrepareRpc = Rpc.make(TREVIZE_WS_METHODS.desktopPrepare, {
+  payload: Schema.Struct({}),
+  success: RemoteDesktopPrepareResult,
+  error: Schema.Union([RemoteDesktopError, EnvironmentAuthorizationError]),
+});
+
+export const TrevizeRpcGroup = RpcGroup.make(WsDesktopPrepareRpc);
+
+/** Incremental client enforcement; the server still authorizes every request. */
+export const TREVIZE_CLIENT_GUARDED_RPC_SCOPES = {
+  // Preparing a remote desktop enables interactive desktop access, like a terminal.
+  [TREVIZE_WS_METHODS.desktopPrepare]: AuthTerminalOperateScope,
+} as const;
