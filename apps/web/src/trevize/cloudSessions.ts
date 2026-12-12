@@ -42,55 +42,8 @@ import {
 const DEFAULT_SETTINGS = defaultTrevizeSettings();
 const isRepositoryNotConnected = Schema.is(TrevizeRepositoryNotConnectedError);
 
-/** Where cloud work on some repositories would run, as far as the last sync knows. */
-export interface CloudPlacement {
-  /** `unknown` when a workspace's repositories could not be listed; launching still tries. */
-  readonly status: "connected" | "not-connected" | "unknown";
-  /** The workspace it runs in, named only when the user has several. */
-  readonly workspaceName: string | null;
-  /** The Trevize page to connect the repositories on, when not connected anywhere. */
-  readonly connectUrl: string | null;
-}
-
-const PLACEMENT_STATUS = {
-  Connected: "connected",
-  NotConnected: "not-connected",
-  Unknown: "unknown",
-} as const;
-
-/** Places `repositoryIds` with the sync state; null when cloud work is unavailable. */
-export function describeCloudPlacement(
-  sync: TrevizeSync.TrevizeCloudSyncState,
-  settings: Pick<TrevizeSync.TrevizeClientSettings, "baseUrl" | "workspaceId">,
-  repositoryIds: ReadonlyArray<string>,
-): CloudPlacement | null {
-  if (!sync.signedIn) return null;
-  const placement = TrevizeSpaces.placeRepositories({
-    preferredWorkspaceId: settings.workspaceId,
-    spaceWorkspaceIds: sync.spaceWorkspaceIds,
-    connectedRepositories: sync.connectedRepositories,
-    repositoryIds,
-  });
-  if (placement === null) return null;
-  const workspace = sync.workspaces.find((candidate) => candidate.id === placement.workspaceId);
-  const status = PLACEMENT_STATUS[placement._tag];
-  return {
-    status,
-    workspaceName: sync.spaceWorkspaceIds.length > 1 ? (workspace?.name ?? null) : null,
-    connectUrl:
-      status === "not-connected" && workspace
-        ? TrevizeSpaces.connectRepositoriesUrl(settings.baseUrl, workspace.slug)
-        : null,
-  };
-}
-
-const samePlacement = (a: CloudPlacement | null, b: CloudPlacement | null) =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    a.status === b.status &&
-    a.workspaceName === b.workspaceName &&
-    a.connectUrl === b.connectUrl);
+export type CloudPlacement = TrevizeSpaces.CloudPlacement;
+export const describeCloudPlacement = TrevizeSpaces.describeCloudPlacement;
 
 export function useTrevizeClientSettings(): TrevizeSync.TrevizeClientSettings {
   return useLocalStorage(TREVIZE_SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, TrevizeClientSettings)[0];
@@ -109,7 +62,7 @@ export function useCloudSessionPlacement(
     repository === null
       ? null
       : describeCloudPlacement(sync, { baseUrl, workspaceId }, [repository]),
-  ).pipe(Atom.withEquality(samePlacement));
+  ).pipe(Atom.withEquality(TrevizeSpaces.sameCloudPlacement));
   return useAtomValue(placementAtom);
 }
 
