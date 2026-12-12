@@ -14,6 +14,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { cloudHandoffStatusAtom, type CloudHandoffStatus } from "../cloud/cloudHandoff";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
@@ -68,6 +71,42 @@ function AdoptMovedThread(props: {
   );
 }
 
+/** A move to Trevize Cloud while its sandbox starts, before the thread's own handoff shows it. */
+function CloudHandoffStatusCard(props: {
+  readonly status: CloudHandoffStatus;
+  readonly onDismiss: () => void;
+}) {
+  const gt = useGT();
+  const { status } = props;
+  const failed = status._tag === "failed";
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+      <Text
+        className={cn(
+          "text-sm font-t3-bold",
+          failed ? "text-danger-foreground" : "text-foreground",
+        )}
+      >
+        {failed
+          ? gt`Could not move the thread to Trevize Cloud`
+          : gt`Moving the thread to Trevize Cloud`}
+      </Text>
+      <Text className="text-sm text-foreground-secondary">
+        {failed
+          ? status.message
+          : status.stage === "starting"
+            ? gt`Starting the sandbox. This can take a few minutes.`
+            : status.stage === "linking"
+              ? gt`Linking the sandbox…`
+              : gt`Creating a sandbox…`}
+      </Text>
+      {failed ? (
+        <Button label={gt`Dismiss`} size="compact" tone="secondary" onPress={props.onDismiss} />
+      ) : null}
+    </View>
+  );
+}
+
 /**
  * A thread's move to a linked machine: asked for by its agent, waiting for its turn to end (with a way to keep it here),
  * under way, or failed (with a way to try again). A moved thread is followed to where it
@@ -89,6 +128,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
+  const cloudStatusAtom = cloudHandoffStatusAtom(scopedThreadKey(thread.environmentId, thread.id));
+  const cloudStatus = useAtomValue(cloudStatusAtom);
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
   const connectedThere =
@@ -121,6 +162,14 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused);
   }, [movedId, connectedThere, screenFocused]);
+  if (cloudStatus !== null && (handoff === null || handoff.state === "failed")) {
+    return (
+      <CloudHandoffStatusCard
+        status={cloudStatus}
+        onDismiss={() => appAtomRegistry.set(cloudStatusAtom, null)}
+      />
+    );
+  }
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }

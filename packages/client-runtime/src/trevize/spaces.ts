@@ -14,6 +14,7 @@ import {
   type TrevizeWorkspaceMember,
 } from "./api.ts";
 import { findSavedTrevizeEnvironment } from "./connect.ts";
+import type { TrevizeClientSettings, TrevizeCloudSyncState } from "./sync.ts";
 import { deriveMyTaskStatus, myTaskActivityAt } from "./myTasks.ts";
 
 /**
@@ -407,6 +408,56 @@ export function placeRepositories(input: {
 export function connectRepositoriesUrl(baseUrl: string, workspaceSlug: string): string {
   return `${normalizeTrevizeBaseUrl(baseUrl)}/${encodeURIComponent(workspaceSlug)}/settings/integrations/github`;
 }
+
+/** Where cloud work on some repositories would run, as far as the last sync knows. */
+export interface CloudPlacement {
+  /** `unknown` when a workspace's repositories could not be listed; launching still tries. */
+  readonly status: "connected" | "not-connected" | "unknown";
+  /** The workspace it runs in, named only when the user has several. */
+  readonly workspaceName: string | null;
+  /** The Trevize page to connect the repositories on, when not connected anywhere. */
+  readonly connectUrl: string | null;
+}
+
+const PLACEMENT_STATUS = {
+  Connected: "connected",
+  NotConnected: "not-connected",
+  Unknown: "unknown",
+} as const;
+
+/** Places `repositoryIds` with the sync state; null when cloud work is unavailable. */
+export function describeCloudPlacement(
+  sync: TrevizeCloudSyncState,
+  settings: Pick<TrevizeClientSettings, "baseUrl" | "workspaceId">,
+  repositoryIds: ReadonlyArray<string>,
+): CloudPlacement | null {
+  if (!sync.signedIn) return null;
+  const placement = placeRepositories({
+    preferredWorkspaceId: settings.workspaceId,
+    spaceWorkspaceIds: sync.spaceWorkspaceIds,
+    connectedRepositories: sync.connectedRepositories,
+    repositoryIds,
+  });
+  if (placement === null) return null;
+  const workspace = sync.workspaces.find((candidate) => candidate.id === placement.workspaceId);
+  const status = PLACEMENT_STATUS[placement._tag];
+  return {
+    status,
+    workspaceName: sync.spaceWorkspaceIds.length > 1 ? (workspace?.name ?? null) : null,
+    connectUrl:
+      status === "not-connected" && workspace
+        ? connectRepositoriesUrl(settings.baseUrl, workspace.slug)
+        : null,
+  };
+}
+
+export const sameCloudPlacement = (a: CloudPlacement | null, b: CloudPlacement | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.status === b.status &&
+    a.workspaceName === b.workspaceName &&
+    a.connectUrl === b.connectUrl);
 
 /** Space tabs: the space chat first, then opened agents. The active tab lives in the route; `null` is the orchestrator. */
 export function openSpaceTab(tabs: ReadonlyArray<string>, threadId: string): ReadonlyArray<string> {

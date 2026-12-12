@@ -30,7 +30,9 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { continueThreadInCloud, useCloudHandoffOption } from "../cloud/cloudHandoff";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
@@ -111,13 +113,21 @@ function PendingHandoffRequest(props: {
       mayLinkHere &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
+  const cloud = useCloudHandoffOption({
+    environmentId: props.environmentId,
+    threadId: item.threadId,
+  });
   const wanted = picked ?? item.environmentId;
-  const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
+  const toCloud = cloud !== null && wanted === cloud.option.environmentId;
+  const pickedLinkable = toCloud
+    ? undefined
+    : linkable.find((machine) => machine.environmentId === wanted);
   // This device creates the link's code there, which its session must be allowed to.
   const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? pickedLinkable : undefined;
-  const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
-  const target = toLink ?? chosen;
+  const chosen =
+    toCloud || pickedLinkable !== undefined ? undefined : handoffRequestTarget(options, wanted);
+  const target = toCloud ? cloud.option : (toLink ?? chosen);
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
@@ -157,6 +167,18 @@ function PendingHandoffRequest(props: {
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
+  };
+
+  /** Starts a sandbox and moves the thread there; the thread's handoff card shows how it goes. */
+  const moveToCloud = async (move: NonNullable<typeof cloud>["move"]) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy("move");
+    setError(null);
+    await continueThreadInCloud({ ...move, turnItemId: item.id }).finally(() => {
+      inFlight.current = false;
+      setBusy(null);
+    });
   };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
@@ -214,7 +236,7 @@ function PendingHandoffRequest(props: {
             ? gt`A message is still waiting to send from this device. Send or discard it first.`
             : targets.data === null
               ? (targets.error ?? gt`Asking linked machines…`)
-              : options.length === 0 && linkable.length === 0
+              : options.length === 0 && linkable.length === 0 && cloud === null
                 ? gt`This machine has no linked machines.`
                 : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
         </Text>
@@ -228,15 +250,27 @@ function PendingHandoffRequest(props: {
           <T>Only someone who can run agents on this machine can move it or decline.</T>
         </Text>
       ) : null}
-      {options.length > 0 || linkable.length > 0 ? (
+      {options.length > 0 || linkable.length > 0 || cloud !== null ? (
         <SettingsSection title={gt`Machine`}>
+          {cloud === null ? null : (
+            <ListChoiceRow
+              label={cloud.option.label}
+              description={
+                cloud.option.reason ??
+                gt`A new sandbox for ${{ repository: cloud.move.repository }}`
+              }
+              selected={toCloud}
+              disabled={busy !== null || cloud.option.reason !== null || !canMove}
+              onPress={() => setPicked(cloud.option.environmentId)}
+            />
+          )}
           {options.map((option, index) => (
             <ListChoiceRow
               key={option.environmentId}
               label={option.label}
               {...(option.reason === null ? {} : { description: option.reason })}
               selected={chosen?.environmentId === option.environmentId}
-              separated={index > 0}
+              separated={index > 0 || cloud !== null}
               disabled={
                 busy !== null ||
                 (option.reason !== null && !option.projectSelectionRequired) ||
@@ -251,12 +285,19 @@ function PendingHandoffRequest(props: {
               label={machine.label}
               description={gt`Not linked yet`}
               selected={pickedLinkable?.environmentId === machine.environmentId}
-              separated={options.length + index > 0}
+              separated={options.length + index > 0 || cloud !== null}
               disabled={busy !== null || !canMove}
               onPress={() => setPicked(machine.environmentId)}
             />
           ))}
         </SettingsSection>
+      ) : null}
+      {cloud?.connectUrl ? (
+        <Button
+          label={gt`Connect it in Trevize`}
+          tone="text"
+          onPress={() => void tryOpenExternalUrl(cloud.connectUrl!)}
+        />
       ) : null}
       {pickedLinkable !== undefined && !mayLink ? (
         <Text className="font-sans text-xs text-foreground-muted">
@@ -311,7 +352,8 @@ function PendingHandoffRequest(props: {
           (needsProject && !project.projectId && !project.clone)
         }
         onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
+          if (toCloud) void moveToCloud(cloud.move);
+          else if (toLink !== undefined) void linkAndMove(toLink);
           else if (project.clone) project.clone();
           else if (chosen !== undefined)
             void answer("move", () =>
