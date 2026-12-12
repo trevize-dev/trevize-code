@@ -16,7 +16,9 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { continueThreadInCloud, useCloudHandoffOption } from "../cloud/cloudHandoff";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
@@ -47,6 +49,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   // A message in the outbox exists only on this device, and a moved thread refuses it.
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
   const close = () => navigation.goBack();
+  const cloud = useCloudHandoffOption({ environmentId, threadId });
+
+  // The sandbox takes minutes to start; the thread's handoff card shows how it goes.
+  const moveToCloud = (move: NonNullable<typeof cloud>["move"]) => {
+    void Haptics.selectionAsync();
+    void continueThreadInCloud(move);
+    close();
+  };
 
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
     void Haptics.selectionAsync();
@@ -95,11 +105,36 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           <T>A message is still waiting to send from this device. Send or discard it first.</T>
         </Text>
       ) : null}
+      {cloud === null ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: cloud.option.reason !== null || outboxWaiting }}
+          disabled={cloud.option.reason !== null || starting !== null || outboxWaiting}
+          onPress={() => moveToCloud(cloud.move)}
+          className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
+        >
+          <Text className="text-base font-t3-bold text-foreground">{cloud.option.label}</Text>
+          <Text className="text-xs text-foreground-muted">
+            {cloud.option.reason ?? gt`A new sandbox for ${{ repository: cloud.move.repository }}`}
+          </Text>
+        </Pressable>
+      )}
+      {cloud?.connectUrl ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => void tryOpenExternalUrl(cloud.connectUrl!)}
+          className="py-2 active:opacity-70"
+        >
+          <Text className="text-sm text-foreground underline">
+            <T>Connect it in Trevize</T>
+          </Text>
+        </Pressable>
+      ) : null}
       {targets.data === null ? (
         <Text className="pt-4 text-sm text-foreground-muted">
           {targets.error ?? gt`Asking linked machines…`}
         </Text>
-      ) : options.length === 0 ? (
+      ) : options.length === 0 && cloud === null ? (
         <Text className="pt-4 text-sm text-foreground-muted">
           <T>This machine has no linked machines. Link one in Settings on desktop or web.</T>
         </Text>
