@@ -73,6 +73,9 @@ jobs:
           vp run --filter @t3tools/web build
           node scripts/apply-web-brand-assets.ts production apps/web/dist
           cp apps/web/cloudflare/_headers apps/web/dist/_headers
+          # Apple fetches the association file without an extension; static assets cannot rewrite.
+          cp apps/web/dist/.well-known/apple-app-site-association.json \
+            apps/web/dist/.well-known/apple-app-site-association
 
       - name: Deploy to Cloudflare
         env:

@@ -7,7 +7,16 @@ import * as Stream from "effect/Stream";
 import type * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ThreadId } from "@t3tools/contracts";
 
-import { ConnectionBlockedError, type PreparedConnection } from "../connection/model.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+} from "../connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import * as ConnectionDriver from "../connection/driver.ts";
 import { connectionRoutes } from "../connection/routes.ts";
@@ -16,7 +25,12 @@ import * as BoundedThreadSnapshotLoader from "../state/boundedThreadSnapshotHttp
 import * as PullRequestDiffLoader from "../state/pullRequestDiffHttp.ts";
 import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
-import { TREVIZE_CLOUD_ENVIRONMENT_ID, TREVIZE_CLOUD_LABEL } from "./cloudProjection.ts";
+import { normalizeTrevizeBaseUrl } from "./api.ts";
+import {
+  TREVIZE_CLOUD_CONNECTION_ID,
+  TREVIZE_CLOUD_ENVIRONMENT_ID,
+  TREVIZE_CLOUD_LABEL,
+} from "./cloudProjection.ts";
 import {
   cloudApiConfigFromPrepared,
   makeTrevizeCloudSession,
@@ -24,6 +38,7 @@ import {
   type TrevizeCloudWakeProgress,
 } from "./cloudSession.ts";
 import { loadTrevizeApiKey } from "./connect.ts";
+import type { TrevizeClientSettings } from "./sync.ts";
 
 type ConnectionDriverService = Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>;
 type PullRequestDiffLoaderService = Context.Service.Shape<
@@ -35,6 +50,37 @@ type ShellSnapshotLoaderService = Context.Service.Shape<
 type ThreadSnapshotLoaderService = Context.Service.Shape<
   typeof ThreadSnapshotLoader.ThreadSnapshotLoader
 >;
+
+/**
+ * The platform registration of the virtual `trevize-cloud` environment: present
+ * while `cloudAdapter` is on and a Trevize credential is stored.
+ */
+export const loadTrevizeCloudRegistration = Effect.fn(
+  "clientRuntime.trevize.loadCloudRegistration",
+)(function* (settings: Pick<TrevizeClientSettings, "baseUrl" | "cloudAdapter">) {
+  if (!settings.cloudAdapter) return Option.none<BearerConnectionRegistration>();
+  const apiKey = yield* loadTrevizeApiKey().pipe(Effect.orElseSucceed(() => Option.none<string>()));
+  if (Option.isNone(apiKey) || apiKey.value.trim().length === 0) {
+    return Option.none<BearerConnectionRegistration>();
+  }
+  const httpBaseUrl = normalizeTrevizeBaseUrl(settings.baseUrl);
+  const environmentId = TREVIZE_CLOUD_ENVIRONMENT_ID;
+  const connectionId = TREVIZE_CLOUD_CONNECTION_ID;
+  const label = TREVIZE_CLOUD_LABEL;
+  return Option.some(
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId,
+        label,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl.replace(/^http/i, "ws"),
+      }),
+      credential: new BearerConnectionCredential({ token: apiKey.value.trim() }),
+    }),
+  );
+});
 
 export interface TrevizeCloudDriverOptions {
   readonly wakeProgressRef?: SubscriptionRef.SubscriptionRef<

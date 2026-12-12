@@ -1,12 +1,13 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import type { TrevizeApi, TrevizeSync } from "@t3tools/client-runtime/trevize";
+import type * as TrevizeApi from "./api.ts";
+import type * as TrevizeSync from "./sync.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   resolveTrevizeAutoWakeMode,
   resolveTrevizeEnvironmentNotice,
   trevizeStartStepOf,
-} from "./startProgress.logic";
+} from "./startProgress.ts";
 
 describe("resolveTrevizeEnvironmentNotice", () => {
   const progress = (

@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./read-aloud": "./src/readAloud.ts",
+    "./trevizeBrand": {
+      "types": "./src/trevizeBrand.ts",
+      "import": "./src/trevizeBrand.ts"
+    },
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

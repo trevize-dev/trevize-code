@@ -51,7 +51,11 @@ Pattern by pattern, the conflicts we have seen:
   Follow upstream's stage-label changes (Alpha → Beta in v0.1.0; the
   `DesktopAppStageLabel` contract enforces it). Keep `productName` as plain `"Trevize"` so
   install and userdata paths stay stable. Only rebrand places the fork already rebranded;
-  `electron-launcher.mjs` and most of mobile still say T3 Code on purpose.
+  `electron-launcher.mjs` still says T3 Code on purpose.
+- **Web and mobile copy** is renamed at build time by `scripts/lib/trevize-brand.cjs` (a Vite
+  transform on web, a Babel plugin on mobile), so take upstream's strings and catalogs as they
+  are. After the catalogs change, run `node scripts/trevize-brand-aliases.ts` (its test fails
+  until you do), or translations of renamed strings fall back to English.
 - **Auto-merged upstream branding.** New upstream code merges cleanly and still says
   "T3 Code" in places we brand (e.g. a new protocol assertion in
   `build-desktop-artifact.test.ts`). Failing tests point at these; also run

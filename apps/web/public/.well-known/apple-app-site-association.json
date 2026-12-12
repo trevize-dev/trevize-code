@@ -3,9 +3,9 @@
     "details": [
       {
         "appIDs": [
-          "ARK85ZXQ4Z.com.t3tools.t3code",
-          "ARK85ZXQ4Z.com.t3tools.t3code.preview",
-          "ARK85ZXQ4Z.com.t3tools.t3code.dev"
+          "TFP8WUU46G.dev.trevize.app",
+          "TFP8WUU46G.dev.trevize.app.preview",
+          "TFP8WUU46G.dev.trevize.app.dev"
         ],
         "components": [{ "/": "/threads/*" }]
       }

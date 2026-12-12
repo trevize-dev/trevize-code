@@ -10,14 +10,46 @@ import {
   revokeTrevizeSession,
   saveTrevizeApiKey,
   startTrevizeDeviceSignIn,
+  TrevizeSync,
   type TrevizeDeviceSignIn,
 } from "@t3tools/client-runtime/trevize";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 
 const TREVIZE_URL = TrevizeApi.DEFAULT_TREVIZE_API_URL;
+
+const requestSync = TrevizeSync.TrevizeCloudSync.pipe(Effect.flatMap((sync) => sync.syncNow));
+
+const syncStateAtom = connectionAtomRuntime.atom(
+  Stream.unwrap(
+    TrevizeSync.TrevizeCloudSync.pipe(Effect.map((sync) => SubscriptionRef.changes(sync.state))),
+  ),
+  { initialValue: TrevizeSync.EMPTY_TREVIZE_CLOUD_SYNC_STATE },
+);
+/** What the Trevize Cloud sync last saw, including which saved environments sleep. */
+export const syncStateValueAtom = Atom.make((get) =>
+  Option.getOrElse(
+    AsyncResult.value(get(syncStateAtom)),
+    () => TrevizeSync.EMPTY_TREVIZE_CLOUD_SYNC_STATE,
+  ),
+).pipe(Atom.withLabel("mobile:trevize-cloud-sync-state"));
+
+/** Wakes a sleeping Trevize environment and reconnects it. */
+export const wakeEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:trevize:wake-environment",
+  concurrency: {
+    mode: "singleFlight",
+    key: (environmentId: EnvironmentId) => environmentId,
+  },
+  execute: (environmentId: EnvironmentId) =>
+    TrevizeSync.TrevizeCloudSync.pipe(Effect.flatMap((sync) => sync.wake(environmentId))),
+});
 
 /** The short-lived relay token for the signed-in Trevize account, if any. */
 export const relayToken = createRuntimeCommand(connectionAtomRuntime, {
@@ -55,6 +87,7 @@ export const completeDeviceSignIn = createRuntimeCommand(connectionAtomRuntime, 
     awaitTrevizeDeviceSignIn(input.signIn).pipe(
       Effect.raceFirst(abortedBy(input.signal)),
       Effect.flatMap(saveTrevizeApiKey),
+      Effect.andThen(requestSync),
     ),
 });
 
@@ -70,5 +103,6 @@ export const signOut = createRuntimeCommand(connectionAtomRuntime, {
         }),
       ),
       Effect.andThen(clearTrevizeApiKey()),
+      Effect.andThen(requestSync),
     ),
 });

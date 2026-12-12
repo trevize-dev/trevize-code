@@ -1,10 +1,7 @@
 import { Connection } from "@t3tools/client-runtime/connection";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  BoundedThreadSnapshotLoader,
-  ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
+import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
+import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -12,6 +9,7 @@ import { Atom } from "effect/reactivity";
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
+import { layerTrevizeSettingsStore } from "../features/cloud/trevizeSettingsStore";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
@@ -22,8 +20,9 @@ const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.prov
 
 const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
-  BoundedThreadSnapshotLoader.layer,
-  ShellSnapshotLoader.layer,
+  // Trevize: the virtual `trevize-cloud` environment streams state from its session, not HTTP snapshots.
+  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
+  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
   ThreadHistoryController.layer,
 );
 
@@ -33,7 +32,8 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivity.layerObserver
-  | typeof BackgroundActivity.layerReporter;
+  | typeof BackgroundActivity.layerReporter
+  | typeof TrevizeSync.layer;
 
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
@@ -52,6 +52,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
       // and a host stalled for 10 s can lose the socket (15 s at the default).
       pingInterval: "10 seconds",
+      decorateDriver: TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud,
     }),
   ),
   Layer.provideMerge(
@@ -63,9 +64,11 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   ),
 );
 
-const layerConnection = BackgroundActivity.layerReporter.pipe(
-  Layer.provideMerge(layerProvidedClientConnection),
-);
+const layerConnection = Layer.mergeAll(
+  BackgroundActivity.layerReporter,
+  // Trevize: pairs and wakes Trevize Cloud environments for the app's lifetime.
+  TrevizeSync.layer.pipe(Layer.provide(layerTrevizeSettingsStore)),
+).pipe(Layer.provideMerge(layerProvidedClientConnection));
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,

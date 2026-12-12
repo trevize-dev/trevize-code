@@ -1,3 +1,4 @@
+import { TrevizeStartNotice } from "@t3tools/client-runtime/trevize";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { msg, T } from "gt-react";
@@ -15,12 +16,6 @@ import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
-import {
-  resolveTrevizeAutoWakeMode,
-  resolveTrevizeEnvironmentNotice,
-  type TrevizeAutoWakeMode,
-  type TrevizeEnvironmentNotice,
-} from "./startProgress.logic";
 
 export type TrevizeSleepState = "sleeping" | "waking" | null;
 
@@ -46,10 +41,10 @@ export function useTrevizeSleepState(
 export function useTrevizeEnvironmentNotice(
   environmentId: EnvironmentId | null,
   connected: boolean,
-): TrevizeEnvironmentNotice | null {
+): TrevizeStartNotice.TrevizeEnvironmentNotice | null {
   const sync = useAtomValue(Trevize.syncStateValueAtom);
   if (environmentId === null || connected) return null;
-  return resolveTrevizeEnvironmentNotice({
+  return TrevizeStartNotice.resolveTrevizeEnvironmentNotice({
     progress: sync.progress.get(environmentId),
     waking: sync.waking.has(environmentId),
     sleeping: sync.sleeping.has(environmentId),
@@ -76,7 +71,7 @@ export function useWakeSleepingTrevizeEnvironment(
   awaitingApproval?: boolean,
 ) {
   const sync = useAtomValue(Trevize.syncStateValueAtom);
-  const mode = resolveTrevizeAutoWakeMode({
+  const mode = TrevizeStartNotice.resolveTrevizeAutoWakeMode({
     environmentId,
     connectionPhase,
     awaitingApproval,
@@ -85,7 +80,7 @@ export function useWakeSleepingTrevizeEnvironment(
   const wake = useAtomCommand(Trevize.wakeEnvironment, { reportFailure: false });
   const attempted = useRef<{
     readonly environmentId: EnvironmentId;
-    readonly mode: Exclude<TrevizeAutoWakeMode, null>;
+    readonly mode: Exclude<TrevizeStartNotice.TrevizeAutoWakeMode, null>;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Trevize to wake a sleeping or freshly-stopped environment when opened
   useEffect(() => {

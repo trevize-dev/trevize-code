@@ -11,4 +11,5 @@ export * as TrevizeSync from "./sync.ts";
 export * as TrevizeMyTasks from "./myTasks.ts";
 export * as TrevizeSpaces from "./spaces.ts";
 export * as TrevizeAgentUpdates from "./agentUpdates.ts";
+export * as TrevizeStartNotice from "./startProgress.ts";
 export * from "./account.ts";

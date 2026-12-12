@@ -1,3 +1,4 @@
+import { TrevizeStartNotice } from "@t3tools/client-runtime/trevize";
 import type { ReactNode } from "react";
 
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -5,11 +6,6 @@ import { T, useGT } from "gt-react";
 import { CloudAlertIcon, LifeBuoyIcon, MoonIcon } from "lucide-react";
 
 import * as Trevize from "./commands";
-import {
-  TREVIZE_START_STEPS,
-  type TrevizeEnvironmentNotice,
-  type TrevizeStartStep,
-} from "./startProgress.logic";
 import { reportWakeFailure } from "./TrevizeWake";
 
 import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
@@ -28,7 +24,7 @@ function TrevizeStartSteps({
 }) {
   return (
     <div className="flex gap-1 pb-1.5" aria-hidden="true">
-      {TREVIZE_START_STEPS.map((step, index) => (
+      {TrevizeStartNotice.TREVIZE_START_STEPS.map((step, index) => (
         <span
           key={step}
           className={cn(
@@ -53,7 +49,7 @@ function TrevizeStartSteps({
  */
 export function useTrevizeStartBannerItem(input: {
   readonly environmentId: EnvironmentId | null;
-  readonly notice: TrevizeEnvironmentNotice | null;
+  readonly notice: TrevizeStartNotice.TrevizeEnvironmentNotice | null;
   /** Extra actions, e.g. disconnecting the server. */
   readonly actions?: ReactNode;
 }): ComposerBannerStackItem | null {
@@ -110,7 +106,7 @@ export function useTrevizeStartBannerItem(input: {
         group: "environment",
         icon: notice.recovering ? <LifeBuoyIcon /> : <Spinner />,
         title: notice.recovering ? gt`Rebuilding the sandbox` : gt`Waking the sandbox`,
-        description: gt`Step ${{ current: notice.stepNumber }} of ${{ total: TREVIZE_START_STEPS.length }}: ${{ step: stepText }}`,
+        description: gt`Step ${{ current: notice.stepNumber }} of ${{ total: TrevizeStartNotice.TREVIZE_START_STEPS.length }}: ${{ step: stepText }}`,
         children: (
           <>
             <TrevizeStartSteps stepNumber={notice.stepNumber} recovering={notice.recovering} />
@@ -140,7 +136,7 @@ export function useTrevizeStartBannerItem(input: {
 
 function startStepText(
   gt: ReturnType<typeof useGT>,
-  step: TrevizeStartStep,
+  step: TrevizeStartNotice.TrevizeStartStep,
   notice: { readonly recovering: boolean; readonly replacingSandbox: boolean },
 ): string {
   switch (step) {

@@ -1,5 +1,9 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { TrevizeSync } from "@t3tools/client-runtime/trevize";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import {
+  isTrevizeStartInFlight,
+  type TrevizeCloudSyncState,
+  type TrevizeStartProgress,
+} from "./sync.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 /**
@@ -58,12 +62,12 @@ function starting(phase: string | null, recovering: boolean): TrevizeEnvironment
  * starting even before Trevize reports the start.
  */
 export function resolveTrevizeEnvironmentNotice(input: {
-  readonly progress: TrevizeSync.TrevizeStartProgress | undefined;
+  readonly progress: TrevizeStartProgress | undefined;
   readonly waking: boolean;
   readonly sleeping: boolean;
 }): TrevizeEnvironmentNotice | null {
   const { progress } = input;
-  if (progress !== undefined && TrevizeSync.isTrevizeStartInFlight(progress)) {
+  if (progress !== undefined && isTrevizeStartInFlight(progress)) {
     return starting(progress.phase, progress.recovering);
   }
   if (input.waking) return starting(null, false);
@@ -85,7 +89,7 @@ export function resolveTrevizeAutoWakeMode(input: {
   readonly connectionPhase: EnvironmentConnectionPhase | null;
   readonly awaitingApproval?: boolean | undefined;
   readonly sync: Pick<
-    TrevizeSync.TrevizeCloudSyncState,
+    TrevizeCloudSyncState,
     "sleeping" | "waking" | "progress" | "managedEnvironments"
   >;
 }): TrevizeAutoWakeMode {
@@ -104,7 +108,7 @@ export function resolveTrevizeAutoWakeMode(input: {
   if (sync.sleeping.has(environmentId)) return "sleeping";
   const progress = sync.progress.get(environmentId);
   if (progress?.status === "failed") return null;
-  if (progress !== undefined && TrevizeSync.isTrevizeStartInFlight(progress)) return null;
+  if (progress !== undefined && isTrevizeStartInFlight(progress)) return null;
   if (connectionPhase === "reconnecting" && sync.managedEnvironments.has(environmentId)) {
     return "reconnecting";
   }

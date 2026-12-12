@@ -146,9 +146,13 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    "trevize://",
+    "trevize-dev://",
+    "trevize-preview://",
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",
+    "https://v2.trevize.dev",
     DEFAULT_HOSTED_APP_URL,
   ],
   config: { initialRouteName: "Home" },
