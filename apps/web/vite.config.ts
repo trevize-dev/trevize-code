@@ -18,6 +18,7 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { appExtensionPlugin } from "./vite/appExtension";
 import { tailwindPlugins } from "./vite/tailwind";
 import { trevizeBrandPlugin } from "./vite/trevizeBrand";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
@@ -414,6 +415,7 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      appExtensionPlugin(),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),

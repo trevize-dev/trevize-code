@@ -86,17 +86,35 @@ const layerConnection = Layer.mergeAll(
   TrevizeSync.layer.pipe(Layer.provide(layerTrevizeSettingsStore)),
 ).pipe(Layer.provideMerge(layerProvidedClientConnection));
 
+export type ConnectionRuntimeServices = Layer.Success<ConnectionLayerSource>;
+
+let extensionServicesLayer: Layer.Layer<never, never, ConnectionRuntimeServices> | null = null;
+
+/** Registers optional extension client services before the connection runtime initializes. */
+export function registerAppExtensionServicesLayer(
+  layer: Layer.Layer<never, never, ConnectionRuntimeServices> | undefined,
+): void {
+  extensionServicesLayer = layer ?? null;
+}
+
 /**
  * A guest has no session here. Building the connection would open the page origin's environment
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
 const layerForPage = Layer.unwrap(
-  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
-  ),
+  Effect.suspend(() => {
+    if (isGuestPage()) {
+      return Effect.die(new Error("The guest page has no environment connection."));
+    }
+    const resolved: Layer.Layer<
+      Layer.Success<ConnectionLayerSource>,
+      Layer.Error<ConnectionLayerSource>
+    > = extensionServicesLayer
+      ? extensionServicesLayer.pipe(Layer.provideMerge(layerConnection))
+      : layerConnection;
+    return Effect.succeed(resolved);
+  }),
 );
 
 export const connectionAtomRuntime: Atom.AtomRuntime<

@@ -1,0 +1,267 @@
+import { appExtension as buildAppExtension } from "#app-extension";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { ScopedProjectRef } from "@t3tools/contracts";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { T } from "gt-react";
+import { LayoutGridIcon, SlidersHorizontalIcon } from "lucide-react";
+import { createContext, Suspense, useContext, type ReactNode } from "react";
+
+import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
+import { isElectron } from "../env";
+import { getClientSettings } from "../hooks/useSettings";
+import { cn } from "../lib/utils";
+import { readProject } from "../state/entities";
+import {
+  classifyAppMode,
+  hostModeLocationMemory,
+  isWorkspacePathname,
+  parseWorkspaceRouteLocation,
+  type ModeLocationMemory,
+} from "./modeLocation";
+import { createAppHostNavigation } from "./navigation";
+import type { AppExtension, AppHostContext } from "./types";
+
+const AppHostReactContext = createContext<AppHostContext | null>(null);
+
+function resolveHostProjectKey(ref: ScopedProjectRef): string {
+  const project = readProject(ref);
+  if (!project) {
+    return scopedProjectKey(ref);
+  }
+  return (
+    deriveLogicalProjectKeyFromSettings(
+      project,
+      selectProjectGroupingSettings(getClientSettings()),
+    ) ?? scopedProjectKey(ref)
+  );
+}
+
+function useOptionalAppHost(): AppHostContext | null {
+  return useContext(AppHostReactContext);
+}
+
+export function useAppHost(): AppHostContext {
+  const host = useContext(AppHostReactContext);
+  if (host === null) {
+    throw new Error("useAppHost must be called inside AppHostProvider.");
+  }
+  return host;
+}
+
+export function AppHostProvider({
+  pathname,
+  isHostedStatic,
+  primaryEnvironmentAuthenticated,
+  memory = hostModeLocationMemory,
+  resolveProjectKey = resolveHostProjectKey,
+  children,
+}: {
+  readonly pathname: string;
+  readonly isHostedStatic: boolean;
+  readonly primaryEnvironmentAuthenticated: boolean;
+  readonly memory?: ModeLocationMemory;
+  readonly resolveProjectKey?: (ref: ScopedProjectRef) => string;
+  readonly children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  const navigation = createAppHostNavigation({
+    navigate: async ({ href, replace }) => {
+      await navigate({ href, ...(replace ? { replace: true } : {}) });
+    },
+    memory,
+    resolveProjectKey,
+  });
+
+  const value: AppHostContext = {
+    mode: classifyAppMode(pathname),
+    pathname,
+    workspace: parseWorkspaceRouteLocation(pathname).workspace,
+    isElectron,
+    isHostedStatic,
+    primaryEnvironmentAuthenticated,
+    navigation,
+  };
+
+  return <AppHostReactContext.Provider value={value}>{children}</AppHostReactContext.Provider>;
+}
+
+/**
+ * Selects between the extension's independent shell (for `/workspace` routes when provided)
+ * and Code's layout, after shared auth bootstrap has completed.
+ */
+export function AppExtensionShellSwitch({
+  extension = buildAppExtension,
+  pathname,
+  workspaceOutlet,
+  renderCodeShell,
+}: {
+  readonly extension?: AppExtension;
+  readonly pathname: string;
+  readonly workspaceOutlet: ReactNode;
+  readonly renderCodeShell: () => ReactNode;
+}) {
+  const host = useAppHost();
+  const ExtensionShell = extension.Shell;
+
+  if (isWorkspacePathname(pathname) && ExtensionShell !== undefined) {
+    return (
+      <Suspense fallback={null}>
+        <ExtensionShell host={host}>{workspaceOutlet}</ExtensionShell>
+      </Suspense>
+    );
+  }
+
+  return renderCodeShell();
+}
+
+/**
+ * Renders the extension's `/workspace` and `/workspace/$workspace/$` route subtree when present,
+ * or a lightweight public fallback.
+ */
+export function AppExtensionWorkspaceRouteView({
+  extension = buildAppExtension,
+  workspace,
+  splat,
+}: {
+  readonly extension?: AppExtension;
+  readonly workspace: string | null;
+  readonly splat: string;
+}) {
+  const host = useOptionalAppHost();
+  const WorkspaceRoute = extension.WorkspaceRoute;
+
+  if (WorkspaceRoute !== undefined && host !== null) {
+    return (
+      <Suspense fallback={null}>
+        <WorkspaceRoute host={host} workspace={workspace} splat={splat} />
+      </Suspense>
+    );
+  }
+
+  return (
+    <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
+      <div className="flex max-w-sm flex-col items-center gap-4 text-center">
+        <h1 className="text-lg font-medium text-foreground">
+          <T>Not available in this build</T>
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          <T>Workspace mode is not included in this build. Return to Code to continue working.</T>
+        </p>
+        {host !== null ? (
+          <Button onClick={() => void host.navigation.switchMode("code", { replace: true })}>
+            <T>Back to Code</T>
+          </Button>
+        ) : (
+          <Button render={<Link to="/" replace />}>
+            <T>Back to Code</T>
+          </Button>
+        )}
+      </div>
+    </main>
+  );
+}
+
+/**
+ * Renders extension-contributed mode-switch actions inside Code's sidebar footer.
+ * Returns null in the public build when no actions are contributed.
+ */
+export function ExtensionModeSwitchItems({
+  extension = buildAppExtension,
+  onSelect,
+}: {
+  readonly extension?: AppExtension;
+  readonly onSelect?: () => void;
+}) {
+  const host = useOptionalAppHost();
+  const actions = extension.modeSwitchActions;
+  if (!host || !actions || actions.length === 0) {
+    return null;
+  }
+
+  const visibleActions = actions.filter((action) => action.targetMode !== host.mode);
+  if (visibleActions.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {visibleActions.map((action) => (
+        <SidebarMenuItem key={action.id} className="shrink-0">
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                aria-label={action.label}
+                onClick={() => {
+                  onSelect?.();
+                  void host.navigation.switchMode(action.targetMode, {
+                    ...(action.workspace !== undefined ? { workspace: action.workspace } : {}),
+                    ...(action.path !== undefined ? { path: action.path } : {}),
+                  });
+                }}
+                size="icon"
+              >
+                <LayoutGridIcon />
+              </SidebarMenuButton>
+            }
+            label={action.label}
+          />
+        </SidebarMenuItem>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Renders extension-contributed settings destinations in Code's settings sidebar.
+ * Returns null in the public build when no destinations are contributed.
+ */
+export function ExtensionSettingsLinks({
+  extension = buildAppExtension,
+  compactSearchOpen,
+}: {
+  readonly extension?: AppExtension;
+  readonly compactSearchOpen: boolean;
+}) {
+  const host = useOptionalAppHost();
+  const destinations = extension.settingsDestinations;
+  if (!host || !destinations || destinations.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4">
+      <h3
+        id="settings-nav-group-extension"
+        className={cn(
+          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+          !compactSearchOpen && "max-md:sr-only",
+        )}
+      >
+        <T>Workspace</T>
+      </h3>
+      <div role="group" aria-labelledby="settings-nav-group-extension">
+        <SidebarMenu>
+          {destinations.map((destination) => (
+            <SidebarMenuItem key={destination.id}>
+              <SidebarMenuButton
+                data-extension-settings-destination={destination.id}
+                onClick={() => void host.navigation.openSettings(destination.target)}
+              >
+                <SlidersHorizontalIcon />
+                <span className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}>
+                  {destination.label}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
+      </div>
+    </div>
+  );
+}

@@ -15,6 +15,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { AppExtensionShellSwitch, AppHostProvider } from "../appExtension/hostContext";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -197,9 +198,8 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
-  // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
-  // first-run gate and the event router, whose first navigation would leave the page.
-  const appHosts = (
+  // Desktop lifecycle coordinators stay mounted across Code and extension shells.
+  const desktopLifecycleHosts = (
     <>
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
         <>
@@ -208,6 +208,13 @@ function RootRouteBranch() {
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
+    </>
+  );
+
+  // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
+  // first-run gate and the event router, whose first navigation would leave the page.
+  const appHosts = (
+    <>
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
@@ -236,28 +243,41 @@ function RootRouteBranch() {
   );
 
   return gate(
-    <>
-      <ChatGptWelcomeCoordinator />
-      {isWelcome ? (
-        <>
-          {appHosts}
-          {appShell}
-        </>
-      ) : (
-        <FirstRunGate
-          enabled={primaryEnvironmentAuthenticated}
-          hostedStatic={authGateState.status === "hosted-static"}
-        >
-          {appHosts}
-          {primaryEnvironmentAuthenticated ? (
-            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
-          ) : null}
-          {appShell}
-        </FirstRunGate>
-      )}
+    <AppHostProvider
+      pathname={pathname}
+      isHostedStatic={authGateState.status === "hosted-static"}
+      primaryEnvironmentAuthenticated={primaryEnvironmentAuthenticated}
+    >
+      {desktopLifecycleHosts}
+      <AppExtensionShellSwitch
+        pathname={pathname}
+        workspaceOutlet={<Outlet />}
+        renderCodeShell={() => (
+          <>
+            <ChatGptWelcomeCoordinator />
+            {isWelcome ? (
+              <>
+                {appHosts}
+                {appShell}
+              </>
+            ) : (
+              <FirstRunGate
+                enabled={primaryEnvironmentAuthenticated}
+                hostedStatic={authGateState.status === "hosted-static"}
+              >
+                {appHosts}
+                {primaryEnvironmentAuthenticated ? (
+                  <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+                ) : null}
+                {appShell}
+              </FirstRunGate>
+            )}
+          </>
+        )}
+      />
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-    </>,
+    </AppHostProvider>,
   );
 }
 
