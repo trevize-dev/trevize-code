@@ -1,7 +1,7 @@
-import { appExtension as buildAppExtension } from "#app-extension";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
+import { getActiveAppExtension } from "../appExtension/activeExtension";
 import { useOptionalAppHost } from "../appExtension/hostContext";
 import { resolveCloudProjectSettingsDestinations } from "../appExtension/navigation";
 import { isTrevizeCloudEnvironment, useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
@@ -1344,7 +1344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : null;
       const cloudDestinations =
         appHost !== null && cloudWorkspace !== null
-          ? resolveCloudProjectSettingsDestinations(buildAppExtension, {
+          ? resolveCloudProjectSettingsDestinations(getActiveAppExtension(), {
               workspaceId: cloudWorkspace.workspaceId,
               workspaceSlug: cloudWorkspace.workspaceSlug,
               workspaceName: cloudWorkspace.workspaceName,

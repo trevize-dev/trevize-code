@@ -1,4 +1,3 @@
-import { appExtension } from "#app-extension";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -11,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
+import { getActiveAppExtension } from "./appExtension/activeExtension";
 import { startModeLocationTracking } from "./appExtension/modeLocation";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -265,7 +265,7 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
-  registerAppExtensionServicesLayer(appExtension.servicesLayer);
+  registerAppExtensionServicesLayer(getActiveAppExtension().servicesLayer);
 
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();

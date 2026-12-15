@@ -102,6 +102,11 @@ const layerConnection = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerProvidedClientConnection));
 
 export type ConnectionRuntimeServices = Layer.Success<ConnectionLayerSource>;
+export type ConnectionRuntimeError = Layer.Error<ConnectionLayerSource>;
+export type ConnectionAtomRuntime = Atom.AtomRuntime<
+  ConnectionRuntimeServices,
+  ConnectionRuntimeError
+>;
 
 let extensionServicesLayer: Layer.Layer<never, never, ConnectionRuntimeServices> | null = null;
 
@@ -132,7 +137,4 @@ const layerForPage = Layer.unwrap(
   }),
 );
 
-export const connectionAtomRuntime: Atom.AtomRuntime<
-  Layer.Success<ConnectionLayerSource>,
-  Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerForPage);
+export const connectionAtomRuntime: ConnectionAtomRuntime = Atom.runtime(layerForPage);

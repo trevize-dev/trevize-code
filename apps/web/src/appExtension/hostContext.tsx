@@ -1,10 +1,9 @@
-import { appExtension as buildAppExtension } from "#app-extension";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { LayoutGridIcon, SlidersHorizontalIcon } from "lucide-react";
@@ -17,6 +16,8 @@ import { isElectron } from "../env";
 import { getClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { readProject } from "../state/entities";
+import { useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
+import { getActiveAppExtension, toCloudProjectWorkspaceOwner } from "./activeExtension";
 import {
   classifyAppMode,
   hostModeLocationMemory,
@@ -25,7 +26,12 @@ import {
   type ModeLocationMemory,
 } from "./modeLocation";
 import { createAppHostNavigation, resolveCloudProjectSettingsDestinations } from "./navigation";
-import type { AppExtension, AppHostContext, CloudProjectSettingsLinkContext } from "./types";
+import type {
+  AppExtension,
+  AppHostContext,
+  CloudProjectSettingsLinkContext,
+  CloudProjectWorkspaceOwner,
+} from "./types";
 
 const AppHostReactContext = createContext<AppHostContext | null>(null);
 
@@ -60,6 +66,7 @@ export function AppHostProvider({
   primaryEnvironmentAuthenticated,
   memory = hostModeLocationMemory,
   resolveProjectKey = resolveHostProjectKey,
+  cloudProjectWorkspaces,
   children,
 }: {
   readonly pathname: string;
@@ -67,9 +74,11 @@ export function AppHostProvider({
   readonly primaryEnvironmentAuthenticated: boolean;
   readonly memory?: ModeLocationMemory;
   readonly resolveProjectKey?: (ref: ScopedProjectRef) => string;
+  readonly cloudProjectWorkspaces?: ReadonlyMap<ProjectId, CloudProjectWorkspaceOwner>;
   readonly children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const liveCloudProjectWorkspaces = useCloudProjectWorkspaces();
   const navigation = createAppHostNavigation({
     navigate: async ({ href, replace }) => {
       await navigate({ href, ...(replace ? { replace: true } : {}) });
@@ -77,6 +86,14 @@ export function AppHostProvider({
     memory,
     resolveProjectKey,
   });
+
+  const getCloudProjectWorkspace = (projectId: ProjectId): CloudProjectWorkspaceOwner | null => {
+    if (cloudProjectWorkspaces !== undefined) {
+      return cloudProjectWorkspaces.get(projectId) ?? null;
+    }
+    const info = liveCloudProjectWorkspaces.get(projectId);
+    return info ? toCloudProjectWorkspaceOwner(info) : null;
+  };
 
   const value: AppHostContext = {
     mode: classifyAppMode(pathname),
@@ -86,6 +103,7 @@ export function AppHostProvider({
     isHostedStatic,
     primaryEnvironmentAuthenticated,
     navigation,
+    getCloudProjectWorkspace,
   };
 
   return <AppHostReactContext.Provider value={value}>{children}</AppHostReactContext.Provider>;
@@ -96,7 +114,7 @@ export function AppHostProvider({
  * and Code's layout, after shared auth bootstrap has completed.
  */
 export function AppExtensionShellSwitch({
-  extension = buildAppExtension,
+  extension = getActiveAppExtension(),
   pathname,
   workspaceOutlet,
   renderCodeShell,
@@ -125,7 +143,7 @@ export function AppExtensionShellSwitch({
  * or a lightweight public fallback.
  */
 export function AppExtensionWorkspaceRouteView({
-  extension = buildAppExtension,
+  extension = getActiveAppExtension(),
   workspace,
   splat,
 }: {
@@ -172,7 +190,7 @@ export function AppExtensionWorkspaceRouteView({
  * Returns null in the public build when no actions are contributed.
  */
 export function ExtensionModeSwitchItems({
-  extension = buildAppExtension,
+  extension = getActiveAppExtension(),
   onSelect,
 }: {
   readonly extension?: AppExtension;
@@ -222,7 +240,7 @@ export function ExtensionModeSwitchItems({
  * Returns null in the public build when no destinations are contributed.
  */
 export function ExtensionSettingsLinks({
-  extension = buildAppExtension,
+  extension = getActiveAppExtension(),
   compactSearchOpen,
 }: {
   readonly extension?: AppExtension;
@@ -273,7 +291,7 @@ export function ExtensionSettingsLinks({
  * Trevize Cloud project. Returns null in the public build or when no links apply.
  */
 export function CloudProjectExtensionSettingsLinks({
-  extension = buildAppExtension,
+  extension = getActiveAppExtension(),
   project,
 }: {
   readonly extension?: AppExtension;

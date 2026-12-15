@@ -1,3 +1,6 @@
+import { describe, expect, it } from "@effect/vitest";
+import { TrevizeRefs } from "@t3tools/client-runtime/trevize";
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -7,14 +10,18 @@ import {
   RouterProvider,
   useLocation,
 } from "@tanstack/react-router";
+import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { useEffect } from "react";
-import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { requestConfirmDialog, resetConfirmDialogForTests } from "../confirmDialog";
-import { appExtension as testFixtureExtension } from "../../test/fixtures/testAppExtension";
+import { cloudProjectWorkspacesRef } from "../connection/runtime";
+import * as testAppExtensionModule from "../../test/fixtures/testAppExtension";
+import { TEST_EXTENSION_PROJECT_ID } from "../../test/fixtures/testAppExtension";
 import { act, render } from "../../test/render";
+import { createAppHostServices, resolveAppExtensionModule } from "./activeExtension";
 import { appExtension as publicDefaultExtension } from "./defaultExtension";
 import {
   AppExtensionShellSwitch,
@@ -27,7 +34,14 @@ import {
   createModeLocationMemory,
   startModeLocationTracking,
 } from "./modeLocation";
-import type { AppExtension } from "./types";
+import type { AppExtension, AppHostServices } from "./types";
+
+function createTestFixtureExtension(overrides?: Partial<AppHostServices>): AppExtension {
+  return resolveAppExtensionModule(testAppExtensionModule, {
+    ...createAppHostServices(),
+    ...overrides,
+  });
+}
 
 interface HostLifecycleCounts {
   mounts: number;
@@ -175,7 +189,7 @@ describe("AppExtension shell selection and mode switching", () => {
 
   it("mounts the test extension shell under /workspace, redirects bare /workspace to a slug, and preserves locations across mode switches", async () => {
     const { router, stopTracking } = createShellTestRouter(
-      testFixtureExtension,
+      createTestFixtureExtension(),
       "/env-1/thread-42",
     );
     try {
@@ -243,7 +257,7 @@ describe("AppExtension shell selection and mode switching", () => {
     resetConfirmDialogForTests();
     const hostCounts: HostLifecycleCounts = { mounts: 0, unmounts: 0 };
     const { router, stopTracking } = createShellTestRouter(
-      testFixtureExtension,
+      createTestFixtureExtension(),
       "/env-1/thread-42",
       hostCounts,
     );
@@ -289,4 +303,93 @@ describe("AppExtension shell selection and mode switching", () => {
       stopTracking();
     }
   });
+
+  it.live(
+    "receives host runtime, cloud settings, and reactive cloud project workspace ownership through the extension interface",
+    () =>
+      Effect.gen(function* () {
+        const extension = createTestFixtureExtension({
+          getCloudConnectionSettings: () => ({
+            cloudServerUrl: "https://cloud.trevize.test",
+          }),
+        });
+        const { router, stopTracking } = createShellTestRouter(
+          extension,
+          `${WORKSPACE_ROUTE_PREFIX}/acme/overview`,
+        );
+
+        const screen = yield* Effect.promise(async () => {
+          await router.load();
+          // Router is supplied directly by RouterProvider below.
+          return await render(<RouterProvider router={router} />, { router: false });
+        });
+
+        return yield* Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await expect
+              .element(screen.getByTestId("test-extension-shell"))
+              .toHaveAttribute("data-cloud-server-url", "https://cloud.trevize.test");
+            await expect
+              .element(screen.getByTestId("test-extension-shell"))
+              .toHaveAttribute("data-has-runtime-atom", "true");
+            await expect
+              .element(screen.getByTestId("test-extension-shell"))
+              .toHaveAttribute("data-has-atom-registry", "true");
+            await expect
+              .element(screen.getByTestId("test-extension-cloud-server-url"))
+              .toHaveTextContent("https://cloud.trevize.test");
+            await expect
+              .element(screen.getByTestId("test-extension-project-owner-context"))
+              .toHaveTextContent("none");
+            await expect
+              .element(screen.getByTestId("test-extension-project-owner-service"))
+              .toHaveTextContent("none");
+          });
+
+          const workspaceId = TrevizeRefs.TrevizeWorkspaceId.make("ws-beacon");
+          yield* SubscriptionRef.set(
+            cloudProjectWorkspacesRef,
+            new Map([
+              [
+                TEST_EXTENSION_PROJECT_ID,
+                {
+                  ref: {
+                    environmentId: EnvironmentId.make("trevize-cloud"),
+                    workspaceId,
+                    projectId: TrevizeRefs.TrevizeCloudProjectId.make("cloud-proj-fixture"),
+                    runtimeProjectId: TEST_EXTENSION_PROJECT_ID,
+                  },
+                  workspaceId,
+                  workspaceSlug: "beacon",
+                  workspaceName: "Beacon Labs",
+                  projectId: TEST_EXTENSION_PROJECT_ID,
+                  projectName: "Fixture Project",
+                },
+              ],
+            ]),
+          );
+
+          yield* Effect.promise(async () => {
+            await expect
+              .element(screen.getByTestId("test-extension-project-owner-context"))
+              .toHaveTextContent("ws-beacon:beacon:Beacon Labs");
+            await expect
+              .element(screen.getByTestId("test-extension-project-owner-service"))
+              .toHaveTextContent("ws-beacon:beacon:Beacon Labs");
+
+            await userEvent.click(screen.getByTestId("test-extension-open-project-workspace"));
+            await expect
+              .element(screen.getByTestId("test-extension-workspace-slug"))
+              .toHaveTextContent("beacon");
+          });
+        }).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await screen[Symbol.asyncDispose]();
+              stopTracking();
+            }),
+          ),
+        );
+      }).pipe(Effect.ensuring(SubscriptionRef.set(cloudProjectWorkspacesRef, new Map()))),
+  );
 });

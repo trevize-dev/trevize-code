@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { cloudProjectWorkspacesRef, connectionAtomRuntime } from "../connection/runtime";
+import { cloudProjectWorkspacesRef } from "../connection/runtime";
 
 /**
  * Trevize Cloud threads run in sandboxes Trevize manages, reached through its
@@ -21,12 +21,12 @@ const EMPTY_PROJECT_WORKSPACES: ReadonlyMap<
   TrevizeCloudSession.TrevizeCloudProjectWorkspaceInfo
 > = new Map();
 
-const cloudProjectWorkspacesStreamAtom = connectionAtomRuntime.atom(
+const cloudProjectWorkspacesStreamAtom = Atom.make(
   SubscriptionRef.changes(cloudProjectWorkspacesRef),
   { initialValue: EMPTY_PROJECT_WORKSPACES },
 );
 
-const cloudProjectWorkspacesAtom = Atom.make((get) =>
+export const cloudProjectWorkspacesAtom = Atom.make((get) =>
   Option.getOrElse(
     AsyncResult.value(get(cloudProjectWorkspacesStreamAtom)),
     () => EMPTY_PROJECT_WORKSPACES,

@@ -1,8 +1,9 @@
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type * as Layer from "effect/Layer";
+import type { Atom, AtomRegistry } from "effect/reactivity";
 import type { ComponentType, ReactNode } from "react";
 
-import type { ConnectionRuntimeServices } from "../connection/runtime";
+import type { ConnectionAtomRuntime, ConnectionRuntimeServices } from "../connection/runtime";
 
 /** Top-level application presentation modes. */
 export type AppMode = "code" | "workspace";
@@ -80,6 +81,46 @@ export interface AppHostNavigation {
   ) => Promise<void>;
 }
 
+/** Read-only owning workspace metadata for a Trevize Cloud project. */
+export interface CloudProjectWorkspaceOwner {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+}
+
+/** Read-only snapshot of Trevize Cloud connection settings provided by the host. */
+export interface AppHostCloudConnectionSettings {
+  /** Effective Trevize Cloud server URL (stored setting falling back to build default), or `null` when unconfigured. */
+  readonly cloudServerUrl: string | null;
+}
+
+/**
+ * Read-only lookup from a Trevize Cloud project (`ProjectId`) to its owning workspace.
+ * Backed by the host's live cloud project workspace state.
+ */
+export interface CloudProjectWorkspaceLookup {
+  /** Reactive read-only map of cloud project id to owning workspace metadata. */
+  readonly atom: Atom.Atom<ReadonlyMap<ProjectId, CloudProjectWorkspaceOwner>>;
+  /** Synchronously reads the current owning workspace for a cloud project, or `null` if unknown. */
+  readonly get: (projectId: ProjectId) => CloudProjectWorkspaceOwner | null;
+}
+
+/**
+ * Host-owned runtime services supplied to an extension factory (`createAppExtension`).
+ * Lets extensions share the host's Effect atom runtime, atom registry, Trevize Cloud
+ * connection settings, and cloud project workspace lookup without importing web app internals.
+ */
+export interface AppHostServices {
+  /** Shared Effect atom runtime backed by the host connection layer. */
+  readonly connectionAtomRuntime: ConnectionAtomRuntime;
+  /** Shared Effect atom registry mounted at the app root. */
+  readonly atomRegistry: AtomRegistry.AtomRegistry;
+  /** Read-only accessor for the current Trevize Cloud connection settings. */
+  readonly getCloudConnectionSettings: () => AppHostCloudConnectionSettings;
+  /** Read-only lookup from a Trevize Cloud project to its owning workspace. */
+  readonly cloudProjectWorkspaces: CloudProjectWorkspaceLookup;
+}
+
 /** Read-only host context supplied to the extension shell and workspace route subtree. */
 export interface AppHostContext {
   readonly mode: AppMode;
@@ -90,6 +131,8 @@ export interface AppHostContext {
   readonly isHostedStatic: boolean;
   readonly primaryEnvironmentAuthenticated: boolean;
   readonly navigation: AppHostNavigation;
+  /** Read-only lookup from a Trevize Cloud project to its owning workspace (`id`, `slug`, `name`). */
+  readonly getCloudProjectWorkspace: (projectId: ProjectId) => CloudProjectWorkspaceOwner | null;
 }
 
 export interface AppExtensionShellProps {
@@ -120,4 +163,18 @@ export interface AppExtension {
   readonly settingsDestinations?: ReadonlyArray<AppSettingsDestination>;
   /** Optional Effect service layer merged into the host connection runtime. */
   readonly servicesLayer?: Layer.Layer<never, never, ConnectionRuntimeServices>;
+}
+
+/** Optional factory export for `#app-extension` modules that need host services. */
+export type AppExtensionFactory = (host: AppHostServices) => AppExtension;
+
+/**
+ * Module contract exported by `#app-extension`.
+ * Extensions may export `createAppExtension(host)` to receive host services, or a static
+ * `appExtension` object when no host services are needed. When both are exported,
+ * `createAppExtension` takes precedence.
+ */
+export interface AppExtensionModule {
+  readonly createAppExtension?: AppExtensionFactory | undefined;
+  readonly appExtension?: AppExtension | undefined;
 }

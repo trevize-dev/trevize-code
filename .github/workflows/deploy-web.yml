@@ -35,6 +35,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy v2.trevize.dev
+    if: github.repository == 'trevize-dev/trevize-code'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
