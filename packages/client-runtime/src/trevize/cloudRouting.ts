@@ -1,38 +1,36 @@
 import {
-  AuthOrchestrationReadScope,
-  EnvironmentAuthorizationError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   WS_METHODS,
   WsRpcGroup,
+  type ExecutionEnvironmentCapabilities,
   type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellStreamItem,
-  type ProviderRuntimeModeLimitsResult,
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import type * as Rpc from "effect/rpc/Rpc";
-import * as RpcClientError from "effect/rpc/RpcClientError";
+import type * as RpcClientError from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { ConnectionAttemptError } from "../connection/model.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { parseCloudProjectIdFromWorkspaceRoot } from "./cloudProjection.ts";
-import type { TrevizeCloudProjectWorkspaceInfo } from "./cloudSession.ts";
+import {
+  makeCloudAdapterUnsupportedError,
+  makeTrevizeCloudAdapterClient,
+  type TrevizeCloudProjectWorkspaceInfo,
+} from "./cloudSession.ts";
 import { isWorkspaceAccessRevokedError } from "./workspaceIsolation.ts";
 
 /**
  * Explicit RPC method groups for routing `trevize-cloud` operations between
- * the native T3 cloud server and the client-side adapter.
+ * the native T3 cloud server and the remaining adapter-only fallback client.
  */
 export const CLOUD_RPC_METHOD_GROUPS = [
   "core",
@@ -52,11 +50,6 @@ export const CLOUD_RPC_METHOD_GROUPS = [
 export const CloudRpcMethodGroup = Schema.Literals(CLOUD_RPC_METHOD_GROUPS);
 export type CloudRpcMethodGroup = typeof CloudRpcMethodGroup.Type;
 
-/**
- * Runtime rollback override values stored in `TrevizeClientSettings.cloudAdapterOverrides`.
- * Naming a method group forces that group to the adapter; `"all"` forces the entire
- * `trevize-cloud` session to the adapter without opening the native transport.
- */
 const CLOUD_RPC_ADAPTER_OVERRIDE_VALUES = ["all", ...CLOUD_RPC_METHOD_GROUPS] as const;
 export const CloudRpcAdapterOverride = Schema.Literals(CLOUD_RPC_ADAPTER_OVERRIDE_VALUES);
 export type CloudRpcAdapterOverride = typeof CloudRpcAdapterOverride.Type;
@@ -139,11 +132,12 @@ const PULL_REQUEST_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = Object.e
 
 /**
  * Explicit, typed routing table for every `trevize-cloud` RPC method.
- * Each method has one authoritative owner at any instant: native when
- * advertised and not overridden, otherwise adapter.
+ * Native-parity method groups run exclusively on the native cloud server;
+ * only attachments, settings/keybindings/runtime-mode-limits, and diffs remain
+ * on the lightweight adapter-only client.
  */
 export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
-  // Core environment config & health
+  // Core environment config & health (native)
   {
     method: WS_METHODS.serverProbe,
     group: "core",
@@ -170,7 +164,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
     isAdvertised: isProtocolCompatible,
   },
 
-  // Per-project provider resolution
+  // Per-project provider resolution (native)
   {
     method: WS_METHODS.serverRefreshProviders,
     group: "providers",
@@ -182,7 +176,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
       ad.descriptor.capabilities.providerWorkspaceSnapshotsOnDemand === true,
   },
 
-  // Orchestration V2 reads & live subscriptions
+  // Orchestration V2 reads & live subscriptions (native)
   {
     method: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
     group: "orchestrationReads",
@@ -246,7 +240,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
       isProtocolCompatible(ad) && ad.serverConfig.threadResumeCompletionMarker === true,
   },
 
-  // Orchestration & project write commands
+  // Orchestration & project write commands (native)
   {
     method: ORCHESTRATION_V2_WS_METHODS.launchThread,
     group: "orchestrationWrites",
@@ -282,7 +276,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
       hasNativeCommands(ad) && ad.descriptor.capabilities.repositoryIdentity === true,
   },
 
-  // Sandbox wake progress stream
+  // Sandbox wake progress stream (native)
   {
     method: WS_METHODS.subscribeWorktreeSetup,
     group: "worktreeSetup",
@@ -292,7 +286,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
     isAdvertised: hasNativeCommands,
   },
 
-  // Sandbox-proxied terminal operations
+  // Sandbox-proxied terminal operations (native)
   {
     method: WS_METHODS.terminalOpen,
     group: "terminal",
@@ -350,7 +344,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
     isAdvertised: hasNativeCommands,
   },
 
-  // Sandbox-proxied project file reads & search
+  // Sandbox-proxied project file reads & search (native)
   {
     method: WS_METHODS.projectsReadFile,
     group: "projectFiles",
@@ -384,7 +378,7 @@ export const CLOUD_RPC_ROUTING_ENTRIES: ReadonlyArray<CloudRpcRouteEntry> = [
     isAdvertised: hasNativeCommands,
   },
 
-  // Sandbox-proxied git & VCS operations
+  // Sandbox-proxied git & VCS operations (native)
   {
     method: WS_METHODS.gitRunStackedAction,
     group: "gitVcs",
@@ -601,7 +595,7 @@ export interface CloudRpcRouteDecision {
   readonly isWrite: boolean;
 }
 
-/** True when the runtime rollback override forces `group` onto the adapter. */
+/** True when the runtime override forces `group` onto the adapter client. */
 export function isCloudMethodGroupForcedToAdapter(
   group: CloudRpcMethodGroup,
   overrides: ReadonlyArray<CloudRpcAdapterOverride> | undefined,
@@ -613,7 +607,7 @@ export function isCloudMethodGroupForcedToAdapter(
 /**
  * Resolves the single authoritative route (`"native"` or `"adapter"`) for an
  * RPC method based strictly on server capability/method advertisement and
- * runtime rollback overrides.
+ * runtime overrides.
  */
 export function resolveCloudRpcRoute(
   method: string,
@@ -687,96 +681,65 @@ export function resolveCloudRpcRoute(
 }
 
 /**
- * True when HTTP orchestration snapshot reads (`/api/orchestration/shell`,
- * `/api/orchestration/threads/:id/bounded`) should hit the native cloud server.
+ * Computes effective `ExecutionEnvironmentCapabilities` exposed to the UI.
+ * Capabilities remain strictly server-advertised, and any group disabled by
+ * an adapter override has its corresponding capability flags suppressed because
+ * native-parity adapter paths have been retired.
  */
-export function shouldUseNativeCloudHttpReads(input: {
-  readonly descriptor: ExecutionEnvironmentDescriptor | undefined;
-  readonly adapterOverrides?: ReadonlyArray<CloudRpcAdapterOverride>;
-}): boolean {
-  if (input.descriptor === undefined) return false;
-  if (input.descriptor.orchestrationProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-    return false;
-  }
-  return !isCloudMethodGroupForcedToAdapter("orchestrationReads", input.adapterOverrides);
-}
+export function resolveEffectiveCloudCapabilities(
+  capabilities: ExecutionEnvironmentCapabilities,
+  adapterOverrides: ReadonlyArray<CloudRpcAdapterOverride> | undefined,
+): ExecutionEnvironmentCapabilities {
+  const disablePullRequests = isCloudMethodGroupForcedToAdapter("pullRequests", adapterOverrides);
+  const disableProviders = isCloudMethodGroupForcedToAdapter("providers", adapterOverrides);
+  const disableWrites = isCloudMethodGroupForcedToAdapter("orchestrationWrites", adapterOverrides);
+  const disableAttachments = isCloudMethodGroupForcedToAdapter("attachments", adapterOverrides);
+  const disableGitVcs = isCloudMethodGroupForcedToAdapter("gitVcs", adapterOverrides);
 
-/**
- * Builds an explicit error for RPC methods handled by the lightweight
- * adapter-only fallback (attachments, settings/keybindings, diffs, and
- * unrecognized methods).
- */
-function makeCloudAdapterUnsupportedError(method: string): RpcClientError.RpcClientError {
-  return new RpcClientError.RpcClientError({
-    reason: new RpcClientError.RpcClientDefect({
-      message:
-        method === WS_METHODS.attachmentsCreateUploadUrl ||
-        method === WS_METHODS.attachmentsDelete ||
-        method === WS_METHODS.assetsCreateUrl ||
-        method === WS_METHODS.assetsPersistChatAttachments
-          ? "Attachments are not supported in Trevize Cloud threads yet. Remove them to send."
-          : `Trevize Cloud does not support RPC method "${method}".`,
-      cause: undefined,
-    }),
-  });
-}
-
-const NO_RUNTIME_MODE_LIMITS: ProviderRuntimeModeLimitsResult = { limits: [] };
-
-const LIGHTWEIGHT_ADAPTER_ONLY_GROUPS: ReadonlySet<CloudRpcMethodGroup> = new Set([
-  "attachments",
-  "settings",
-  "diffs",
-]);
-
-function isLightweightAdapterMethod(method: string): boolean {
-  const entry = CLOUD_RPC_ROUTING_TABLE.get(method);
-  if (entry === undefined) return true;
-  return LIGHTWEIGHT_ADAPTER_ONLY_GROUPS.has(entry.group);
-}
-
-/**
- * Lightweight fallback client for methods that remain adapter-only (attachments,
- * settings/keybindings, turn/thread diffs, and runtime mode limits). Requires
- * no background polling or Trevize REST session state.
- */
-function makeCloudAdapterOnlyClient(): WsRpcProtocolClient {
-  const handlers: Record<string, (...args: ReadonlyArray<never>) => unknown> = {
-    [WS_METHODS.serverGetProviderRuntimeModeLimits]: () => Effect.succeed(NO_RUNTIME_MODE_LIMITS),
+  return {
+    ...capabilities,
+    ...(disablePullRequests
+      ? {
+          pullRequests: false,
+          pullRequestChecks: false,
+          pullRequestStackActions: false,
+          linkedThreadRefreshes: false,
+        }
+      : {}),
+    ...(disableProviders ? { providerWorkspaceSnapshotsOnDemand: false } : {}),
+    ...(disableWrites
+      ? {
+          threadSettlement: false,
+          threadPinning: false,
+          threadSnooze: false,
+          threadVisitedTracking: false,
+          threadStop: false,
+          threadForceStop: false,
+        }
+      : {}),
+    ...(disableAttachments ? { attachmentUploads: false, questionAttachments: false } : {}),
+    ...(disableGitVcs ? { vcsBranchStatus: false } : {}),
   };
-  return new Proxy(handlers, {
-    get(target, prop) {
-      if (typeof prop !== "string") return undefined;
-      if (Object.hasOwn(target, prop)) {
-        return target[prop];
-      }
-      const rpc = WsRpcGroup.requests.get(prop);
-      const isStream = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
-      return isStream
-        ? () => Stream.fail(makeCloudAdapterUnsupportedError(prop))
-        : () => Effect.fail(makeCloudAdapterUnsupportedError(prop));
-    },
-  }) as unknown as WsRpcProtocolClient;
 }
 
-function mapConnectionAttemptToRpcError(
-  error: ConnectionAttemptError,
-): EnvironmentAuthorizationError | RpcClientError.RpcClientError {
-  if (
-    error._tag === "ConnectionBlockedError" &&
-    (error.reason === "authentication" || error.reason === "permission")
-  ) {
-    return new EnvironmentAuthorizationError({
-      message: error.detail,
-      requiredScope: AuthOrchestrationReadScope,
-    });
+/** Applies effective capability reporting to a `ServerConfig` snapshot. */
+export function resolveEffectiveCloudServerConfig(
+  config: ServerConfig,
+  adapterOverrides: ReadonlyArray<CloudRpcAdapterOverride> | undefined,
+): ServerConfig {
+  if (adapterOverrides === undefined || adapterOverrides.length === 0) {
+    return config;
   }
-  return new RpcClientError.RpcClientError({
-    reason: new RpcClientError.RpcClientDefect({
-      message: error.detail,
-      cause: error,
-    }),
-  });
+  return {
+    ...config,
+    environment: {
+      ...config.environment,
+      capabilities: resolveEffectiveCloudCapabilities(
+        config.environment.capabilities,
+        adapterOverrides,
+      ),
+    },
+  };
 }
 
 type CloudRoutedRpcError =
@@ -836,12 +799,8 @@ export interface RoutedCloudSessionOptions {
   readonly nativeSession: RpcSession;
   readonly advertisement: CloudServerAdvertisement;
   readonly adapterOverrides?: ReadonlyArray<CloudRpcAdapterOverride>;
-  /**
-   * Lazy factory for the fallback adapter session. Invoked at most once, and
-   * only when a method outside the lightweight adapter-only set routes to
-   * `"adapter"` (e.g., via runtime override or unadvertised capability).
-   */
-  readonly getAdapterSession?: () => Effect.Effect<RpcSession, ConnectionAttemptError>;
+  /** Remaining adapter-only RPC client; defaults to `makeTrevizeCloudAdapterClient()`. */
+  readonly adapterClient?: WsRpcProtocolClient;
   /**
    * Optional workspace ownership ref kept synchronized and evicted on native
    * `project.removed` / snapshot pruning / `EnvironmentAuthorizationError`.
@@ -856,12 +815,14 @@ export interface RoutedCloudSessionOptions {
 }
 
 /**
- * Composes a native T3 `RpcSession` with a lazy adapter fallback behind
- * `CLOUD_RPC_ROUTING_TABLE`. Each RPC method dispatches to exactly ONE
- * authoritative target (`native` or `adapter`) — never both.
+ * Composes a native T3 `RpcSession` with the remaining adapter-only fallback
+ * client (`attachments`, `settings`, `diffs`) behind `CLOUD_RPC_ROUTING_TABLE`.
+ * Each RPC method dispatches to exactly ONE authoritative target.
  */
-export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createRoutedCloudSession")(
-  function* (options: RoutedCloudSessionOptions) {
+export function createRoutedCloudSession(
+  options: RoutedCloudSessionOptions,
+): Effect.Effect<RpcSession> {
+  return Effect.sync(() => {
     const routeContext: CloudRpcRouteContext = {
       advertisement: options.advertisement,
       ...(options.adapterOverrides !== undefined
@@ -869,34 +830,11 @@ export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createR
         : {}),
     };
 
-    const adapterOnlyClient = makeCloudAdapterOnlyClient();
-    const cachedAdapterRef = yield* Ref.make<Option.Option<RpcSession>>(Option.none());
-    const adapterGate = yield* Semaphore.make(1);
-
-    const loadAdapterSession: Effect.Effect<RpcSession, ConnectionAttemptError> =
-      adapterGate.withPermits(1)(
-        Effect.gen(function* () {
-          const cached = yield* Ref.get(cachedAdapterRef);
-          if (Option.isSome(cached)) {
-            return cached.value;
-          }
-          if (options.getAdapterSession === undefined) {
-            return {
-              client: adapterOnlyClient,
-              initialConfig: options.nativeSession.initialConfig,
-              subscribeServerConfig: options.nativeSession.subscribeServerConfig,
-              ready: Effect.void,
-              probe: options.nativeSession.probe,
-              inboundFrames: options.nativeSession.inboundFrames,
-              awaitingReply: options.nativeSession.awaitingReply,
-              closed: options.nativeSession.closed,
-            } satisfies RpcSession;
-          }
-          const session = yield* options.getAdapterSession();
-          yield* Ref.set(cachedAdapterRef, Option.some(session));
-          return session;
-        }),
-      );
+    const adapterClient = options.adapterClient ?? makeTrevizeCloudAdapterClient();
+    const effectiveInitialConfig = resolveEffectiveCloudServerConfig(
+      options.advertisement.serverConfig,
+      options.adapterOverrides,
+    );
 
     const evictProjectFromWorkspaces = (projectId: ProjectId) =>
       options.projectWorkspacesRef === undefined
@@ -969,6 +907,17 @@ export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createR
       return evictProjectFromWorkspaces(ProjectId.make(rawProjectId));
     };
 
+    const isServerConfig = (value: unknown): value is ServerConfig =>
+      typeof value === "object" && value !== null && "environment" in value;
+
+    const isServerConfigSnapshotEvent = (
+      value: unknown,
+    ): value is { readonly type: "snapshot"; readonly config: ServerConfig } =>
+      typeof value === "object" &&
+      value !== null &&
+      Reflect.get(value, "type") === "snapshot" &&
+      isServerConfig(Reflect.get(value, "config"));
+
     const dispatchUnary = (
       method: string,
       args: ReadonlyArray<unknown>,
@@ -980,15 +929,18 @@ export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createR
         if (method === WS_METHODS.serverRefreshProviders) {
           return effect.pipe(Effect.tapError((error) => handleNativeProviderError(args, error)));
         }
+        if (method === WS_METHODS.serverGetConfig) {
+          return effect.pipe(
+            Effect.map((result) =>
+              isServerConfig(result)
+                ? resolveEffectiveCloudServerConfig(result, options.adapterOverrides)
+                : result,
+            ),
+          );
+        }
         return effect;
       }
-      if (isLightweightAdapterMethod(method)) {
-        return invokeClientUnary(adapterOnlyClient, method, args);
-      }
-      return loadAdapterSession.pipe(
-        Effect.mapError(mapConnectionAttemptToRpcError),
-        Effect.flatMap((adapter) => invokeClientUnary(adapter.client, method, args)),
-      );
+      return invokeClientUnary(adapterClient, method, args);
     };
 
     const dispatchStream = (
@@ -1002,17 +954,24 @@ export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createR
         if (method === ORCHESTRATION_V2_WS_METHODS.subscribeShell) {
           return stream.pipe(Stream.tap(handleNativeShellItem));
         }
+        if (method === WS_METHODS.subscribeServerConfig) {
+          return stream.pipe(
+            Stream.map((event) =>
+              isServerConfigSnapshotEvent(event)
+                ? {
+                    ...event,
+                    config: resolveEffectiveCloudServerConfig(
+                      event.config,
+                      options.adapterOverrides,
+                    ),
+                  }
+                : event,
+            ),
+          );
+        }
         return stream;
       }
-      if (isLightweightAdapterMethod(method)) {
-        return invokeClientStream(adapterOnlyClient, method, args);
-      }
-      return Stream.unwrap(
-        loadAdapterSession.pipe(
-          Effect.mapError(mapConnectionAttemptToRpcError),
-          Effect.map((adapter) => invokeClientStream(adapter.client, method, args)),
-        ),
-      );
+      return invokeClientStream(adapterClient, method, args);
     };
 
     const client = new Proxy<Record<string, unknown>>(
@@ -1033,55 +992,27 @@ export const createRoutedCloudSession = Effect.fn("clientRuntime.trevize.createR
       },
     ) as unknown as WsRpcProtocolClient;
 
-    const subscribeServerConfig: RpcSession["subscribeServerConfig"] = (input) => {
-      const decision = resolveCloudRpcRoute(WS_METHODS.subscribeServerConfig, routeContext);
-      options.onRouteDecision?.(decision);
-      if (decision.target === "native") {
-        return options.nativeSession.subscribeServerConfig(input);
-      }
-      return Stream.unwrap(
-        loadAdapterSession.pipe(
-          Effect.mapError(
-            (error) =>
-              new RpcClientError.RpcClientError({
-                reason: new RpcClientError.RpcClientDefect({
-                  message: error.detail,
-                  cause: error,
-                }),
-              }),
-          ),
-          Effect.map((adapter) => adapter.subscribeServerConfig(input)),
+    const subscribeServerConfig: RpcSession["subscribeServerConfig"] = (input) =>
+      options.nativeSession.subscribeServerConfig(input).pipe(
+        Stream.map((event) =>
+          event.type === "snapshot"
+            ? {
+                ...event,
+                config: resolveEffectiveCloudServerConfig(event.config, options.adapterOverrides),
+              }
+            : event,
         ),
       );
-    };
-
-    const probe: RpcSession["probe"] = Effect.suspend(() => {
-      const decision = resolveCloudRpcRoute(WS_METHODS.serverProbe, routeContext);
-      options.onRouteDecision?.(decision);
-      if (decision.target === "native") {
-        return options.nativeSession.probe;
-      }
-      return loadAdapterSession.pipe(Effect.flatMap((adapter) => adapter.probe));
-    });
-
-    const initialConfig: RpcSession["initialConfig"] = Effect.suspend(() => {
-      const decision = resolveCloudRpcRoute(WS_METHODS.serverGetConfig, routeContext);
-      options.onRouteDecision?.(decision);
-      if (decision.target === "native") {
-        return Effect.succeed(options.advertisement.serverConfig);
-      }
-      return loadAdapterSession.pipe(Effect.flatMap((adapter) => adapter.initialConfig));
-    });
 
     return {
       client,
-      initialConfig,
+      initialConfig: Effect.succeed(effectiveInitialConfig),
       subscribeServerConfig,
       ready: options.nativeSession.ready,
-      probe,
+      probe: options.nativeSession.probe,
       inboundFrames: options.nativeSession.inboundFrames,
       awaitingReply: options.nativeSession.awaitingReply,
       closed: options.nativeSession.closed,
     } satisfies RpcSession;
-  },
-);
+  });
+}

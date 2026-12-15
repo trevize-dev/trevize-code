@@ -1,6 +1,11 @@
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
+import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
-import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import {
+  BoundedThreadSnapshotLoader,
+  ThreadHistoryController,
+} from "@t3tools/client-runtime/state/threads";
 import {
   TrevizeCloudDriver,
   type TrevizeCloudSession,
@@ -58,17 +63,10 @@ const getTrevizeCloudServerUrl = (): string | null =>
 const getTrevizeCloudAdapterOverrides = () => readStoredTrevizeSettings().cloudAdapterOverrides;
 
 const layerSnapshotLoader = Layer.mergeAll(
-  // Trevize: use native HTTP snapshots when `trevize-cloud` connects natively, or bypass for adapter mode.
-  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloudOptions({
-    getAdapterOverrides: getTrevizeCloudAdapterOverrides,
-  }),
-  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloudOptions({
-    getAdapterOverrides: getTrevizeCloudAdapterOverrides,
-  }),
+  BoundedThreadSnapshotLoader.layer,
+  ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
-  TrevizeCloudDriver.layerPullRequestDiffLoaderWithTrevizeCloud({
-    getCloudServerUrl: getTrevizeCloudServerUrl,
-  }),
+  PullRequestDiffLoader.layer,
 );
 
 type ConnectionLayerSource =

@@ -5,18 +5,14 @@ import {
   ProjectId,
   type AuthClientPresentationMetadata,
   type ExecutionEnvironmentDescriptor,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { bootstrapRemoteBearerSession } from "../authorization/remote.ts";
@@ -29,6 +25,7 @@ import {
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import * as ConnectionDriver from "../connection/driver.ts";
+import { environmentMismatchError, mapRemoteEnvironmentError } from "../connection/errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -36,13 +33,8 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import { connectionRoutes } from "../connection/routes.ts";
-import * as Wakeups from "../connection/wakeups.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import * as BoundedThreadSnapshotLoader from "../state/boundedThreadSnapshotHttp.ts";
-import * as PullRequestDiffLoader from "../state/pullRequestDiffHttp.ts";
-import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
-import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
 import {
   listProjects,
   listWorkspaces,
@@ -57,31 +49,20 @@ import {
 } from "./cloudProjection.ts";
 import {
   createRoutedCloudSession,
-  shouldUseNativeCloudHttpReads,
+  resolveEffectiveCloudCapabilities,
   type CloudRpcAdapterOverride,
   type CloudRpcRouteDecision,
 } from "./cloudRouting.ts";
 import {
   cloudApiConfigFromPrepared,
-  makeTrevizeCloudSession,
   normalizeCloudServerUrl,
   type TrevizeCloudProjectWorkspaceInfo,
-  type TrevizeCloudWakeProgress,
 } from "./cloudSession.ts";
 import { TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID, loadTrevizeApiKey } from "./connect.ts";
 import { TrevizeWorkspaceId, makeCloudProjectRef, principalIdForApiConfig } from "./refs.ts";
 import type { TrevizeClientSettings } from "./sync.ts";
 
 type ConnectionDriverService = Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>;
-type PullRequestDiffLoaderService = Context.Service.Shape<
-  typeof PullRequestDiffLoader.PullRequestDiffLoader
->;
-type ShellSnapshotLoaderService = Context.Service.Shape<
-  typeof ShellSnapshotLoader.ShellSnapshotLoader
->;
-type ThreadSnapshotLoaderService = Context.Service.Shape<
-  typeof ThreadSnapshotLoader.ThreadSnapshotLoader
->;
 
 const NATIVE_DESCRIPTOR_PROBE_TIMEOUT_MS = 4_000;
 const NATIVE_TOKEN_REFRESH_SKEW_MS = 60_000;
@@ -94,8 +75,8 @@ interface CachedNativeCloudToken {
 
 /**
  * The platform registration of the `trevize-cloud` environment: present while
- * signed in to Trevize and either `cloudAdapter` is enabled or a `cloudServerUrl`
- * is configured. Public builds with no Trevize credential return `Option.none()`.
+ * signed in to Trevize and a `cloudServerUrl` (or legacy `cloudAdapter`) is
+ * configured. Public builds with no Trevize credential return `Option.none()`.
  */
 export const loadTrevizeCloudRegistration = Effect.fn(
   "clientRuntime.trevize.loadCloudRegistration",
@@ -132,14 +113,11 @@ export const loadTrevizeCloudRegistration = Effect.fn(
 });
 
 export interface TrevizeCloudDriverOptions {
-  readonly wakeProgressRef?: SubscriptionRef.SubscriptionRef<
-    ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
-  >;
   readonly projectWorkspacesRef?: SubscriptionRef.SubscriptionRef<
     ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
   >;
   readonly getCloudServerUrl?: () => string | null;
-  /** Runtime rollback overrides forcing named RPC method groups (or `"all"`) to the adapter. */
+  /** Runtime overrides stored in `TrevizeClientSettings.cloudAdapterOverrides`. */
   readonly getAdapterOverrides?: () => ReadonlyArray<CloudRpcAdapterOverride>;
   readonly descriptorTimeoutMs?: number;
   readonly onRouteDecision?: (decision: CloudRpcRouteDecision) => void;
@@ -148,7 +126,7 @@ export interface TrevizeCloudDriverOptions {
 /**
  * Populates `projectWorkspacesRef` from Trevize's workspace & project metadata
  * so workspace badges, handoff targets, and `#app-extension` lookups stay
- * accurate when shell reads run through the native T3 cloud server.
+ * accurate on the native T3 cloud connection.
  */
 const syncCloudProjectWorkspaces = Effect.fn("clientRuntime.trevize.syncCloudProjectWorkspaces")(
   function* (
@@ -207,8 +185,7 @@ interface ResolvedNativeCloudToken {
 /**
  * Obtains a native cloud-server bearer token via the standard `/oauth/token`
  * token-exchange flow, reusing the user's existing Trevize API key/session so
- * they never sign in twice. Falls back to the existing bearer token directly
- * when the server does not advertise `accessTokenRenewal`.
+ * they never sign in twice.
  */
 const resolveNativeCloudBearerToken = Effect.fn(
   "clientRuntime.trevize.resolveNativeCloudBearerToken",
@@ -316,9 +293,9 @@ function buildNativeCloudCatalogEntry(cloudServer: {
 }
 
 /**
- * Wraps a `ConnectionDriver` so `trevize-cloud` connects natively via T3's stock
- * remote transport when `cloudServerUrl` is configured and reachable, routing
- * each RPC method by server advertisement with runtime adapter fallback.
+ * Wraps a `ConnectionDriver` so `trevize-cloud` connects natively to the
+ * configured cloud server via T3's stock remote transport, keeping only the
+ * remaining adapter-only methods (attachments, settings, diffs) routed locally.
  */
 export const decorateConnectionDriverForTrevizeCloud: (
   base: ConnectionDriverService,
@@ -333,47 +310,19 @@ export const decorateConnectionDriverForTrevizeCloud: (
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   const credentialStore = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-  const wakeups = yield* Effect.serviceOption(Wakeups.ConnectionWakeups);
   const presentation = yield* Effect.serviceOption(ClientCapabilities.ClientPresentation);
   const nativeTokenCache = new Map<string, CachedNativeCloudToken>();
-
-  const focusWakeups = Option.map(wakeups, (service) =>
-    service.changes.pipe(
-      Stream.filter((event) => event === "application-active" || event === "application-focused"),
-    ),
-  );
 
   const clientMetadata = Option.match(presentation, {
     onNone: () => undefined,
     onSome: (service) => service.metadata,
   });
 
-  const probeNativeDescriptor = (httpBaseUrl: string) =>
-    fetchRemoteEnvironmentDescriptor({
-      httpBaseUrl,
-      timeoutMs: options?.descriptorTimeoutMs ?? NATIVE_DESCRIPTOR_PROBE_TIMEOUT_MS,
-    }).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-      Effect.option,
-      Effect.map((descriptor): Option.Option<ExecutionEnvironmentDescriptor> => {
-        if (Option.isNone(descriptor)) return Option.none();
-        if (descriptor.value.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
-          return Option.none();
-        }
-        if (orchestrationProtocolCompatibilityError(descriptor.value) !== null) {
-          return Option.none();
-        }
-        return descriptor;
-      }),
-    );
-
   const connect: ConnectionDriverService["connect"] = (entry, reportProgress) => {
     if (entry.target.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
       return base.connect(entry, reportProgress);
     }
     return Effect.gen(function* () {
-      const attemptScope = yield* Scope.Scope;
       yield* reportProgress({ stage: "preparing" });
       const bearerRoute = connectionRoutes(entry).find(
         (route) =>
@@ -410,183 +359,177 @@ export const decorateConnectionDriverForTrevizeCloud: (
         });
       }
 
-      const apiConfig = cloudApiConfigFromPrepared({ httpBaseUrl: profile.httpBaseUrl, token });
       const rawCloudServerUrl = options?.getCloudServerUrl?.() ?? null;
       const cloudServer = normalizeCloudServerUrl(rawCloudServerUrl);
-      const adapterOverrides = options?.getAdapterOverrides?.() ?? [];
-      const forceAllAdapter = adapterOverrides.includes("all");
+      if (cloudServer === null) {
+        return yield* new ConnectionBlockedError({
+          reason: "configuration",
+          detail: "Trevize Cloud server URL is not configured.",
+        });
+      }
 
-      const makeAdapterFallbackSession = () =>
-        makeTrevizeCloudSession({
-          config: apiConfig,
-          ...(Option.isSome(focusWakeups) ? { wakeups: focusWakeups.value } : {}),
-          ...(options?.wakeProgressRef ? { wakeProgressRef: options.wakeProgressRef } : {}),
-          ...(options?.projectWorkspacesRef
-            ? { projectWorkspacesRef: options.projectWorkspacesRef }
-            : {}),
-          ...(rawCloudServerUrl !== null ? { cloudServerUrl: rawCloudServerUrl } : {}),
-        }).pipe(
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Scope.provide(attemptScope),
+      const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: cloudServer.httpBaseUrl,
+        timeoutMs: options?.descriptorTimeoutMs ?? NATIVE_DESCRIPTOR_PROBE_TIMEOUT_MS,
+      }).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.mapError((error) => mapRemoteEnvironmentError(error, "direct")),
+      );
+      if (descriptor.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
+        return yield* environmentMismatchError({
+          expected: TREVIZE_CLOUD_ENVIRONMENT_ID,
+          actual: descriptor.environmentId,
+          answeredByAddress: true,
+        });
+      }
+      const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+      if (compatibilityError !== null) {
+        return yield* compatibilityError;
+      }
+
+      const apiConfig = cloudApiConfigFromPrepared({ httpBaseUrl: profile.httpBaseUrl, token });
+      const adapterOverrides = options?.getAdapterOverrides?.() ?? [];
+      const cacheKey = `${cloudServer.httpBaseUrl}\0${principalIdForApiConfig(apiConfig)}`;
+
+      const openNativeLease = Effect.fnUntraced(function* (forceRefresh: boolean) {
+        const resolvedToken = yield* resolveNativeCloudBearerToken({
+          httpBaseUrl: cloudServer.httpBaseUrl,
+          trevizeToken: token,
+          descriptor,
+          cacheKey,
+          tokenCache: nativeTokenCache,
+          clientMetadata,
+          forceRefresh,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+
+        yield* credentialStore.put(
+          TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID,
+          new BearerConnectionCredential({ token: resolvedToken.token }),
         );
 
-      if (!forceAllAdapter && cloudServer !== null) {
-        const descriptorOption = yield* probeNativeDescriptor(cloudServer.httpBaseUrl);
-        if (Option.isSome(descriptorOption)) {
-          const descriptor = descriptorOption.value;
-          const cacheKey = `${cloudServer.httpBaseUrl}\0${principalIdForApiConfig(apiConfig)}`;
+        const nativeEntry = buildNativeCloudCatalogEntry(cloudServer);
+        const lease = yield* base.connect(nativeEntry, (progress) =>
+          progress.stage === "preparing"
+            ? reportProgress(progress)
+            : reportProgress({
+                ...progress,
+                prepared: {
+                  ...progress.prepared,
+                  target: entry.target,
+                  descriptor: progress.prepared.descriptor ?? descriptor,
+                },
+              }),
+        );
+        return { lease, resolvedToken };
+      });
 
-          const openNativeLease = Effect.fnUntraced(function* (forceRefresh: boolean) {
-            const resolvedToken = yield* resolveNativeCloudBearerToken({
+      let connected = yield* openNativeLease(false).pipe(Effect.result);
+      if (
+        Result.isFailure(connected) &&
+        connected.failure._tag === "ConnectionBlockedError" &&
+        connected.failure.reason === "authentication" &&
+        nativeTokenCache.has(cacheKey)
+      ) {
+        nativeTokenCache.delete(cacheKey);
+        connected = yield* openNativeLease(true).pipe(Effect.result);
+      }
+
+      if (Result.isFailure(connected)) {
+        return yield* connected.failure;
+      }
+
+      const { lease: nativeLease, resolvedToken } = connected.success;
+
+      if (resolvedToken.expiresAtEpochMs !== null) {
+        yield* Effect.gen(function* () {
+          let currentExpiresAt = resolvedToken.expiresAtEpochMs!;
+          for (;;) {
+            const nowMs = yield* Clock.currentTimeMillis;
+            const delayMs = Math.max(
+              MIN_NATIVE_TOKEN_RENEWAL_SLEEP_MS,
+              currentExpiresAt - NATIVE_TOKEN_REFRESH_SKEW_MS - nowMs,
+            );
+            yield* Effect.sleep(Duration.millis(delayMs));
+            const renewed = yield* resolveNativeCloudBearerToken({
               httpBaseUrl: cloudServer.httpBaseUrl,
               trevizeToken: token,
               descriptor,
               cacheKey,
               tokenCache: nativeTokenCache,
               clientMetadata,
-              forceRefresh,
-            }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-
+              forceRefresh: true,
+            }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+            if (Result.isFailure(renewed)) {
+              if (renewed.failure._tag === "ConnectionBlockedError") {
+                return;
+              }
+              yield* Effect.logWarning("Could not renew the Trevize Cloud bearer token.", {
+                error: renewed.failure,
+              });
+              continue;
+            }
             yield* credentialStore.put(
               TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID,
-              new BearerConnectionCredential({ token: resolvedToken.token }),
+              new BearerConnectionCredential({ token: renewed.success.token }),
             );
-
-            const nativeEntry = buildNativeCloudCatalogEntry(cloudServer);
-            const lease = yield* base.connect(nativeEntry, (progress) =>
-              progress.stage === "preparing"
-                ? reportProgress(progress)
-                : reportProgress({
-                    ...progress,
-                    prepared: {
-                      ...progress.prepared,
-                      target: entry.target,
-                      descriptor: progress.prepared.descriptor ?? descriptor,
-                    },
-                  }),
-            );
-            return { lease, resolvedToken };
-          });
-
-          let connected = yield* openNativeLease(false).pipe(Effect.result);
-          if (
-            Result.isFailure(connected) &&
-            connected.failure._tag === "ConnectionBlockedError" &&
-            connected.failure.reason === "authentication" &&
-            nativeTokenCache.has(cacheKey)
-          ) {
-            nativeTokenCache.delete(cacheKey);
-            connected = yield* openNativeLease(true).pipe(Effect.result);
+            if (renewed.success.expiresAtEpochMs === null) return;
+            currentExpiresAt = renewed.success.expiresAtEpochMs;
           }
-
-          if (Result.isFailure(connected)) {
-            return yield* connected.failure;
-          }
-
-          const { lease: nativeLease, resolvedToken } = connected.success;
-
-          // Renew exchanged bearer tokens before expiry so long-lived HTTP/WS operations stay valid.
-          if (resolvedToken.expiresAtEpochMs !== null) {
-            yield* Effect.gen(function* () {
-              let currentExpiresAt = resolvedToken.expiresAtEpochMs!;
-              for (;;) {
-                const nowMs = yield* Clock.currentTimeMillis;
-                const delayMs = Math.max(
-                  MIN_NATIVE_TOKEN_RENEWAL_SLEEP_MS,
-                  currentExpiresAt - NATIVE_TOKEN_REFRESH_SKEW_MS - nowMs,
-                );
-                yield* Effect.sleep(Duration.millis(delayMs));
-                const renewed = yield* resolveNativeCloudBearerToken({
-                  httpBaseUrl: cloudServer.httpBaseUrl,
-                  trevizeToken: token,
-                  descriptor,
-                  cacheKey,
-                  tokenCache: nativeTokenCache,
-                  clientMetadata,
-                  forceRefresh: true,
-                }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
-                if (Result.isFailure(renewed)) {
-                  if (renewed.failure._tag === "ConnectionBlockedError") {
-                    return;
-                  }
-                  yield* Effect.logWarning("Could not renew the Trevize Cloud bearer token.", {
-                    error: renewed.failure,
-                  });
-                  continue;
-                }
-                yield* credentialStore.put(
-                  TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID,
-                  new BearerConnectionCredential({ token: renewed.success.token }),
-                );
-                if (renewed.success.expiresAtEpochMs === null) return;
-                currentExpiresAt = renewed.success.expiresAtEpochMs;
-              }
-            }).pipe(Effect.forkScoped);
-          }
-
-          const syncWorkspaces =
-            options?.projectWorkspacesRef !== undefined
-              ? () =>
-                  syncCloudProjectWorkspaces(apiConfig, options.projectWorkspacesRef!).pipe(
-                    Effect.provideService(HttpClient.HttpClient, httpClient),
-                    Effect.ignore,
-                  )
-              : undefined;
-
-          if (syncWorkspaces !== undefined) {
-            yield* syncWorkspaces().pipe(Effect.forkScoped);
-          }
-
-          const nativeInitialConfig = yield* nativeLease.session.initialConfig;
-          const effectiveDescriptor = nativeLease.prepared.descriptor ?? descriptor;
-          const routedSession = yield* createRoutedCloudSession({
-            nativeSession: nativeLease.session,
-            advertisement: {
-              descriptor: effectiveDescriptor,
-              serverConfig: nativeInitialConfig,
-            },
-            adapterOverrides,
-            getAdapterSession: makeAdapterFallbackSession,
-            ...(options?.projectWorkspacesRef !== undefined
-              ? { projectWorkspacesRef: options.projectWorkspacesRef }
-              : {}),
-            ...(syncWorkspaces !== undefined ? { syncProjectWorkspaces: syncWorkspaces } : {}),
-            ...(options?.onRouteDecision !== undefined
-              ? { onRouteDecision: options.onRouteDecision }
-              : {}),
-          });
-
-          const prepared: PreparedConnection = {
-            ...nativeLease.prepared,
-            target: entry.target,
-            descriptor: effectiveDescriptor,
-          };
-
-          return {
-            prepared,
-            session: routedSession,
-            refusedRouteIds: nativeLease.refusedRouteIds,
-          };
-        }
+        }).pipe(Effect.forkScoped);
       }
 
-      // Adapter fallback when cloudServerUrl is unset, unreachable, or overridden via "all".
+      const syncWorkspaces =
+        options?.projectWorkspacesRef !== undefined
+          ? () =>
+              syncCloudProjectWorkspaces(apiConfig, options.projectWorkspacesRef!).pipe(
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+                Effect.ignore,
+              )
+          : undefined;
+
+      if (syncWorkspaces !== undefined) {
+        yield* syncWorkspaces().pipe(Effect.forkScoped);
+      }
+
+      const nativeInitialConfig = yield* nativeLease.session.initialConfig;
+      const baseDescriptor = nativeLease.prepared.descriptor ?? descriptor;
+      const effectiveDescriptor: ExecutionEnvironmentDescriptor =
+        adapterOverrides.length === 0
+          ? baseDescriptor
+          : {
+              ...baseDescriptor,
+              capabilities: resolveEffectiveCloudCapabilities(
+                baseDescriptor.capabilities,
+                adapterOverrides,
+              ),
+            };
+      const routedSession = yield* createRoutedCloudSession({
+        nativeSession: nativeLease.session,
+        advertisement: {
+          descriptor: baseDescriptor,
+          serverConfig: nativeInitialConfig,
+        },
+        adapterOverrides,
+        ...(options?.projectWorkspacesRef !== undefined
+          ? { projectWorkspacesRef: options.projectWorkspacesRef }
+          : {}),
+        ...(syncWorkspaces !== undefined ? { syncProjectWorkspaces: syncWorkspaces } : {}),
+        ...(options?.onRouteDecision !== undefined
+          ? { onRouteDecision: options.onRouteDecision }
+          : {}),
+      });
+
       const prepared: PreparedConnection = {
-        environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-        label: TREVIZE_CLOUD_LABEL,
-        httpBaseUrl: profile.httpBaseUrl,
-        socketUrl: profile.wsBaseUrl,
-        httpAuthorization: { _tag: "Bearer", token },
+        ...nativeLease.prepared,
         target: entry.target,
+        descriptor: effectiveDescriptor,
       };
-      yield* reportProgress({ stage: "opening", prepared });
-      const session = yield* makeAdapterFallbackSession();
-      yield* reportProgress({ stage: "synchronizing", prepared, session });
-      yield* session.ready;
+
       return {
         prepared,
-        session,
-        refusedRouteIds: [],
+        session: routedSession,
+        refusedRouteIds: nativeLease.refusedRouteIds,
       };
     });
   };
@@ -598,14 +541,7 @@ export const decorateConnectionDriverForTrevizeCloud: (
     return base.preflight(entry, route);
   };
 
-  const checkHost: ConnectionDriverService["checkHost"] = (prepared) => {
-    if (prepared.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID) {
-      return prepared.descriptor !== undefined
-        ? base.checkHost(prepared)
-        : Effect.succeed("answered" as const);
-    }
-    return base.checkHost(prepared);
-  };
+  const checkHost: ConnectionDriverService["checkHost"] = (prepared) => base.checkHost(prepared);
 
   return ConnectionDriver.ConnectionDriver.of({
     connect,
@@ -613,126 +549,3 @@ export const decorateConnectionDriverForTrevizeCloud: (
     checkHost,
   });
 });
-
-/**
- * Uses the native HTTP shell snapshot loader when `trevize-cloud` is connected
- * natively (carries a server descriptor) and `orchestrationReads` is not
- * overridden to the adapter. Otherwise returns `Option.none()` so shell state
- * reads from the adapter session's `subscribeShell` stream.
- */
-export function decorateShellSnapshotLoaderForTrevizeCloud(
-  base: ShellSnapshotLoaderService,
-  options?: Pick<TrevizeCloudDriverOptions, "getAdapterOverrides">,
-): ShellSnapshotLoaderService {
-  return ShellSnapshotLoader.ShellSnapshotLoader.of({
-    load: Effect.fn("ShellSnapshotLoader.trevizeCloud.load")((prepared, loadOptions) => {
-      if (prepared.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
-        return base.load(prepared, loadOptions);
-      }
-      const adapterOverrides = options?.getAdapterOverrides?.();
-      return shouldUseNativeCloudHttpReads({
-        descriptor: prepared.descriptor,
-        ...(adapterOverrides !== undefined ? { adapterOverrides } : {}),
-      })
-        ? base.load(prepared, loadOptions)
-        : Effect.succeedNone;
-    }),
-  });
-}
-
-/**
- * Uses the native HTTP bounded thread snapshot loader when `trevize-cloud` is
- * connected natively and `orchestrationReads` is not overridden to the adapter.
- * Otherwise returns `{ _tag: "unavailable" }` so thread state reads from the
- * adapter session's `subscribeThread` SSE stream.
- */
-export function decorateBoundedThreadSnapshotLoaderForTrevizeCloud(
-  base: ThreadSnapshotLoaderService,
-  options?: Pick<TrevizeCloudDriverOptions, "getAdapterOverrides">,
-): ThreadSnapshotLoaderService {
-  return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-    load: Effect.fn("ThreadSnapshotLoader.trevizeCloud.load")((prepared, threadId, loadOptions) => {
-      if (prepared.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
-        return base.load(prepared, threadId, loadOptions);
-      }
-      const adapterOverrides = options?.getAdapterOverrides?.();
-      return shouldUseNativeCloudHttpReads({
-        descriptor: prepared.descriptor,
-        ...(adapterOverrides !== undefined ? { adapterOverrides } : {}),
-      })
-        ? base.load(prepared, threadId, loadOptions)
-        : Effect.succeed({ _tag: "unavailable" as const });
-    }),
-  });
-}
-
-export function layerShellSnapshotLoaderWithTrevizeCloudOptions(
-  options?: Pick<TrevizeCloudDriverOptions, "getAdapterOverrides">,
-): Layer.Layer<ShellSnapshotLoader.ShellSnapshotLoader, never, HttpClient.HttpClient> {
-  return Layer.effect(
-    ShellSnapshotLoader.ShellSnapshotLoader,
-    Effect.map(ShellSnapshotLoader.ShellSnapshotLoader, (base) =>
-      decorateShellSnapshotLoaderForTrevizeCloud(base, options),
-    ),
-  ).pipe(Layer.provide(ShellSnapshotLoader.layer));
-}
-
-export function layerBoundedThreadSnapshotLoaderWithTrevizeCloudOptions(
-  options?: Pick<TrevizeCloudDriverOptions, "getAdapterOverrides">,
-): Layer.Layer<ThreadSnapshotLoader.ThreadSnapshotLoader, never, HttpClient.HttpClient> {
-  return Layer.effect(
-    ThreadSnapshotLoader.ThreadSnapshotLoader,
-    Effect.map(ThreadSnapshotLoader.ThreadSnapshotLoader, (base) =>
-      decorateBoundedThreadSnapshotLoaderForTrevizeCloud(base, options),
-    ),
-  ).pipe(Layer.provide(BoundedThreadSnapshotLoader.layer));
-}
-
-export const layerShellSnapshotLoaderWithTrevizeCloud: Layer.Layer<
-  ShellSnapshotLoader.ShellSnapshotLoader,
-  never,
-  HttpClient.HttpClient
-> = layerShellSnapshotLoaderWithTrevizeCloudOptions();
-
-export const layerBoundedThreadSnapshotLoaderWithTrevizeCloud: Layer.Layer<
-  ThreadSnapshotLoader.ThreadSnapshotLoader,
-  never,
-  HttpClient.HttpClient
-> = layerBoundedThreadSnapshotLoaderWithTrevizeCloudOptions();
-
-/**
- * Rewrites `httpBaseUrl` for `trevize-cloud` PR diff fetches to the configured
- * Trevize Cloud server URL when running in adapter mode. Native connections
- * already carry the cloud server URL and bearer token and pass through unchanged.
- */
-export function decoratePullRequestDiffLoaderForTrevizeCloud(
-  base: PullRequestDiffLoaderService,
-  options?: Pick<TrevizeCloudDriverOptions, "getCloudServerUrl">,
-): PullRequestDiffLoaderService {
-  return PullRequestDiffLoader.PullRequestDiffLoader.of({
-    load: Effect.fn("PullRequestDiffLoader.trevizeCloud.load")((prepared, input) => {
-      if (prepared.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) {
-        return base.load(prepared, input);
-      }
-      if (prepared.descriptor !== undefined) {
-        return base.load(prepared, input);
-      }
-      const normalized = normalizeCloudServerUrl(options?.getCloudServerUrl?.() ?? null);
-      if (normalized === null) {
-        return base.load(prepared, input);
-      }
-      return base.load({ ...prepared, httpBaseUrl: normalized.httpBaseUrl }, input);
-    }),
-  });
-}
-
-export function layerPullRequestDiffLoaderWithTrevizeCloud(
-  options?: Pick<TrevizeCloudDriverOptions, "getCloudServerUrl">,
-): Layer.Layer<PullRequestDiffLoader.PullRequestDiffLoader, never, HttpClient.HttpClient> {
-  return Layer.effect(
-    PullRequestDiffLoader.PullRequestDiffLoader,
-    Effect.map(PullRequestDiffLoader.PullRequestDiffLoader, (base) =>
-      decoratePullRequestDiffLoaderForTrevizeCloud(base, options),
-    ),
-  ).pipe(Layer.provide(PullRequestDiffLoader.layer));
-}

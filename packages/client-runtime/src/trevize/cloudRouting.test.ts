@@ -6,33 +6,28 @@ import {
   AuthOrchestrationReadScope,
   AuthTokenExchangeGrantType,
   CommandId,
-  DEFAULT_MODEL,
   DEFAULT_RUNTIME_MODE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
+  EnvironmentId,
   EventId,
   GitRefName,
   IsoDateTime,
-  MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
-  SourceControlProviderKind,
   ThreadId,
   TrimmedNonEmptyString,
   WS_METHODS,
   WsRpcGroup,
   type ExecutionEnvironmentCapabilities,
   type ExecutionEnvironmentDescriptor,
-  type OrchestrationProjectShell,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type ServerConfig,
-  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -54,14 +49,9 @@ import { BearerConnectionTarget, type PreparedConnection } from "../connection/m
 import { layerRemoteHttpClient } from "../rpc/http.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import * as ShellSnapshotLoader from "../state/shellSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "../state/threadHistoryHttp.ts";
-import * as ThreadSnapshotLoader from "../state/threadSnapshotHttp.ts";
-import type { TrevizeApiConfig } from "./api.ts";
 import {
-  decorateBoundedThreadSnapshotLoaderForTrevizeCloud,
   decorateConnectionDriverForTrevizeCloud,
-  decorateShellSnapshotLoaderForTrevizeCloud,
   loadTrevizeCloudRegistration,
 } from "./cloudDriver.ts";
 import {
@@ -77,11 +67,12 @@ import {
   createRoutedCloudSession,
   isCloudMethodGroupForcedToAdapter,
   resolveCloudRpcRoute,
-  shouldUseNativeCloudHttpReads,
+  resolveEffectiveCloudCapabilities,
+  resolveEffectiveCloudServerConfig,
   type CloudRpcRouteDecision,
   type CloudServerAdvertisement,
 } from "./cloudRouting.ts";
-import { makeTrevizeCloudSession, type TrevizeCloudProjectWorkspaceInfo } from "./cloudSession.ts";
+import type { TrevizeCloudProjectWorkspaceInfo } from "./cloudSession.ts";
 import { TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID, saveTrevizeApiKey } from "./connect.ts";
 import { TrevizeWorkspaceId, makeCloudProjectRef } from "./refs.ts";
 import {
@@ -183,11 +174,10 @@ function makeStageDAdvertisement(
   };
 }
 
-function makeFakeRpcSession(
+function makeFakeRpcClient(
   handlers: Record<string, (...args: ReadonlyArray<never>) => unknown>,
-  serverConfig: ServerConfig = makeServerConfig(),
-): RpcSession {
-  const client = new Proxy(handlers, {
+): WsRpcProtocolClient {
+  return new Proxy(handlers, {
     get(target, prop) {
       if (typeof prop !== "string") return undefined;
       if (Object.hasOwn(target, prop)) {
@@ -200,6 +190,18 @@ function makeFakeRpcSession(
         : () => Effect.die(new Error(`Unexpected unary RPC "${prop}"`));
     },
   }) as unknown as WsRpcProtocolClient;
+}
+
+function makeFakeRpcSession(
+  handlers: Record<string, (...args: ReadonlyArray<never>) => unknown>,
+  serverConfig: ServerConfig = makeServerConfig(),
+): RpcSession {
+  const client = makeFakeRpcClient({
+    [WS_METHODS.serverGetConfig]: () => Effect.succeed(serverConfig),
+    [WS_METHODS.subscribeServerConfig]: () =>
+      Stream.succeed({ version: 1 as const, type: "snapshot" as const, config: serverConfig }),
+    ...handlers,
+  });
 
   return {
     client,
@@ -290,8 +292,7 @@ describe("cloudRouting table", () => {
     }
   });
 
-  it("falls back to adapter when capabilities or explicit methods are not advertised", () => {
-    // Phase 1 server: only core + pull requests, no providers/orchestration/commands.
+  it("routes to adapter when capabilities or explicit methods are not advertised", () => {
     const phase1Descriptor = makeDescriptor({
       repositoryIdentity: true,
       connectionProbe: true,
@@ -342,7 +343,7 @@ describe("cloudRouting table", () => {
     ).toMatchObject({ target: "adapter", reason: "not-advertised" });
   });
 
-  it("forces adapter routing when runtime rollback overrides are set", () => {
+  it("forces adapter routing and suppresses corresponding capability flags when overrides are set", () => {
     const ad = makeStageDAdvertisement();
 
     expect(isCloudMethodGroupForcedToAdapter("orchestrationWrites", ["orchestrationWrites"])).toBe(
@@ -353,111 +354,123 @@ describe("cloudRouting table", () => {
     );
     expect(isCloudMethodGroupForcedToAdapter("pullRequests", ["all"])).toBe(true);
 
-    const writeDecision = resolveCloudRpcRoute(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
-      advertisement: ad,
-      adapterOverrides: ["orchestrationWrites"],
-    });
-    expect(writeDecision).toMatchObject({
+    expect(
+      resolveCloudRpcRoute(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+        advertisement: ad,
+        adapterOverrides: ["orchestrationWrites"],
+      }),
+    ).toMatchObject({
       target: "adapter",
       reason: "override-adapter",
       group: "orchestrationWrites",
       isWrite: true,
     });
 
-    const readDecision = resolveCloudRpcRoute(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
-      advertisement: ad,
-      adapterOverrides: ["orchestrationWrites"],
-    });
-    expect(readDecision).toMatchObject({
+    expect(
+      resolveCloudRpcRoute(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
+        advertisement: ad,
+        adapterOverrides: ["orchestrationWrites"],
+      }),
+    ).toMatchObject({
       target: "native",
       reason: "native-advertised",
       group: "orchestrationReads",
     });
 
-    expect(
-      shouldUseNativeCloudHttpReads({
-        descriptor: ad.descriptor,
-        adapterOverrides: [],
-      }),
-    ).toBe(true);
-    expect(
-      shouldUseNativeCloudHttpReads({
-        descriptor: ad.descriptor,
-        adapterOverrides: ["orchestrationReads"],
-      }),
-    ).toBe(false);
-    expect(
-      shouldUseNativeCloudHttpReads({
-        descriptor: ad.descriptor,
-        adapterOverrides: ["all"],
-      }),
-    ).toBe(false);
+    // Capability reporting keeps server-advertised values by default and suppresses overridden groups.
+    const untouched = resolveEffectiveCloudServerConfig(ad.serverConfig, []);
+    expect(untouched).toBe(ad.serverConfig);
+
+    const suppressedPr = resolveEffectiveCloudCapabilities(STAGE_D_CAPABILITIES, ["pullRequests"]);
+    expect(suppressedPr.pullRequests).toBe(false);
+    expect(suppressedPr.pullRequestChecks).toBe(false);
+    expect(suppressedPr.linkedThreadRefreshes).toBe(false);
+    expect(suppressedPr.threadStop).toBe(true);
+    expect(suppressedPr.providerWorkspaceSnapshotsOnDemand).toBe(true);
+
+    const suppressedWrites = resolveEffectiveCloudCapabilities(STAGE_D_CAPABILITIES, [
+      "orchestrationWrites",
+    ]);
+    expect(suppressedWrites.threadStop).toBe(false);
+    expect(suppressedWrites.threadForceStop).toBe(false);
+    expect(suppressedWrites.threadPinning).toBe(false);
+    expect(suppressedWrites.pullRequests).toBe(true);
   });
 });
 
 describe("createRoutedCloudSession", () => {
-  it.effect("routes advertised methods exclusively to native without booting the adapter", () =>
-    Effect.gen(function* () {
-      let adapterBootCount = 0;
-      let nativeDispatchCount = 0;
-      const decisions: Array<CloudRpcRouteDecision> = [];
+  it.effect(
+    "routes advertised methods to native and keeps attachments, settings, and diffs on the adapter",
+    () =>
+      Effect.gen(function* () {
+        let nativeDispatchCount = 0;
+        const decisions: Array<CloudRpcRouteDecision> = [];
 
-      const nativeSession = makeFakeRpcSession({
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
-          Effect.sync(() => {
-            nativeDispatchCount += 1;
-            return { sequence: 11 };
+        const nativeSession = makeFakeRpcSession({
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Effect.sync(() => {
+              nativeDispatchCount += 1;
+              return { sequence: 11 };
+            }),
+        });
+
+        const routed = yield* createRoutedCloudSession({
+          nativeSession,
+          advertisement: makeStageDAdvertisement(),
+          onRouteDecision: (decision) => decisions.push(decision),
+        });
+
+        const result = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.pin",
+          commandId: CommandId.make("cmd_pin_1"),
+          threadId: ThreadId.make("rt_thr_1"),
+        });
+        expect(result).toEqual({ sequence: 11 });
+        expect(nativeDispatchCount).toBe(1);
+
+        // Adapter-only runtime mode limits return empty list cleanly.
+        const limits = yield* routed.client[WS_METHODS.serverGetProviderRuntimeModeLimits]({
+          instanceId: ProviderInstanceId.make("codex"),
+          cwd: TrimmedNonEmptyString.make("/trevize/proj_1"),
+        });
+        expect(limits).toEqual({ limits: [] });
+
+        // Adapter-only attachments, settings, and diffs fail cleanly without hitting native.
+        const uploadExit = yield* Effect.exit(
+          routed.client[WS_METHODS.attachmentsCreateUploadUrl]({
+            name: "image.png",
+            mimeType: "image/png",
+            sizeBytes: 128,
           }),
-      });
+        );
+        expect(Exit.isFailure(uploadExit)).toBe(true);
 
-      const routed = yield* createRoutedCloudSession({
-        nativeSession,
-        advertisement: makeStageDAdvertisement(),
-        getAdapterSession: () =>
-          Effect.sync(() => {
-            adapterBootCount += 1;
-            return makeFakeRpcSession({});
+        const settingsExit = yield* Effect.exit(routed.client[WS_METHODS.serverGetSettings]({}));
+        expect(Exit.isFailure(settingsExit)).toBe(true);
+
+        const diffExit = yield* Effect.exit(
+          routed.client[ORCHESTRATION_V2_WS_METHODS.getTurnDiff]({
+            threadId: ThreadId.make("rt_thr_1"),
+            fromTurnCount: 0,
+            toTurnCount: 1,
           }),
-        onRouteDecision: (decision) => decisions.push(decision),
-      });
+        );
+        expect(Exit.isFailure(diffExit)).toBe(true);
 
-      const result = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-        type: "thread.pin",
-        commandId: CommandId.make("cmd_pin_1"),
-        threadId: ThreadId.make("rt_thr_1"),
-      });
-      expect(result).toEqual({ sequence: 11 });
-      expect(nativeDispatchCount).toBe(1);
-      expect(adapterBootCount).toBe(0);
-
-      // Lightweight adapter-only method also runs without booting the full adapter.
-      const limits = yield* routed.client[WS_METHODS.serverGetProviderRuntimeModeLimits]({
-        instanceId: ProviderInstanceId.make("codex"),
-        cwd: TrimmedNonEmptyString.make("/trevize/proj_1"),
-      });
-      expect(limits).toEqual({ limits: [] });
-      expect(adapterBootCount).toBe(0);
-
-      // Attachment upload stays adapter-only with an explicit error.
-      const uploadExit = yield* Effect.exit(
-        routed.client[WS_METHODS.attachmentsCreateUploadUrl]({
-          name: "image.png",
-          mimeType: "image/png",
-          sizeBytes: 128,
-        }),
-      );
-      expect(Exit.isFailure(uploadExit)).toBe(true);
-      expect(adapterBootCount).toBe(0);
-      expect(decisions.map((entry) => `${entry.method}:${entry.target}:${entry.reason}`)).toEqual([
-        `${ORCHESTRATION_V2_WS_METHODS.dispatchCommand}:native:native-advertised`,
-        `${WS_METHODS.serverGetProviderRuntimeModeLimits}:adapter:adapter-only`,
-        `${WS_METHODS.attachmentsCreateUploadUrl}:adapter:adapter-only`,
-      ]);
-    }),
+        expect(decisions.map((entry) => `${entry.method}:${entry.target}:${entry.reason}`)).toEqual(
+          [
+            `${ORCHESTRATION_V2_WS_METHODS.dispatchCommand}:native:native-advertised`,
+            `${WS_METHODS.serverGetProviderRuntimeModeLimits}:adapter:adapter-only`,
+            `${WS_METHODS.attachmentsCreateUploadUrl}:adapter:adapter-only`,
+            `${WS_METHODS.serverGetSettings}:adapter:adapter-only`,
+            `${ORCHESTRATION_V2_WS_METHODS.getTurnDiff}:adapter:adapter-only`,
+          ],
+        );
+      }),
   );
 
   it.effect(
-    "forces adapter for overridden method group and guarantees a single writer with zero double dispatch",
+    "enforces single-writer dispatch and suppresses capabilities when an override forces adapter",
     () =>
       Effect.gen(function* () {
         let nativeWrites = 0;
@@ -478,7 +491,7 @@ describe("createRoutedCloudSession", () => {
             }),
         });
 
-        const adapterSession = makeFakeRpcSession({
+        const adapterClient = makeFakeRpcClient({
           [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
             Effect.sync(() => {
               adapterWrites += 1;
@@ -495,7 +508,7 @@ describe("createRoutedCloudSession", () => {
           nativeSession,
           advertisement: makeStageDAdvertisement(),
           adapterOverrides: ["orchestrationWrites"],
-          getAdapterSession: () => Effect.succeed(adapterSession),
+          adapterClient,
         });
 
         const writeResult = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
@@ -512,10 +525,26 @@ describe("createRoutedCloudSession", () => {
         });
         expect(nativeReads).toBe(1);
         expect(adapterReads).toBe(0);
+
+        // Capability flags for the overridden group are suppressed on every config surface.
+        const initial = yield* routed.initialConfig;
+        expect(initial.environment.capabilities.threadStop).toBe(false);
+        expect(initial.environment.capabilities.pullRequests).toBe(true);
+
+        const rpcConfig = yield* routed.client[WS_METHODS.serverGetConfig]({});
+        expect(rpcConfig.environment.capabilities.threadStop).toBe(false);
+
+        const [configEvent] = yield* routed
+          .subscribeServerConfig({})
+          .pipe(Stream.take(1), Stream.runCollect);
+        expect(configEvent?.type).toBe("snapshot");
+        if (configEvent?.type === "snapshot") {
+          expect(configEvent.config.environment.capabilities.threadStop).toBe(false);
+        }
       }),
   );
 
-  it.effect("falls back to adapter when a method is not advertised by the server", () =>
+  it.effect("routes unadvertised methods to the adapter client", () =>
     Effect.gen(function* () {
       let nativeCalls = 0;
       let adapterCalls = 0;
@@ -532,7 +561,7 @@ describe("createRoutedCloudSession", () => {
             return { providers: [] };
           }),
       });
-      const adapterSession = makeFakeRpcSession({
+      const adapterClient = makeFakeRpcClient({
         [WS_METHODS.serverRefreshProviders]: () =>
           Effect.sync(() => {
             adapterCalls += 1;
@@ -546,7 +575,7 @@ describe("createRoutedCloudSession", () => {
           descriptor: noProvidersDescriptor,
           serverConfig: makeServerConfig(noProvidersDescriptor),
         }),
-        getAdapterSession: () => Effect.succeed(adapterSession),
+        adapterClient,
       });
 
       const res = yield* routed.client[WS_METHODS.serverRefreshProviders]({
@@ -740,7 +769,6 @@ describe("createRoutedCloudSession", () => {
         advertisement: makeStageDAdvertisement(),
       });
 
-      // Shell initial stream + reconnect resume using last committed cursor
       const firstShell = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
         Stream.runCollect,
       );
@@ -749,18 +777,15 @@ describe("createRoutedCloudSession", () => {
         .map((item) => item.sequence);
       expect(firstShellSeqs).toEqual([1, 2]);
 
-      const lastShellCursor = firstShellSeqs.at(-1)!;
       const resumedShell = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-        afterSequence: lastShellCursor,
+        afterSequence: firstShellSeqs.at(-1)!,
       }).pipe(Stream.runCollect);
       const resumedShellSeqs = resumedShell
         .filter((item) => item.kind === "thread.updated")
         .map((item) => item.sequence);
-      expect(resumedShellSeqs).toEqual([3]);
       expect([...firstShellSeqs, ...resumedShellSeqs]).toEqual([1, 2, 3]);
       expect(shellCursors).toEqual([undefined, 2]);
 
-      // Thread initial stream + reconnect resume using last committed cursor
       const firstThread = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
         threadId: ThreadId.make("rt_thr_1"),
       }).pipe(Stream.runCollect);
@@ -769,740 +794,208 @@ describe("createRoutedCloudSession", () => {
         .map((item) => item.sequence);
       expect(firstThreadSeqs).toEqual([1, 2]);
 
-      const lastThreadCursor = firstThreadSeqs.at(-1)!;
       const resumedThread = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
         threadId: ThreadId.make("rt_thr_1"),
-        afterSequence: lastThreadCursor,
+        afterSequence: firstThreadSeqs.at(-1)!,
       }).pipe(Stream.runCollect);
       const resumedThreadSeqs = resumedThread
         .filter((item) => item.kind === "event")
         .map((item) => item.sequence);
-      expect(resumedThreadSeqs).toEqual([3]);
       expect([...firstThreadSeqs, ...resumedThreadSeqs]).toEqual([1, 2, 3]);
       expect(threadCursors).toEqual([undefined, 2]);
     }),
   );
 
-  it.effect("evicts revoked workspace state on the native path just like the adapter", () =>
-    Effect.gen(function* () {
-      const acmeProjectId = ProjectId.make("proj_acme");
-      const beaconProjectId = ProjectId.make("proj_beacon");
-      const acmeWorkspaceId = TrevizeWorkspaceId.make("ws_acme");
-      const beaconWorkspaceId = TrevizeWorkspaceId.make("ws_beacon");
-
-      const projectWorkspacesRef = yield* SubscriptionRef.make<
-        ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
-      >(
-        new Map([
-          [
-            acmeProjectId,
-            {
-              ref: makeCloudProjectRef({
-                environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-                workspaceId: acmeWorkspaceId,
-                projectId: acmeProjectId,
-              }),
-              workspaceId: acmeWorkspaceId,
-              workspaceSlug: "acme",
-              workspaceName: "Acme",
-              projectId: acmeProjectId,
-              projectName: "Acme Core",
-            },
-          ],
-          [
-            beaconProjectId,
-            {
-              ref: makeCloudProjectRef({
-                environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-                workspaceId: beaconWorkspaceId,
-                projectId: beaconProjectId,
-              }),
-              workspaceId: beaconWorkspaceId,
-              workspaceSlug: "beacon",
-              workspaceName: "Beacon",
-              projectId: beaconProjectId,
-              projectName: "Beacon Core",
-            },
-          ],
-        ]),
-      );
-
-      const revocationError = new EnvironmentAuthorizationError({
-        message: "workspace_access_revoked: Workspace membership removed.",
-        requiredScope: AuthOrchestrationReadScope,
-      });
-
-      const nativeSession = makeFakeRpcSession({
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-          Stream.fromIterable<OrchestrationV2ShellStreamItem>([
-            { kind: "project.removed", sequence: 4, projectId: beaconProjectId },
-            {
-              kind: "thread.removed",
-              sequence: 5,
-              location: "active",
-              threadId: ThreadId.make("rt_beacon_1"),
-            },
-          ]),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) =>
-          input.threadId === ThreadId.make("rt_beacon_1")
-            ? Stream.fail(revocationError)
-            : Stream.fromIterable<OrchestrationV2ThreadStreamItem>([{ kind: "synchronized" }]),
-        [WS_METHODS.serverRefreshProviders]: (input?: { readonly cwd?: string }) =>
-          input?.cwd === cloudProjectWorkspaceRoot(beaconProjectId)
-            ? Effect.fail(revocationError)
-            : Effect.succeed({ providers: [] }),
-      });
-
-      const routed = yield* createRoutedCloudSession({
-        nativeSession,
-        advertisement: makeStageDAdvertisement(),
-        projectWorkspacesRef,
-      });
-
-      // 1. Shell stream `project.removed` evicts Beacon from projectWorkspacesRef while keeping Acme.
-      const shellItems = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
-        Stream.runCollect,
-      );
-      expect(shellItems.map((item) => item.kind)).toEqual(["project.removed", "thread.removed"]);
-      const afterShell = yield* SubscriptionRef.get(projectWorkspacesRef);
-      expect(afterShell.has(beaconProjectId)).toBe(false);
-      expect(afterShell.has(acmeProjectId)).toBe(true);
-
-      // 2. Native thread stream revocation surfaces EnvironmentAuthorizationError recognized by isolation helpers.
-      const threadExit = yield* Effect.exit(
-        routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
-          threadId: ThreadId.make("rt_beacon_1"),
-        }).pipe(Stream.runCollect),
-      );
-      expect(Exit.isFailure(threadExit)).toBe(true);
-      if (Exit.isFailure(threadExit)) {
-        const failure = Cause.findErrorOption(threadExit.cause);
-        expect(Option.isSome(failure)).toBe(true);
-        if (Option.isSome(failure)) {
-          expect(failure.value._tag).toBe("EnvironmentAuthorizationError");
-          expect(isWorkspaceAccessRevokedError(failure.value)).toBe(true);
-          expect(isAccessRemovedErrorMessage(failure.value.message)).toBe(true);
-        }
-      }
-
-      // 3. Native provider refresh revocation also evicts projectWorkspacesRef if still present, while Acme keeps working.
-      yield* SubscriptionRef.update(projectWorkspacesRef, (current) =>
-        new Map(current).set(beaconProjectId, {
-          ref: makeCloudProjectRef({
-            environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-            workspaceId: beaconWorkspaceId,
-            projectId: beaconProjectId,
-          }),
-          workspaceId: beaconWorkspaceId,
-          workspaceSlug: "beacon",
-          workspaceName: "Beacon",
-          projectId: beaconProjectId,
-          projectName: "Beacon Core",
-        }),
-      );
-      const providerExit = yield* Effect.exit(
-        routed.client[WS_METHODS.serverRefreshProviders]({
-          cwd: cloudProjectWorkspaceRoot(beaconProjectId),
-        }),
-      );
-      expect(Exit.isFailure(providerExit)).toBe(true);
-      expect((yield* SubscriptionRef.get(projectWorkspacesRef)).has(beaconProjectId)).toBe(false);
-
-      const acmeProviders = yield* routed.client[WS_METHODS.serverRefreshProviders]({
-        cwd: cloudProjectWorkspaceRoot(acmeProjectId),
-      });
-      expect(acmeProviders.providers).toEqual([]);
-    }),
-  );
-});
-
-describe("adapter vs native parity on shared fixtures", () => {
   it.effect(
-    "produces matching shell snapshot, thread projection, history paging, provider refresh, and dispatch round-trip outputs",
+    "evicts revoked workspace state on the native path while preserving healthy workspaces",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const nowIso = IsoDateTime.make("2026-10-01T00:00:00.000Z");
-          const nowUtc = DateTime.makeUnsafe(Date.parse(nowIso));
-          const acmeProjectId = ProjectId.make("proj_acme");
-          const beaconProjectId = ProjectId.make("proj_beacon");
-          const threadId = ThreadId.make("rt_thr_1");
-          const commandId = CommandId.make("cmd_parity_1");
-          const messageId = MessageId.make("msg_parity_1");
+      Effect.gen(function* () {
+        const acmeProjectId = ProjectId.make("proj_acme");
+        const beaconProjectId = ProjectId.make("proj_beacon");
+        const acmeWorkspaceId = TrevizeWorkspaceId.make("ws_acme");
+        const beaconWorkspaceId = TrevizeWorkspaceId.make("ws_beacon");
 
-          const sharedProjectShells: ReadonlyArray<OrchestrationProjectShell> = [
-            {
-              id: acmeProjectId,
-              title: TrimmedNonEmptyString.make("App (Acme)"),
-              hasCustomTitle: true,
-              workspaceRoot: TrimmedNonEmptyString.make(cloudProjectWorkspaceRoot(acmeProjectId)),
-              repositoryIdentity: {
-                canonicalKey: TrimmedNonEmptyString.make("github.com/acme/web"),
-                locator: {
-                  source: "git-remote",
-                  remoteName: GitRefName.make("origin"),
-                  remoteUrl: TrimmedNonEmptyString.make("https://github.com/acme/web.git"),
-                },
-                webUrl: TrimmedNonEmptyString.make("https://github.com/acme/web"),
-                rootPath: TrimmedNonEmptyString.make(cloudProjectWorkspaceRoot(acmeProjectId)),
-                displayName: TrimmedNonEmptyString.make("acme/web"),
-                provider: SourceControlProviderKind.make("github"),
-                owner: TrimmedNonEmptyString.make("acme"),
-                name: TrimmedNonEmptyString.make("web"),
-              },
-              defaultModelSelection: null,
-              scripts: [],
-              archivedAt: null,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            },
-            {
-              id: beaconProjectId,
-              title: TrimmedNonEmptyString.make("App (Beacon)"),
-              hasCustomTitle: true,
-              workspaceRoot: TrimmedNonEmptyString.make(cloudProjectWorkspaceRoot(beaconProjectId)),
-              repositoryIdentity: null,
-              defaultModelSelection: null,
-              scripts: [],
-              archivedAt: null,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            },
-          ];
-
-          const sharedThreadShell: OrchestrationV2ThreadShell = {
-            createdBy: "user",
-            creationSource: "web",
-            id: threadId,
-            projectId: acmeProjectId,
-            title: "Shared parity thread",
-            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
-            },
-            runtimeMode: DEFAULT_RUNTIME_MODE,
-            interactionMode: "default",
-            branch: GitRefName.make("feat/parity"),
-            worktreePath: null,
-            lineage: {
-              parentThreadId: null,
-              relationshipToParent: null,
-              rootThreadId: threadId,
-            },
-            forkedFrom: null,
-            activeProviderThreadId: null,
-            latestRunId: null,
-            activeRunId: null,
-            status: "completed",
-            lastError: null,
-            pendingRuntimeRequest: null,
-            latestVisibleMessage: null,
-            latestUserMessageAt: null,
-            hasActionableProposedPlan: false,
-            pendingBackgroundTasks: [],
-            providerInstanceHistory: [ProviderInstanceId.make("claudeAgent")],
-            itemCount: 0,
-            visibleItemCount: 0,
-            createdAt: nowUtc,
-            updatedAt: nowUtc,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            unsettledAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            pinnedAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          };
-
-          const sharedProjection: OrchestrationV2ThreadProjection = {
-            thread: {
-              createdBy: "user",
-              creationSource: "web",
-              id: threadId,
-              projectId: acmeProjectId,
-              title: "Shared parity thread",
-              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("claudeAgent"),
-                model: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
-              },
-              runtimeMode: DEFAULT_RUNTIME_MODE,
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              lineage: {
-                parentThreadId: null,
-                relationshipToParent: null,
-                rootThreadId: threadId,
-              },
-              forkedFrom: null,
-              activeProviderThreadId: null,
-              createdAt: nowUtc,
-              updatedAt: nowUtc,
-              archivedAt: null,
-              settledOverride: null,
-              settledAt: null,
-              deletedAt: null,
-              lastVisitedAt: null,
-            },
-            runs: [],
-            attempts: [],
-            nodes: [],
-            subagents: [],
-            providerSessions: [],
-            providerThreads: [],
-            providerTurns: [],
-            runtimeRequests: [],
-            messages: [],
-            plans: [],
-            turnItems: [],
-            checkpointScopes: [],
-            checkpoints: [],
-            contextHandoffs: [],
-            contextTransfers: [],
-            visibleTurnItems: [],
-            updatedAt: nowUtc,
-          };
-
-          const acmeProvider: ServerProvider = {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            driver: ProviderDriverKind.make("claudeAgent"),
-            displayName: TrimmedNonEmptyString.make("Claude"),
-            enabled: true,
-            installed: true,
-            version: null,
-            status: "ready",
-            auth: { status: "authenticated", workspaceId: TrimmedNonEmptyString.make("ws_acme") },
-            checkedAt: nowIso,
-            availability: "available",
-            models: [
+        const projectWorkspacesRef = yield* SubscriptionRef.make<
+          ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
+        >(
+          new Map([
+            [
+              acmeProjectId,
               {
-                slug: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
-                name: TrimmedNonEmptyString.make("Claude Sonnet 4.6"),
-                isCustom: false,
-                isDefault: true,
-                capabilities: null,
+                ref: makeCloudProjectRef({
+                  environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+                  workspaceId: acmeWorkspaceId,
+                  projectId: acmeProjectId,
+                }),
+                workspaceId: acmeWorkspaceId,
+                workspaceSlug: "acme",
+                workspaceName: "Acme",
+                projectId: acmeProjectId,
+                projectName: "Acme Core",
               },
             ],
-            slashCommands: [],
-            skills: [],
-            workspaceSnapshots: [
+            [
+              beaconProjectId,
               {
-                cwd: TrimmedNonEmptyString.make(cloudProjectWorkspaceRoot(acmeProjectId)),
-                checkedAt: nowIso,
-                slashCommands: [],
-                skills: [],
-                models: [
-                  {
-                    slug: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
-                    name: TrimmedNonEmptyString.make("Claude Sonnet 4.6"),
-                    isCustom: false,
-                    isDefault: true,
-                    capabilities: null,
-                  },
-                ],
+                ref: makeCloudProjectRef({
+                  environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+                  workspaceId: beaconWorkspaceId,
+                  projectId: beaconProjectId,
+                }),
+                workspaceId: beaconWorkspaceId,
+                workspaceSlug: "beacon",
+                workspaceName: "Beacon",
+                projectId: beaconProjectId,
+                projectName: "Beacon Core",
               },
             ],
-          };
+          ]),
+        );
 
-          const beaconProvider: ServerProvider = {
-            instanceId: ProviderInstanceId.make("codex"),
-            driver: ProviderDriverKind.make("codex"),
-            displayName: TrimmedNonEmptyString.make("Codex"),
-            enabled: true,
-            installed: true,
-            version: null,
-            status: "ready",
-            auth: { status: "authenticated", workspaceId: TrimmedNonEmptyString.make("ws_beacon") },
-            checkedAt: nowIso,
-            availability: "available",
-            models: [
+        const revocationError = new EnvironmentAuthorizationError({
+          message: "workspace_access_revoked: Workspace membership removed.",
+          requiredScope: AuthOrchestrationReadScope,
+        });
+
+        const nativeSession = makeFakeRpcSession({
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
+            Stream.fromIterable<OrchestrationV2ShellStreamItem>([
+              { kind: "project.removed", sequence: 4, projectId: beaconProjectId },
               {
-                slug: TrimmedNonEmptyString.make(DEFAULT_MODEL),
-                name: TrimmedNonEmptyString.make(DEFAULT_MODEL),
-                isCustom: false,
-                isDefault: true,
-                capabilities: null,
+                kind: "thread.removed",
+                sequence: 5,
+                location: "active",
+                threadId: ThreadId.make("rt_beacon_1"),
               },
-            ],
-            slashCommands: [],
-            skills: [],
-            workspaceSnapshots: [
-              {
-                cwd: TrimmedNonEmptyString.make(cloudProjectWorkspaceRoot(beaconProjectId)),
-                checkedAt: nowIso,
-                slashCommands: [],
-                skills: [],
-                models: [
-                  {
-                    slug: TrimmedNonEmptyString.make(DEFAULT_MODEL),
-                    name: TrimmedNonEmptyString.make(DEFAULT_MODEL),
-                    isCustom: false,
-                    isDefault: true,
-                    capabilities: null,
-                  },
-                ],
-              },
-            ],
-          };
+            ]),
+          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) =>
+            input.threadId === ThreadId.make("rt_beacon_1")
+              ? Stream.fail(revocationError)
+              : Stream.fromIterable<OrchestrationV2ThreadStreamItem>([{ kind: "synchronized" }]),
+          [WS_METHODS.serverRefreshProviders]: (input?: { readonly cwd?: string }) =>
+            input?.cwd === cloudProjectWorkspaceRoot(beaconProjectId)
+              ? Effect.fail(revocationError)
+              : Effect.succeed({ providers: [] }),
+        });
 
-          // 1. Adapter fake HTTP transport serving the shared fixture
-          const adapterDispatchedPrompts: Array<string> = [];
-          const adapterHttp = layerRemoteHttpClient((input, init = {}) => {
-            const url = String(input);
-            if (url.endsWith("/api/v1/workspaces")) {
-              return Promise.resolve(
-                Response.json({
-                  items: [
-                    { id: "ws_acme", name: "Acme", slug: "acme" },
-                    { id: "ws_beacon", name: "Beacon", slug: "beacon" },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/api/v1/projects?workspaceId=ws_acme")) {
-              return Promise.resolve(
-                Response.json({
-                  projects: [
-                    {
-                      id: acmeProjectId,
-                      workspaceId: "ws_acme",
-                      name: "App",
-                      repositories: [{ repositoryId: "10", folder: null }],
-                      createdAt: nowIso,
-                      updatedAt: nowIso,
-                    },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/api/v1/projects?workspaceId=ws_beacon")) {
-              return Promise.resolve(
-                Response.json({
-                  projects: [
-                    {
-                      id: beaconProjectId,
-                      workspaceId: "ws_beacon",
-                      name: "App",
-                      repositories: [],
-                      createdAt: nowIso,
-                      updatedAt: nowIso,
-                    },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/workspaces/ws_acme/repositories")) {
-              return Promise.resolve(
-                Response.json({
-                  items: [{ id: 10, name: "web", fullName: "acme/web", private: true }],
-                }),
-              );
-            }
-            if (url.includes("/workspaces/ws_beacon/repositories")) {
-              return Promise.resolve(Response.json({ items: [] }));
-            }
-            if (url.includes("/workspaces/ws_acme/cloud-providers")) {
-              return Promise.resolve(
-                Response.json({
-                  providers: [
-                    {
-                      providerInstanceId: "claudeAgent",
-                      driver: "claudeAgent",
-                      displayName: "Claude",
-                      available: true,
-                      reason: null,
-                      defaultModel: "claude-sonnet-4-6",
-                      models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
-                    },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/workspaces/ws_beacon/cloud-providers")) {
-              return Promise.resolve(
-                Response.json({
-                  providers: [
-                    {
-                      providerInstanceId: "codex",
-                      driver: "codex",
-                      displayName: "Codex",
-                      available: true,
-                      reason: null,
-                      defaultModel: DEFAULT_MODEL,
-                      models: [{ id: DEFAULT_MODEL, displayName: DEFAULT_MODEL }],
-                    },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/api/v1/threads") && url.includes("workspaceId=ws_acme")) {
-              return Promise.resolve(
-                Response.json({
-                  threads: [
-                    {
-                      id: "tvz_thr_1",
-                      runtimeThreadId: threadId,
-                      environmentId: "env_acme",
-                      workspaceId: "ws_acme",
-                      projectId: acmeProjectId,
-                      title: "Shared parity thread",
-                      sourceKind: "manual",
-                      branch: "feat/parity",
-                      status: "completed",
-                      createdAt: nowIso,
-                      updatedAt: nowIso,
-                    },
-                  ],
-                }),
-              );
-            }
-            if (url.includes("/api/v1/threads") && url.includes("workspaceId=ws_beacon")) {
-              return Promise.resolve(Response.json({ threads: [] }));
-            }
-            if (url.endsWith("/api/v1/threads/tvz_thr_1/messages") && init.method === "POST") {
-              const raw =
-                init.body instanceof Uint8Array
-                  ? new TextDecoder().decode(init.body)
-                  : typeof init.body === "string"
-                    ? init.body
-                    : "";
-              const parsed = JSON.parse(raw) as { prompt?: string };
-              adapterDispatchedPrompts.push(parsed.prompt ?? "");
-              return Promise.resolve(
-                Response.json({
-                  threadId: "tvz_thr_1",
-                  messageId,
-                  commandId,
-                }),
-              );
-            }
-            return Promise.resolve(Response.json({}, { status: 404 }));
-          });
+        const routed = yield* createRoutedCloudSession({
+          nativeSession,
+          advertisement: makeStageDAdvertisement(),
+          projectWorkspacesRef,
+        });
 
-          const adapterConfig: TrevizeApiConfig = {
-            baseUrl: TREVIZE_API_URL,
-            apiKey: TREVIZE_API_KEY,
-          };
-          const adapterSession = yield* makeTrevizeCloudSession({ config: adapterConfig }).pipe(
-            Effect.provide(adapterHttp),
-          );
+        const shellItems = yield* routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell](
+          {},
+        ).pipe(Stream.runCollect);
+        expect(shellItems.map((item) => item.kind)).toEqual(["project.removed", "thread.removed"]);
+        const afterShell = yield* SubscriptionRef.get(projectWorkspacesRef);
+        expect(afterShell.has(beaconProjectId)).toBe(false);
+        expect(afterShell.has(acmeProjectId)).toBe(true);
 
-          // 2. Native fake RPC + HTTP transport serving the same shared fixture
-          const nativeDispatchedPrompts: Array<string> = [];
-          const nativeRawSession = makeFakeRpcSession({
-            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-              Stream.fromIterable<OrchestrationV2ShellStreamItem>([
-                {
-                  kind: "snapshot",
-                  snapshot: {
-                    schemaVersion: 1,
-                    snapshotSequence: 1,
-                    projects: sharedProjectShells,
-                    threads: [sharedThreadShell],
-                    archivedThreads: [],
-                  },
-                },
-                { kind: "synchronized", throughSequence: 1 },
-              ]),
-            [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: () =>
-              Effect.succeed(sharedProjection),
-            [WS_METHODS.serverRefreshProviders]: (input?: { readonly cwd?: string }) => {
-              if (input?.cwd === cloudProjectWorkspaceRoot(acmeProjectId)) {
-                return Effect.succeed({ providers: [acmeProvider] });
-              }
-              if (input?.cwd === cloudProjectWorkspaceRoot(beaconProjectId)) {
-                return Effect.succeed({ providers: [beaconProvider] });
-              }
-              return Effect.succeed({ providers: [] });
-            },
-            [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (cmd: {
-              readonly type: string;
-              readonly text?: string;
-            }) =>
-              Effect.sync(() => {
-                if (cmd.type === "message.dispatch" && cmd.text !== undefined) {
-                  nativeDispatchedPrompts.push(cmd.text);
-                }
-                return { sequence: 1 };
-              }),
-          });
-
-          const nativeSession = yield* createRoutedCloudSession({
-            nativeSession: nativeRawSession,
-            advertisement: makeStageDAdvertisement(),
-          });
-
-          // Parity 1: Shell snapshot (projects, workspaceRoots, repo identities, threads)
-          const [adapterShellItem] = yield* adapterSession.client[
-            ORCHESTRATION_V2_WS_METHODS.subscribeShell
-          ]({}).pipe(Stream.take(1), Stream.runCollect);
-          const [nativeShellItem] = yield* nativeSession.client[
-            ORCHESTRATION_V2_WS_METHODS.subscribeShell
-          ]({}).pipe(Stream.take(1), Stream.runCollect);
-
-          expect(adapterShellItem?.kind).toBe("snapshot");
-          expect(nativeShellItem?.kind).toBe("snapshot");
-          if (adapterShellItem?.kind === "snapshot" && nativeShellItem?.kind === "snapshot") {
-            expect(nativeShellItem.snapshot.projects).toEqual(adapterShellItem.snapshot.projects);
-            expect(
-              nativeShellItem.snapshot.threads.map((t) => ({
-                id: t.id,
-                projectId: t.projectId,
-                title: t.title,
-                branch: t.branch,
-                status: t.status,
-                providerInstanceId: t.providerInstanceId,
-                modelSelection: t.modelSelection,
-              })),
-            ).toEqual(
-              adapterShellItem.snapshot.threads.map((t) => ({
-                id: t.id,
-                projectId: t.projectId,
-                title: t.title,
-                branch: t.branch,
-                status: t.status,
-                providerInstanceId: t.providerInstanceId,
-                modelSelection: t.modelSelection,
-              })),
-            );
+        const threadExit = yield* Effect.exit(
+          routed.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+            threadId: ThreadId.make("rt_beacon_1"),
+          }).pipe(Stream.runCollect),
+        );
+        expect(Exit.isFailure(threadExit)).toBe(true);
+        if (Exit.isFailure(threadExit)) {
+          const failure = Cause.findErrorOption(threadExit.cause);
+          expect(Option.isSome(failure)).toBe(true);
+          if (Option.isSome(failure)) {
+            expect(failure.value._tag).toBe("EnvironmentAuthorizationError");
+            expect(isWorkspaceAccessRevokedError(failure.value)).toBe(true);
+            expect(isAccessRemovedErrorMessage(failure.value.message)).toBe(true);
           }
+        }
 
-          // Parity 2: Thread projection
-          const adapterProj = yield* adapterSession.client[
-            ORCHESTRATION_V2_WS_METHODS.getThreadProjection
-          ]({ threadId });
-          const nativeProj = yield* nativeSession.client[
-            ORCHESTRATION_V2_WS_METHODS.getThreadProjection
-          ]({ threadId });
-          expect({
-            id: nativeProj.thread.id,
-            projectId: nativeProj.thread.projectId,
-            title: nativeProj.thread.title,
-            modelSelection: nativeProj.thread.modelSelection,
-          }).toEqual({
-            id: adapterProj.thread.id,
-            projectId: adapterProj.thread.projectId,
-            title: adapterProj.thread.title,
-            modelSelection: adapterProj.thread.modelSelection,
-          });
+        yield* SubscriptionRef.update(projectWorkspacesRef, (current) =>
+          new Map(current).set(beaconProjectId, {
+            ref: makeCloudProjectRef({
+              environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+              workspaceId: beaconWorkspaceId,
+              projectId: beaconProjectId,
+            }),
+            workspaceId: beaconWorkspaceId,
+            workspaceSlug: "beacon",
+            workspaceName: "Beacon",
+            projectId: beaconProjectId,
+            projectName: "Beacon Core",
+          }),
+        );
+        const providerExit = yield* Effect.exit(
+          routed.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot(beaconProjectId),
+          }),
+        );
+        expect(Exit.isFailure(providerExit)).toBe(true);
+        expect((yield* SubscriptionRef.get(projectWorkspacesRef)).has(beaconProjectId)).toBe(false);
 
-          // Parity 3: History paging over native HTTP endpoint
-          const historyUrls: Array<string> = [];
-          const nativeHistoryHttp = layerRemoteHttpClient((input) => {
-            const url = String(input);
-            historyUrls.push(url);
-            if (url.includes(`/api/orchestration/threads/${threadId}/history`)) {
-              return Promise.resolve(
-                Response.json({
-                  snapshotSequence: 5,
-                  items: [],
-                  messages: [
-                    {
-                      createdBy: "user",
-                      creationSource: "web",
-                      id: "msg_hist_1",
-                      threadId,
-                      runId: null,
-                      nodeId: null,
-                      role: "user",
-                      text: "Earlier message from history",
-                      attachments: [],
-                      streaming: false,
-                      createdAt: nowIso,
-                      updatedAt: nowIso,
-                    },
-                  ],
-                  nextCursor: null,
-                  hasMoreHistory: false,
-                }),
-              );
-            }
-            return Promise.resolve(Response.json({}, { status: 404 }));
-          });
-          const nativePrepared: PreparedConnection = {
-            environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-            label: TREVIZE_CLOUD_LABEL,
-            httpBaseUrl: CLOUD_SERVER_URL,
-            socketUrl: "wss://cloud-server.trevize.example.test/ws",
-            httpAuthorization: { _tag: "Bearer", token: "native_access_token" },
-            target: makeCloudEntry().target,
-            descriptor: makeDescriptor(),
-          };
-          const historyPage = yield* fetchEnvironmentThreadHistoryPage({
-            prepared: nativePrepared,
-            threadId,
-            cursor: "cursor-page-1",
-            signer: Option.none(),
-          }).pipe(Effect.provide(nativeHistoryHttp));
-          expect(historyPage.snapshotSequence).toBe(5);
-          expect(historyPage.messages).toHaveLength(1);
-          expect(historyPage.messages?.[0]?.text).toBe("Earlier message from history");
-          expect(historyPage.hasMoreHistory).toBe(false);
-          expect(historyUrls[0]).toContain(
-            `${CLOUD_SERVER_URL}/api/orchestration/threads/${threadId}/history`,
+        const acmeProviders = yield* routed.client[WS_METHODS.serverRefreshProviders]({
+          cwd: cloudProjectWorkspaceRoot(acmeProjectId),
+        });
+        expect(acmeProviders.providers).toEqual([]);
+      }),
+  );
+
+  it.effect("reads thread history pages directly from the native HTTP endpoint", () =>
+    Effect.gen(function* () {
+      const nowIso = IsoDateTime.make("2026-10-01T00:00:00.000Z");
+      const threadId = ThreadId.make("rt_thr_1");
+      const historyUrls: Array<string> = [];
+      const nativeHistoryHttp = layerRemoteHttpClient((input) => {
+        const url = String(input);
+        historyUrls.push(url);
+        if (url.includes(`/api/orchestration/threads/${threadId}/history`)) {
+          return Promise.resolve(
+            Response.json({
+              snapshotSequence: 5,
+              items: [],
+              messages: [
+                {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: "msg_hist_1",
+                  threadId,
+                  runId: null,
+                  nodeId: null,
+                  role: "user",
+                  text: "Earlier message from history",
+                  attachments: [],
+                  streaming: false,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                },
+              ],
+              nextCursor: null,
+              hasMoreHistory: false,
+            }),
           );
-
-          // Parity 4: Per-project provider refresh (isolated per workspace) + empty connection-wide
-          const adapterAcmeProviders = yield* adapterSession.client[
-            WS_METHODS.serverRefreshProviders
-          ]({ cwd: cloudProjectWorkspaceRoot(acmeProjectId) });
-          const nativeAcmeProviders = yield* nativeSession.client[
-            WS_METHODS.serverRefreshProviders
-          ]({ cwd: cloudProjectWorkspaceRoot(acmeProjectId) });
-          expect(nativeAcmeProviders.providers.map((p) => p.instanceId)).toEqual(
-            adapterAcmeProviders.providers.map((p) => p.instanceId),
-          );
-          expect(nativeAcmeProviders.providers.map((p) => p.models.map((m) => m.slug))).toEqual(
-            adapterAcmeProviders.providers.map((p) => p.models.map((m) => m.slug)),
-          );
-
-          const adapterBeaconProviders = yield* adapterSession.client[
-            WS_METHODS.serverRefreshProviders
-          ]({ cwd: cloudProjectWorkspaceRoot(beaconProjectId) });
-          const nativeBeaconProviders = yield* nativeSession.client[
-            WS_METHODS.serverRefreshProviders
-          ]({ cwd: cloudProjectWorkspaceRoot(beaconProjectId) });
-          expect(nativeBeaconProviders.providers.map((p) => p.instanceId)).toEqual(
-            adapterBeaconProviders.providers.map((p) => p.instanceId),
-          );
-          expect(
-            (yield* adapterSession.client[WS_METHODS.serverRefreshProviders]({})).providers,
-          ).toEqual([]);
-          expect(
-            (yield* nativeSession.client[WS_METHODS.serverRefreshProviders]({})).providers,
-          ).toEqual([]);
-
-          // Parity 5: Dispatch round-trip
-          const dispatchInput = {
-            type: "message.dispatch" as const,
-            createdBy: "user" as const,
-            creationSource: "web" as const,
-            commandId,
-            threadId,
-            messageId,
-            text: "Ship native routing",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" as const },
-            runtimeMode: DEFAULT_RUNTIME_MODE,
-            interactionMode: "default" as const,
-            createdAt: nowIso,
-          };
-          const adapterDispatch =
-            yield* adapterSession.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
-              dispatchInput,
-            );
-          const nativeDispatch =
-            yield* nativeSession.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](dispatchInput);
-          expect(adapterDispatch.sequence).toBeGreaterThan(0);
-          expect(nativeDispatch.sequence).toBeGreaterThan(0);
-          expect(adapterDispatchedPrompts).toEqual(["Ship native routing"]);
-          expect(nativeDispatchedPrompts).toEqual(["Ship native routing"]);
-        }),
-      ),
+        }
+        return Promise.resolve(Response.json({}, { status: 404 }));
+      });
+      const nativePrepared: PreparedConnection = {
+        environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+        label: TREVIZE_CLOUD_LABEL,
+        httpBaseUrl: CLOUD_SERVER_URL,
+        socketUrl: "wss://cloud-server.trevize.example.test/ws",
+        httpAuthorization: { _tag: "Bearer", token: "native_access_token" },
+        target: makeCloudEntry().target,
+        descriptor: makeDescriptor(),
+      };
+      const historyPage = yield* fetchEnvironmentThreadHistoryPage({
+        prepared: nativePrepared,
+        threadId,
+        cursor: "cursor-page-1",
+        signer: Option.none(),
+      }).pipe(Effect.provide(nativeHistoryHttp));
+      expect(historyPage.snapshotSequence).toBe(5);
+      expect(historyPage.messages).toHaveLength(1);
+      expect(historyPage.messages?.[0]?.text).toBe("Earlier message from history");
+      expect(historyPage.hasMoreHistory).toBe(false);
+      expect(historyUrls[0]).toContain(
+        `${CLOUD_SERVER_URL}/api/orchestration/threads/${threadId}/history`,
+      );
+    }),
   );
 });
 
@@ -1609,6 +1102,7 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
 
           const driver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
             getCloudServerUrl: () => CLOUD_SERVER_URL,
+            getAdapterOverrides: () => ["pullRequests"],
           }).pipe(
             Effect.provide(http),
             Effect.provideService(
@@ -1623,13 +1117,13 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
           expect(baseConnectEntries).toHaveLength(1);
           expect(lease.prepared.httpBaseUrl).toBe(CLOUD_SERVER_URL);
           expect(lease.prepared.target).toEqual(entry.target);
-          expect(lease.prepared.descriptor).toEqual(descriptor);
+          expect(lease.prepared.descriptor?.capabilities.pullRequests).toBe(false);
+          expect(lease.prepared.descriptor?.capabilities.threadStop).toBe(true);
           expect(lease.prepared.httpAuthorization).toEqual({
             _tag: "Bearer",
             token: "tvz_native_exchanged_token",
           });
 
-          // Verify standard RFC 8693 token exchange reused the existing Trevize key.
           expect(oauthPayloads).toHaveLength(1);
           const exchangedParams = new URLSearchParams(oauthPayloads[0]);
           expect(exchangedParams.get("grant_type")).toBe(AuthTokenExchangeGrantType);
@@ -1637,7 +1131,6 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
           expect(exchangedParams.get("subject_token_type")).toBe(AuthAccessTokenType);
           expect(exchangedParams.get("requested_token_type")).toBe(AuthAccessTokenType);
 
-          // Native checkHost delegates to base.checkHost.
           expect(yield* driver.checkHost(lease.prepared)).toBe("answered");
           expect(baseCheckHostCalls).toBe(1);
 
@@ -1653,7 +1146,7 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
   );
 
   it.effect(
-    "falls back to adapter when cloud server descriptor is unreachable or overridden with 'all'",
+    "returns explicit configuration/transient errors when cloudServerUrl is missing or unreachable",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1665,29 +1158,53 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
             ),
           );
 
-          let baseConnectCalls = 0;
+          let nonCloudConnectCalls = 0;
           const baseDriver = ConnectionDriver.ConnectionDriver.of({
-            connect: () =>
+            connect: (entry) =>
               Effect.sync(() => {
-                baseConnectCalls += 1;
-                throw new Error("should not connect natively");
+                nonCloudConnectCalls += 1;
+                const prepared: PreparedConnection = {
+                  environmentId: entry.target.environmentId,
+                  label: entry.target.label,
+                  httpBaseUrl: "https://other.example.test",
+                  socketUrl: "wss://other.example.test/ws",
+                  httpAuthorization: { _tag: "Bearer", token: "other" },
+                  target: entry.target,
+                };
+                return { prepared, session: makeFakeRpcSession({}), refusedRouteIds: [] };
               }),
             preflight: () => Effect.succeed("ready" as const),
             checkHost: () => Effect.succeed("answered" as const),
           });
 
-          const http = layerRemoteHttpClient((input) => {
-            const url = String(input);
-            if (url === `${CLOUD_SERVER_URL}/.well-known/t3/environment`) {
-              return Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
-            }
-            if (url.endsWith("/api/v1/workspaces")) {
-              return Promise.resolve(Response.json({ items: [] }));
-            }
-            return Promise.resolve(Response.json({}, { status: 404 }));
-          });
+          const http = layerRemoteHttpClient(() =>
+            Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 })),
+          );
 
-          // 1. Unreachable descriptor -> adapter fallback
+          // 1. Missing cloudServerUrl -> ConnectionBlockedError(configuration)
+          const missingUrlDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
+            getCloudServerUrl: () => null,
+          }).pipe(
+            Effect.provide(http),
+            Effect.provideService(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              credentialStore,
+            ),
+          );
+          const missingExit = yield* Effect.exit(
+            missingUrlDriver.connect(makeCloudEntry(), () => Effect.void),
+          );
+          expect(Exit.isFailure(missingExit)).toBe(true);
+          if (Exit.isFailure(missingExit)) {
+            const err = Cause.findErrorOption(missingExit.cause);
+            expect(Option.isSome(err)).toBe(true);
+            if (Option.isSome(err)) {
+              expect(err.value._tag).toBe("ConnectionBlockedError");
+              expect(err.value.reason).toBe("configuration");
+            }
+          }
+
+          // 2. Unreachable descriptor -> ConnectionTransientError
           const unreachableDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
             getCloudServerUrl: () => CLOUD_SERVER_URL,
           }).pipe(
@@ -1697,94 +1214,32 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
               credentialStore,
             ),
           );
-          const fallbackLease = yield* unreachableDriver.connect(
-            makeCloudEntry(),
-            () => Effect.void,
+          const unreachableExit = yield* Effect.exit(
+            unreachableDriver.connect(makeCloudEntry(), () => Effect.void),
           );
-          expect(fallbackLease.prepared.descriptor).toBeUndefined();
-          expect(fallbackLease.prepared.httpBaseUrl).toBe(TREVIZE_API_URL);
-          expect(baseConnectCalls).toBe(0);
+          expect(Exit.isFailure(unreachableExit)).toBe(true);
+          if (Exit.isFailure(unreachableExit)) {
+            const err = Cause.findErrorOption(unreachableExit.cause);
+            expect(Option.isSome(err)).toBe(true);
+            if (Option.isSome(err)) {
+              expect(err.value._tag).toBe("ConnectionTransientError");
+            }
+          }
 
-          // 2. Override "all" -> adapter fallback even when descriptor is reachable
-          const reachableHttp = layerRemoteHttpClient((input) => {
-            const url = String(input);
-            if (url === `${CLOUD_SERVER_URL}/.well-known/t3/environment`) {
-              return Promise.resolve(Response.json(makeDescriptor()));
-            }
-            if (url.endsWith("/api/v1/workspaces")) {
-              return Promise.resolve(Response.json({ items: [] }));
-            }
-            return Promise.resolve(Response.json({}, { status: 404 }));
-          });
-          const overrideDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
-            getCloudServerUrl: () => CLOUD_SERVER_URL,
-            getAdapterOverrides: () => ["all"],
-          }).pipe(
-            Effect.provide(reachableHttp),
-            Effect.provideService(
-              ConnectionCredentialStore.ConnectionCredentialStore,
-              credentialStore,
-            ),
-          );
-          const overrideLease = yield* overrideDriver.connect(makeCloudEntry(), () => Effect.void);
-          expect(overrideLease.prepared.descriptor).toBeUndefined();
-          expect(baseConnectCalls).toBe(0);
+          // 3. Non-cloud environments pass straight through to baseDriver.
+          const otherEntry: ConnectionCatalogEntry = {
+            target: new BearerConnectionTarget({
+              environmentId: EnvironmentId.make("env_other"),
+              label: "Other Remote",
+              connectionId: "other:conn",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          };
+          yield* unreachableDriver.connect(otherEntry, () => Effect.void);
+          expect(nonCloudConnectCalls).toBe(1);
         }),
       ),
-  );
-
-  it.effect(
-    "uses native HTTP snapshot loaders only when connected natively and not overridden",
-    () =>
-      Effect.gen(function* () {
-        let shellBaseCalls = 0;
-        let threadBaseCalls = 0;
-        const baseShell = ShellSnapshotLoader.ShellSnapshotLoader.of({
-          load: () =>
-            Effect.sync(() => {
-              shellBaseCalls += 1;
-              return Option.none();
-            }),
-        });
-        const baseThread = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-          load: () =>
-            Effect.sync(() => {
-              threadBaseCalls += 1;
-              return { _tag: "unavailable" as const };
-            }),
-        });
-
-        const nativePrepared: PreparedConnection = {
-          environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
-          label: TREVIZE_CLOUD_LABEL,
-          httpBaseUrl: CLOUD_SERVER_URL,
-          socketUrl: "wss://cloud-server.trevize.example.test/ws",
-          httpAuthorization: { _tag: "Bearer", token: "native" },
-          target: makeCloudEntry().target,
-          descriptor: makeDescriptor(),
-        };
-        const { descriptor: _unusedDescriptor, ...adapterPrepared } = nativePrepared;
-
-        const defaultShell = decorateShellSnapshotLoaderForTrevizeCloud(baseShell);
-        const defaultThread = decorateBoundedThreadSnapshotLoaderForTrevizeCloud(baseThread);
-        yield* defaultShell.load(nativePrepared);
-        yield* defaultShell.load(adapterPrepared);
-        yield* defaultThread.load(nativePrepared, ThreadId.make("rt_thr_1"));
-        yield* defaultThread.load(adapterPrepared, ThreadId.make("rt_thr_1"));
-        expect(shellBaseCalls).toBe(1);
-        expect(threadBaseCalls).toBe(1);
-
-        const overriddenShell = decorateShellSnapshotLoaderForTrevizeCloud(baseShell, {
-          getAdapterOverrides: () => ["orchestrationReads"],
-        });
-        const overriddenThread = decorateBoundedThreadSnapshotLoaderForTrevizeCloud(baseThread, {
-          getAdapterOverrides: () => ["orchestrationReads"],
-        });
-        yield* overriddenShell.load(nativePrepared);
-        yield* overriddenThread.load(nativePrepared, ThreadId.make("rt_thr_1"));
-        expect(shellBaseCalls).toBe(1);
-        expect(threadBaseCalls).toBe(1);
-      }),
   );
 
   it.effect("registers trevize-cloud only when signed in (public builds need no account)", () =>

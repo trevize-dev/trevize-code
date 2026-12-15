@@ -1,6 +1,10 @@
 import { Connection } from "@t3tools/client-runtime/connection";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import {
+  BoundedThreadSnapshotLoader,
+  ThreadHistoryController,
+} from "@t3tools/client-runtime/state/threads";
 import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
@@ -20,9 +24,8 @@ const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.prov
 
 const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
-  // Trevize: the virtual `trevize-cloud` environment streams state from its session, not HTTP snapshots.
-  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
-  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
+  BoundedThreadSnapshotLoader.layer,
+  ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
 );
 
