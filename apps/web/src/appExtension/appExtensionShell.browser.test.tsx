@@ -7,11 +7,14 @@ import {
   RouterProvider,
   useLocation,
 } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { requestConfirmDialog, resetConfirmDialogForTests } from "../confirmDialog";
 import { appExtension as testFixtureExtension } from "../../test/fixtures/testAppExtension";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { appExtension as publicDefaultExtension } from "./defaultExtension";
 import {
   AppExtensionShellSwitch,
@@ -26,8 +29,28 @@ import {
 } from "./modeLocation";
 import type { AppExtension } from "./types";
 
-function createShellTestRouter(extension: AppExtension, initialPath: string) {
+interface HostLifecycleCounts {
+  mounts: number;
+  unmounts: number;
+}
+
+function createShellTestRouter(
+  extension: AppExtension,
+  initialPath: string,
+  hostCounts?: HostLifecycleCounts,
+) {
   const memory = createModeLocationMemory();
+
+  function AppWideHostProbe() {
+    useEffect(() => {
+      if (!hostCounts) return;
+      hostCounts.mounts += 1;
+      return () => {
+        hostCounts.unmounts += 1;
+      };
+    }, []);
+    return <div data-testid="app-wide-host-probe" />;
+  }
 
   function CodeShellFixture() {
     const host = useAppHost();
@@ -54,6 +77,8 @@ function createShellTestRouter(extension: AppExtension, initialPath: string) {
         primaryEnvironmentAuthenticated={true}
         memory={memory}
       >
+        <AppWideHostProbe />
+        <ConfirmDialogHost />
         <AppExtensionShellSwitch
           extension={extension}
           pathname={pathname}
@@ -209,6 +234,57 @@ describe("AppExtension shell selection and mode switching", () => {
       await expect
         .element(screen.getByTestId("code-project-view"))
         .toHaveTextContent("/projects/env-fixture%3Aproject-fixture");
+    } finally {
+      stopTracking();
+    }
+  });
+
+  it("keeps app-wide hosts mounted without remounting across Code -> /workspace/acme -> Code transitions", async () => {
+    resetConfirmDialogForTests();
+    const hostCounts: HostLifecycleCounts = { mounts: 0, unmounts: 0 };
+    const { router, stopTracking } = createShellTestRouter(
+      testFixtureExtension,
+      "/env-1/thread-42",
+      hostCounts,
+    );
+    try {
+      await router.load();
+      // Router is supplied directly by RouterProvider below.
+      await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+      await expect.element(screen.getByTestId("code-shell-fixture")).toBeVisible();
+      await expect.element(screen.getByTestId("app-wide-host-probe")).toBeInTheDocument();
+      expect(hostCounts).toEqual({ mounts: 1, unmounts: 0 });
+
+      // An in-flight confirmation stays alive if ConfirmDialogHost does not unmount on mode switch.
+      let pendingConfirmation: Promise<boolean> | undefined;
+      await act(() => {
+        pendingConfirmation = requestConfirmDialog("Approve remote action?", {
+          initialFocus: "confirm",
+        });
+      });
+      expect(pendingConfirmation).toBeDefined();
+      await expect.element(page.getByText("Approve remote action?")).toBeVisible();
+
+      await router.navigate({ href: `${WORKSPACE_ROUTE_PREFIX}/acme` });
+      await expect.element(screen.getByTestId("test-extension-shell")).toBeVisible();
+      await expect.element(screen.getByTestId("code-shell-fixture")).not.toBeInTheDocument();
+      await expect.element(page.getByText("Approve remote action?")).toBeVisible();
+      expect(hostCounts).toEqual({ mounts: 1, unmounts: 0 });
+
+      await expect
+        .element(page.getByRole("button", { name: "Confirm", exact: true }))
+        .toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect(pendingConfirmation).resolves.toBe(true);
+      await expect.element(page.getByText("Approve remote action?")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId("test-extension-switch-to-code"));
+      await expect.element(screen.getByTestId("code-shell-fixture")).toBeVisible();
+      await expect
+        .element(screen.getByTestId("code-thread-view"))
+        .toHaveTextContent("/env-1/thread-42");
+      expect(hostCounts).toEqual({ mounts: 1, unmounts: 0 });
     } finally {
       stopTracking();
     }

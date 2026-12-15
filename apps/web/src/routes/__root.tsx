@@ -198,9 +198,13 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
-  // Desktop lifecycle coordinators stay mounted across Code and extension shells.
-  const desktopLifecycleHosts = (
+  // App-wide hosts stay mounted across Code and workspace shells because both share the same
+  // runtime, connections, and desktop lifecycle; unmounting them would stall prompts or drop state.
+  const appWideHosts = (
     <>
+      {/* Account/provider welcome dialog tied to shared environment connections. */}
+      <ChatGptWelcomeCoordinator />
+      {/* Desktop activation, deep-link routing, and keep-alive apply across both shells. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
         <>
           <DesktopAppActivationCoordinator />
@@ -208,18 +212,13 @@ function RootRouteBranch() {
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
-    </>
-  );
-
-  // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
-  // first-run gate and the event router, whose first navigation would leave the page.
-  const appHosts = (
-    <>
+      {/* Shared connection, auth, and device-approval prompts must stay alive so remote environments never stall. */}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
+      <ConnectDeviceApprovalCoordinator />
+      {/* Global desktop capture and app-wide dialog/toast hosts shared across the runtime. */}
       <SnapShotCoordinator />
-      <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
@@ -227,19 +226,23 @@ function RootRouteBranch() {
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
-      <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
-  const appShell = (
-    <CommandPalette>
-      {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
-        <Outlet />
-      </AppSidebarLayout>
-    </CommandPalette>
+
+  // Code-only layout, onboarding gate, and Code tab/panel reopen shortcut; replaced when the workspace shell is active.
+  const codeShell = (
+    <>
+      <ReopenClosedViewShortcut />
+      <CommandPalette>
+        {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
+        <AppSidebarLayout showSidebar={!isWelcome}>
+          <Outlet />
+        </AppSidebarLayout>
+      </CommandPalette>
+    </>
   );
 
   return gate(
@@ -248,32 +251,26 @@ function RootRouteBranch() {
       isHostedStatic={authGateState.status === "hosted-static"}
       primaryEnvironmentAuthenticated={primaryEnvironmentAuthenticated}
     >
-      {desktopLifecycleHosts}
+      {appWideHosts}
+      {/* Kept above the shell switch so mode switches never remount EventRouter or re-run bootstrap navigation; omitted on /welcome. */}
+      {primaryEnvironmentAuthenticated && !isWelcome ? (
+        <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+      ) : null}
       <AppExtensionShellSwitch
         pathname={pathname}
         workspaceOutlet={<Outlet />}
-        renderCodeShell={() => (
-          <>
-            <ChatGptWelcomeCoordinator />
-            {isWelcome ? (
-              <>
-                {appHosts}
-                {appShell}
-              </>
-            ) : (
-              <FirstRunGate
-                enabled={primaryEnvironmentAuthenticated}
-                hostedStatic={authGateState.status === "hosted-static"}
-              >
-                {appHosts}
-                {primaryEnvironmentAuthenticated ? (
-                  <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
-                ) : null}
-                {appShell}
-              </FirstRunGate>
-            )}
-          </>
-        )}
+        renderCodeShell={() =>
+          isWelcome ? (
+            codeShell
+          ) : (
+            <FirstRunGate
+              enabled={primaryEnvironmentAuthenticated}
+              hostedStatic={authGateState.status === "hosted-static"}
+            >
+              {codeShell}
+            </FirstRunGate>
+          )
+        }
       />
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
