@@ -130,7 +130,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.label }}
-    if: github.repository != 'trevize-dev/trevize-cloud'
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ${{ inputs.runner }}
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.

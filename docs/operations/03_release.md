@@ -1,5 +1,8 @@
 # Release Runbook
 
+> [!NOTE]
+> **Trevize distribution:** Official builds and releases come from the Trevize app (built privately in `trevize-dev/trevize-cloud`), which uploads compiled release binaries and CLI archives to `trevize-dev/trevize-code` GitHub Releases and publishes `@trevize-dev/code`. This repository is the public source—it builds and runs from a clean checkout, and its publishing/deploying workflows are disabled here. The upstream T3 Code runbook below is kept for reference.
+
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers

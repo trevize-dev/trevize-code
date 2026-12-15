@@ -1,28 +1,11 @@
 name: Deploy Trevize web
 
-# Trevize: builds the hosted web app and deploys it to Cloudflare at
-# https://v2.trevize.dev (see apps/web/wrangler.jsonc). Deploys every push to
-# main that can change the web build. Run it by hand to redeploy, or to roll
-# back by running it on a branch or tag at an older commit.
-#
-# Required secrets: CLOUDFLARE_API_TOKEN (Workers Scripts: Edit, plus
-# Zone: DNS: Edit and Workers Routes: Edit on trevize.dev, for the custom
-# domain) and CLOUDFLARE_ACCOUNT_ID.
-# Optional variables: TREVIZE_API_URL (the private Trevize API origin,
-# defaults to https://app.trevize.dev until it moves to api.trevize.dev) and
-# TREVIZE_RELAY_URL (T3 Connect relay; omit to leave relay features off).
+# Disabled in trevize-code: the single official Trevize web app (https://v2.trevize.dev)
+# is now built and deployed exclusively from trevize-dev/trevize-cloud
+# (.github/workflows/deploy-web-app.yml). Kept as a no-op here so this public repo
+# cannot publish competing builds.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/web/**"
-      - "packages/**"
-      - "scripts/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".github/workflows/deploy-web.yml"
   workflow_dispatch:
 
 permissions:
@@ -35,7 +18,8 @@ concurrency:
 jobs:
   deploy:
     name: Deploy v2.trevize.dev
-    if: github.repository == 'trevize-dev/trevize-code'
+    # Always false on GitHub Actions; official deploys run from trevize-dev/trevize-cloud.
+    if: github.repository == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
