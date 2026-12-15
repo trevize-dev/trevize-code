@@ -25,24 +25,38 @@ export function readCanMoveThreads(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(canMoveThreadsAtom(environmentId));
 }
 
+export interface ThreadHandoffDialogRequest {
+  readonly threadRef: ScopedThreadRef;
+  readonly preferCloud?: boolean;
+}
+
 /**
  * Which thread has the "Continue on another machine" dialog open. The thread menu and the
  * command palette both close as their command runs, so the root renders the dialog once.
  */
-export const threadHandoffDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("thread-handoff:dialog-thread"),
-);
+export const threadHandoffDialogRequestAtom = Atom.make<ThreadHandoffDialogRequest | null>(
+  null,
+).pipe(Atom.keepAlive, Atom.withLabel("thread-handoff:dialog-request"));
 
 registerThreadOverlay((threadKey) => {
-  const current = appAtomRegistry.get(threadHandoffDialogThreadAtom);
-  if (current !== null && scopedThreadKey(current) !== threadKey) {
-    appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
+  const current = appAtomRegistry.get(threadHandoffDialogRequestAtom);
+  if (current !== null && scopedThreadKey(current.threadRef) !== threadKey) {
+    appAtomRegistry.set(threadHandoffDialogRequestAtom, null);
   }
 });
 
-export function openThreadHandoffDialog(threadRef: ScopedThreadRef): void {
-  appAtomRegistry.set(threadHandoffDialogThreadAtom, threadRef);
+export function openThreadHandoffDialog(
+  threadRef: ScopedThreadRef,
+  options?: { readonly preferCloud?: boolean },
+): void {
+  appAtomRegistry.set(threadHandoffDialogRequestAtom, {
+    threadRef,
+    ...(options?.preferCloud ? { preferCloud: true } : {}),
+  });
+}
+
+export function closeThreadHandoffDialog(): void {
+  appAtomRegistry.set(threadHandoffDialogRequestAtom, null);
 }
 
 /** Failed moves whose notice the user closed. The thread keeps the failure until it moves again. */

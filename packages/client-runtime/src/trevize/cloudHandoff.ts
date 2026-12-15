@@ -36,12 +36,90 @@ export class CloudHandoffSandboxError extends Schema.TaggedError<CloudHandoffSan
   },
 ) {}
 
+export interface CloudHandoffWorkspaceOption {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+}
+
+export interface CloudHandoffProjectOption {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly name: string;
+}
+
+export interface CloudHandoffDestinationInput {
+  readonly workspaceId: string | null;
+  readonly projectId: string | null;
+  readonly workspaces: ReadonlyArray<CloudHandoffWorkspaceOption>;
+  readonly projects: ReadonlyArray<CloudHandoffProjectOption>;
+}
+
+export type CloudHandoffDestinationValidation =
+  | {
+      readonly valid: true;
+      readonly workspace: CloudHandoffWorkspaceOption;
+      readonly project: CloudHandoffProjectOption;
+    }
+  | {
+      readonly valid: false;
+      readonly reason:
+        | "workspace_required"
+        | "workspace_unavailable"
+        | "project_required"
+        | "project_workspace_mismatch";
+    };
+
+/** Filters candidate cloud projects to those belonging strictly to the selected workspace. */
+export function projectsForCloudHandoffWorkspace(
+  projects: ReadonlyArray<CloudHandoffProjectOption>,
+  workspaceId: string | null,
+): ReadonlyArray<CloudHandoffProjectOption> {
+  if (workspaceId === null || workspaceId.trim().length === 0) {
+    return [];
+  }
+  return projects.filter((project) => project.workspaceId === workspaceId);
+}
+
+/**
+ * Validates that a local-to-cloud thread continuation has an explicit, authorized destination
+ * workspace AND a project belonging to that exact workspace. Never falls back to another workspace.
+ */
+export function validateCloudHandoffDestination(
+  input: CloudHandoffDestinationInput,
+): CloudHandoffDestinationValidation {
+  const workspaceId = input.workspaceId?.trim() ?? "";
+  if (workspaceId.length === 0) {
+    return { valid: false, reason: "workspace_required" };
+  }
+  const workspace = input.workspaces.find((candidate) => candidate.id === workspaceId) ?? null;
+  if (workspace === null) {
+    return { valid: false, reason: "workspace_unavailable" };
+  }
+  const projectId = input.projectId?.trim() ?? "";
+  if (projectId.length === 0) {
+    return { valid: false, reason: "project_required" };
+  }
+  const project =
+    input.projects.find(
+      (candidate) => candidate.id === projectId && candidate.workspaceId === workspace.id,
+    ) ?? null;
+  if (project === null) {
+    return { valid: false, reason: "project_workspace_mismatch" };
+  }
+  return { valid: true, workspace, project };
+}
+
 export interface ContinueInCloudInput {
   readonly threadRef: ScopedThreadRef;
   /** `owner/repo` on GitHub, cloned into the sandbox. */
   readonly repository: string;
   readonly repositoryKey: string | null;
   readonly title: string;
+  /** Explicit destination workspace chosen by the user for cloud continuation. */
+  readonly workspaceId?: string;
+  /** Explicit destination project chosen by the user for cloud continuation. */
+  readonly projectId?: string;
   /** The agent's request this move answers, if any. */
   readonly turnItemId?: TurnItemId;
   readonly onStage?: (stage: CloudHandoffStage) => void;
@@ -100,6 +178,8 @@ export function createContinueInCloudCommand<R, E, LinkA, LinkE, StartA, StartE>
       const target = yield* sync.prepareHandoff({
         repository: input.repository,
         title: input.title,
+        ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+        ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
         onPhase: (phase) => input.onStage?.(phase),
       });
 

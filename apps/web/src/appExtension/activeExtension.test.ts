@@ -13,6 +13,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   createAppHostServices,
   hostCloudProjectWorkspaces,
+  hostCloudThreads,
   resolveAppExtensionModule,
 } from "./activeExtension";
 import * as defaultExtensionModule from "./defaultExtension";
@@ -48,6 +49,7 @@ describe("resolveAppExtensionModule and AppHostServices", () => {
     expect(extension.Shell).toBeUndefined();
     expect(extension.WorkspaceRoute).toBeUndefined();
     expect(extension.modeSwitchActions).toBeUndefined();
+    expect(extension.resourceActions).toBeUndefined();
     expect(extension.settingsDestinations).toBeUndefined();
     expect(extension.servicesLayer).toBeUndefined();
   });
@@ -81,6 +83,7 @@ describe("resolveAppExtensionModule and AppHostServices", () => {
     expect(host.atomRegistry).toBe(appAtomRegistry);
     expect(host.getCloudConnectionSettings()).toEqual({ cloudServerUrl: null });
     expect(host.cloudProjectWorkspaces).toBe(hostCloudProjectWorkspaces);
+    expect(host.cloudThreads).toBe(hostCloudThreads);
 
     const atomSpy = vi.spyOn(connectionAtomRuntime, "atom");
     let currentServerUrl: string | null = "https://cloud-initial.trevize.test";

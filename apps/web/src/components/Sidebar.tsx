@@ -1,9 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
-import { getActiveAppExtension } from "../appExtension/activeExtension";
-import { useOptionalAppHost } from "../appExtension/hostContext";
-import { resolveCloudProjectSettingsDestinations } from "../appExtension/navigation";
+import {
+  getActiveAppExtension,
+  toCloudProjectWorkspaceOwner,
+} from "../appExtension/activeExtension";
+import { buildThreadResourceRef, useOptionalAppHost } from "../appExtension/hostContext";
+import {
+  executeResourceAction,
+  resolveCloudProjectSettingsDestinations,
+  resolveResourceActions,
+} from "../appExtension/navigation";
 import { isTrevizeCloudEnvironment, useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
 import { openNewAppTab } from "../appTabNavigation";
 import { buildThreadTabUrl } from "../appTabsStore";
@@ -1352,6 +1359,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               projectName: cloudWorkspace.projectName,
             })
           : [];
+      const cloudProjectActions =
+        appHost !== null && cloudMember !== undefined && cloudWorkspace !== null
+          ? resolveResourceActions(
+              getActiveAppExtension(),
+              {
+                kind: "cloud-project",
+                projectRef: scopeProjectRef(cloudMember.environmentId, cloudMember.id),
+                projectName: cloudWorkspace.projectName,
+                workspace: toCloudProjectWorkspaceOwner(cloudWorkspace),
+              },
+              "menu",
+            )
+          : [];
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1365,6 +1385,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
+              ...cloudProjectActions.map((action) => ({
+                id: `extension-resource:${action.id}`,
+                label: action.label,
+                icon: "monitor-up",
+              })),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
               ...cloudDestinations.map((destination) => ({
                 id: `extension-settings:${destination.id}`,
@@ -1377,6 +1402,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure") return;
+        if (clicked.value?.startsWith("extension-resource:") && appHost !== null) {
+          const actionId = clicked.value.slice("extension-resource:".length);
+          const match = cloudProjectActions.find((candidate) => candidate.id === actionId);
+          if (match) {
+            void executeResourceAction(appHost.navigation, match);
+          }
+          return;
+        }
         if (clicked.value?.startsWith("extension-settings:") && appHost !== null) {
           const destinationId = clicked.value.slice("extension-settings:".length);
           const match = cloudDestinations.find((destination) => destination.id === destinationId);
@@ -2945,6 +2978,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const extensionThreadActions =
+          appHost !== null
+            ? resolveResourceActions(
+                getActiveAppExtension(),
+                buildThreadResourceRef({
+                  threadRef,
+                  projectId: thread.projectId,
+                  title: thread.title,
+                  getCloudProjectWorkspace: appHost.getCloudProjectWorkspace,
+                }),
+                "menu",
+              )
+            : [];
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -2991,12 +3037,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
+              ...(extensionThreadActions.length > 0
+                ? { extensionActions: extensionThreadActions }
+                : {}),
             }),
             position,
             source,
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (clicked.value.startsWith("extension-resource:")) {
+          if (appHost !== null) {
+            const actionId = clicked.value.slice("extension-resource:".length);
+            const match = extensionThreadActions.find((candidate) => candidate.id === actionId);
+            if (match) {
+              void executeResourceAction(appHost.navigation, match);
+            }
+          }
+          return;
+        }
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))

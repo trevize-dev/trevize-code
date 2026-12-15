@@ -13,7 +13,12 @@ import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentProject } from "../state/models.ts";
-import { CloudHandoffSandboxError, createContinueInCloudCommand } from "./cloudHandoff.ts";
+import {
+  CloudHandoffSandboxError,
+  createContinueInCloudCommand,
+  projectsForCloudHandoffWorkspace,
+  validateCloudHandoffDestination,
+} from "./cloudHandoff.ts";
 import { TrevizeCloudSync } from "./sync.ts";
 
 const LOCAL = EnvironmentId.make("local");
@@ -39,14 +44,18 @@ function setup(options: {
   const archived: Array<EnvironmentId> = [];
   const linked: Array<unknown> = [];
   const started: Array<unknown> = [];
+  const prepared: Array<unknown> = [];
   const runtime = Atom.runtime(
     Layer.succeed(TrevizeCloudSync, {
-      prepareHandoff: () =>
-        Effect.succeed({
-          environmentId: SANDBOX,
-          label: "Sandbox",
-          url: "https://sandbox.example.test",
-          pairingCode: "code",
+      prepareHandoff: (input: unknown) =>
+        Effect.sync(() => {
+          prepared.push(input);
+          return {
+            environmentId: SANDBOX,
+            label: "Sandbox",
+            url: "https://sandbox.example.test",
+            pairingCode: "code",
+          };
         }),
       archiveSession: (environmentId: EnvironmentId) =>
         Effect.sync(() => void archived.push(environmentId)),
@@ -83,16 +92,26 @@ function setup(options: {
     repository: "acme/app",
     repositoryKey: "github.com/acme/app",
     title: "Fix the login",
+    workspaceId: "ws_acme",
+    projectId: "proj_acme_app",
     turnItemId: TurnItemId.make("request"),
   });
-  return { run, archived, linked, started };
+  return { run, archived, linked, started, prepared };
 }
 
 describe("createContinueInCloudCommand", () => {
   it.effect("links the sandbox and moves the thread into its repository's project", () =>
     Effect.gen(function* () {
-      const { run, archived, linked, started } = setup({ threadImport: true });
+      const { run, archived, linked, started, prepared } = setup({ threadImport: true });
       yield* run;
+      expect(prepared).toEqual([
+        expect.objectContaining({
+          repository: "acme/app",
+          title: "Fix the login",
+          workspaceId: "ws_acme",
+          projectId: "proj_acme_app",
+        }),
+      ]);
       expect(linked).toEqual([
         {
           environmentId: LOCAL,
@@ -138,4 +157,73 @@ describe("createContinueInCloudCommand", () => {
       expect(unmoved.archived).toEqual([]);
     }),
   );
+});
+
+describe("validateCloudHandoffDestination", () => {
+  const workspaces = [
+    { id: "ws_acme", slug: "acme", name: "Acme" },
+    { id: "ws_beacon", slug: "beacon", name: "Beacon" },
+  ];
+  const projects = [
+    { id: "proj_acme", workspaceId: "ws_acme", name: "Acme Checkout" },
+    { id: "proj_beacon", workspaceId: "ws_beacon", name: "Beacon Core" },
+  ];
+
+  it("requires explicit destination workspace and project selection", () => {
+    expect(
+      validateCloudHandoffDestination({
+        workspaceId: null,
+        projectId: null,
+        workspaces,
+        projects,
+      }),
+    ).toEqual({ valid: false, reason: "workspace_required" });
+
+    expect(
+      validateCloudHandoffDestination({
+        workspaceId: "ws_beacon",
+        projectId: null,
+        workspaces,
+        projects,
+      }),
+    ).toEqual({ valid: false, reason: "project_required" });
+
+    expect(
+      validateCloudHandoffDestination({
+        workspaceId: "ws_revoked",
+        projectId: "proj_beacon",
+        workspaces,
+        projects,
+      }),
+    ).toEqual({ valid: false, reason: "workspace_unavailable" });
+  });
+
+  it("rejects cross-workspace project mismatches and accepts matched workspace + project", () => {
+    expect(
+      validateCloudHandoffDestination({
+        workspaceId: "ws_acme",
+        projectId: "proj_beacon",
+        workspaces,
+        projects,
+      }),
+    ).toEqual({ valid: false, reason: "project_workspace_mismatch" });
+
+    expect(projectsForCloudHandoffWorkspace(projects, "ws_beacon")).toEqual([
+      { id: "proj_beacon", workspaceId: "ws_beacon", name: "Beacon Core" },
+    ]);
+    expect(projectsForCloudHandoffWorkspace(projects, null)).toEqual([]);
+
+    expect(
+      validateCloudHandoffDestination({
+        workspaceId: "ws_beacon",
+        projectId: "proj_beacon",
+        workspaces,
+        projects,
+      }),
+    ).toEqual({
+      valid: true,
+      workspace: { id: "ws_beacon", slug: "beacon", name: "Beacon" },
+      project: { id: "proj_beacon", workspaceId: "ws_beacon", name: "Beacon Core" },
+    });
+  });
 });

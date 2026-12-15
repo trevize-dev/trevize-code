@@ -497,6 +497,10 @@ export class TrevizeCloudSync extends Context.Service<
       readonly repository: string;
       /** Names the environment, like a session's first prompt. */
       readonly title: string;
+      /** Explicit destination workspace chosen by the user for cloud continuation. */
+      readonly workspaceId?: string;
+      /** Explicit destination project chosen by the user for cloud continuation. */
+      readonly projectId?: string;
       readonly onPhase?: (phase: Exclude<CloudLaunchPhase, "starting-agent">) => void;
     }) => Effect.Effect<CloudHandoffTarget, TrevizeApiError | TrevizeRepositoryNotConnectedError>;
     /**
@@ -1208,14 +1212,16 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     input: {
       readonly repository: string;
       readonly title: string;
+      readonly workspaceId?: string;
       readonly onPhase?: ((phase: Exclude<CloudLaunchPhase, "starting-agent">) => void) | undefined;
     },
   ) {
     const { config, settings } = yield* requireConfig(action);
     input.onPhase?.("creating");
-    const workspaceId = yield* workspaceForRepositories(config, settings.workspaceId, [
-      input.repository,
-    ]);
+    const workspaceId =
+      input.workspaceId !== undefined && input.workspaceId.trim().length > 0
+        ? input.workspaceId.trim()
+        : yield* workspaceForRepositories(config, settings.workspaceId, [input.repository]);
     const environment = yield* createTrevizeEnvironment(config, {
       workspaceId,
       repositoryIds: [input.repository],

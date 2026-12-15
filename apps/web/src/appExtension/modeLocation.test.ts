@@ -15,7 +15,10 @@ import {
   buildProjectRouteHref,
   buildThreadRouteHref,
   createAppHostNavigation,
+  executeResourceAction,
   resolveCloudProjectSettingsDestinations,
+  resolvePersonalSettingsDestinations,
+  resolveResourceActions,
   resolveSettingsTargetHref,
 } from "./navigation";
 
@@ -240,5 +243,155 @@ describe("createAppHostNavigation", () => {
     expect(resolveSettingsTargetHref(resolved[0]!.target)).toBe(
       `${WORKSPACE_ROUTE_PREFIX}/beacon/settings/projects/proj_beacon`,
     );
+  });
+
+  it("excludes personal settings destinations from cloud-project links and exposes them via resolvePersonalSettingsDestinations", () => {
+    const extension = {
+      settingsDestinations: [
+        {
+          id: "personal",
+          label: "Personal settings",
+          scope: "personal" as const,
+          target: { kind: "workspace" as const, path: "/workspace?destination=settings/personal" },
+        },
+        {
+          id: "cloud-ws",
+          label: "{workspaceName} workspace settings",
+          scope: "cloud-project" as const,
+          target: { kind: "workspace" as const, path: "settings" },
+        },
+      ],
+    };
+
+    expect(resolvePersonalSettingsDestinations({})).toEqual([]);
+    expect(resolvePersonalSettingsDestinations(extension).map((d) => d.id)).toEqual(["personal"]);
+    expect(
+      resolveCloudProjectSettingsDestinations(extension, {
+        workspaceId: "ws_beacon",
+        workspaceSlug: "beacon",
+        workspaceName: "Beacon",
+        projectId: ProjectId.make("proj_beacon"),
+      }).map((d) => d.id),
+    ).toEqual(["cloud-ws"]);
+  });
+
+  it("resolves and executes extension resourceActions for cloud threads, cloud projects, and local threads", async () => {
+    const visited: Array<{ readonly href: string; readonly replace?: boolean }> = [];
+    const continuations: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    }> = [];
+    const memory = createModeLocationMemory({ codeHref: "/env-local/thread-local" });
+    const navigation = createAppHostNavigation({
+      navigate: async (options) => {
+        visited.push(options);
+        memory.record(options.href);
+      },
+      memory,
+      openCloudContinuation: (ref) => {
+        continuations.push(ref);
+      },
+    });
+
+    const cloudThreadRef = {
+      environmentId: EnvironmentId.make("trevize-cloud"),
+      threadId: ThreadId.make("thr_beacon_1"),
+    };
+    const localThreadRef = {
+      environmentId: EnvironmentId.make("local-laptop"),
+      threadId: ThreadId.make("thr_local_1"),
+    };
+    const cloudProjectRef = {
+      environmentId: EnvironmentId.make("trevize-cloud"),
+      projectId: ProjectId.make("proj_beacon"),
+    };
+
+    const extension = {
+      resourceActions: (resource: Parameters<typeof resolveResourceActions>[1]) => {
+        if (resource.kind === "cloud-thread") {
+          return [
+            {
+              id: "open-in-trevize",
+              label: "Open in Trevize",
+              target: {
+                kind: "workspace" as const,
+                ...(resource.workspace !== null ? { workspace: resource.workspace.slug } : {}),
+                path: `conversations/${resource.threadRef.threadId}`,
+              },
+            },
+          ];
+        }
+        if (resource.kind === "local-thread") {
+          return [
+            {
+              id: "continue-in-trevize",
+              label: "Open in Trevize…",
+              target: { kind: "cloud-continuation" as const, threadRef: resource.threadRef },
+              placement: ["menu" as const],
+            },
+          ];
+        }
+        return [
+          {
+            id: "open-project",
+            label: "Open project in Trevize",
+            target: { kind: "workspace" as const, workspace: resource.workspace.slug },
+          },
+        ];
+      },
+    };
+
+    // Public default contributes nothing.
+    expect(
+      resolveResourceActions(
+        {},
+        {
+          kind: "cloud-thread",
+          threadRef: cloudThreadRef,
+          projectId: ProjectId.make("proj_beacon"),
+          workspace: { id: "ws_beacon", slug: "beacon", name: "Beacon" },
+        },
+      ),
+    ).toEqual([]);
+
+    const cloudHeaderActions = resolveResourceActions(
+      extension,
+      {
+        kind: "cloud-thread",
+        threadRef: cloudThreadRef,
+        projectId: ProjectId.make("proj_beacon"),
+        workspace: { id: "ws_beacon", slug: "beacon", name: "Beacon" },
+      },
+      "header",
+    );
+    expect(cloudHeaderActions).toHaveLength(1);
+    await executeResourceAction(navigation, cloudHeaderActions[0]!);
+    expect(visited).toEqual([
+      { href: `${WORKSPACE_ROUTE_PREFIX}/beacon/conversations/thr_beacon_1` },
+    ]);
+
+    // Local thread action with menu-only placement is excluded from header and routes to cloud continuation.
+    const localResource = {
+      kind: "local-thread" as const,
+      threadRef: localThreadRef,
+      projectId: ProjectId.make("proj_local"),
+    };
+    expect(resolveResourceActions(extension, localResource, "header")).toEqual([]);
+    const localMenuActions = resolveResourceActions(extension, localResource, "menu");
+    expect(localMenuActions).toHaveLength(1);
+    await executeResourceAction(navigation, localMenuActions[0]!);
+    expect(continuations).toEqual([localThreadRef]);
+
+    // Cloud project action defaults to menu placement only.
+    const projectResource = {
+      kind: "cloud-project" as const,
+      projectRef: cloudProjectRef,
+      workspace: { id: "ws_beacon", slug: "beacon", name: "Beacon" },
+    };
+    expect(resolveResourceActions(extension, projectResource, "header")).toEqual([]);
+    const projectMenuActions = resolveResourceActions(extension, projectResource, "menu");
+    expect(projectMenuActions).toHaveLength(1);
+    await executeResourceAction(navigation, projectMenuActions[0]!);
+    expect(visited.at(-1)).toEqual({ href: `${WORKSPACE_ROUTE_PREFIX}/beacon` });
   });
 });

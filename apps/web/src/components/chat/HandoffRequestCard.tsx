@@ -193,7 +193,7 @@ function PendingHandoffRequest(props: {
   };
 
   /** Starts a sandbox and moves the thread there; the toast shows how it goes. */
-  const moveToCloud = async (move: NonNullable<typeof cloud>["move"]) => {
+  const moveToCloud = async (move: NonNullable<NonNullable<typeof cloud>["move"]>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -205,7 +205,7 @@ function PendingHandoffRequest(props: {
   };
 
   const moveToTarget = (projectId?: ProjectId) => {
-    if (toCloud) void moveToCloud(cloud.move);
+    if (toCloud && cloud.move !== null) void moveToCloud(cloud.move);
     else if (toLink !== undefined) void linkAndMove(toLink, projectId);
     else if (chosen !== undefined) void answer(() => move(chosen.environmentId, projectId));
   };
@@ -269,7 +269,7 @@ function PendingHandoffRequest(props: {
           ))}
         </SelectPopup>
       </Select>
-      {toCloud ? (
+      {toCloud && cloud.move !== null ? (
         <p className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
           <T>
             A new sandbox for <Var>{cloud.move.repository}</Var>

@@ -94,4 +94,18 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("includes extension resource actions and keeps them enabled for read-only connections", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      extensionActions: [{ id: "open-in-trevize", label: "Open in Trevize" }],
+    });
+    const extensionItem = items.find((item) => item.id === "extension-resource:open-in-trevize");
+    expect(extensionItem).toMatchObject({
+      id: "extension-resource:open-in-trevize",
+      label: "Open in Trevize",
+    });
+    expect(extensionItem?.disabled).toBeUndefined();
+  });
 });

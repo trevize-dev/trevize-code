@@ -38,7 +38,10 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
-import { ExtensionSettingsLinks } from "../../appExtension/hostContext";
+import {
+  ExtensionPersonalSettingsLinks,
+  ExtensionSettingsLinks,
+} from "../../appExtension/hostContext";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -471,6 +474,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="max-md:hidden">
+        <ExtensionPersonalSettingsLinks />
         <Suspense fallback={null}>
           <T3ConnectSidebarSignIn />
         </Suspense>

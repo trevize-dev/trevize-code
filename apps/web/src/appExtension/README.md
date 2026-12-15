@@ -34,6 +34,7 @@ Because `connection/runtime.ts`, `rpc/atomRegistry.ts`, `trevize/settingsStore.t
 2. `atomRegistry`: shared `AtomRegistry` mounted at the app root.
 3. `getCloudConnectionSettings()`: read-only accessor returning `{ cloudServerUrl: string | null }` (stored setting falling back to the build default).
 4. `cloudProjectWorkspaces`: read-only lookup from a Trevize Cloud `ProjectId` to its owning workspace `{ id, slug, name }`, offering both a reactive `.atom` and synchronous `.get(projectId)`.
+5. `cloudThreads`: read-only reactive lookup over the host runtime's existing T3 environment subscriptions for Trevize Cloud threads (`threadAtom(threadId)` and `listAtom`), avoiding duplicate transports.
 
 `AppHostContext` (passed as `host` to `Shell` and `WorkspaceRoute`) also exposes `host.getCloudProjectWorkspace(projectId)` for resolving a cloud project's owning workspace directly from React components.
 
@@ -50,14 +51,15 @@ An extension may contribute only:
 1. `Shell`: optional React shell mounted instead of Code's `CommandPalette` and `AppSidebarLayout` for `/workspace` and `/workspace/$workspace/*` routes, after shared sign-in/auth bootstrap.
 2. `WorkspaceRoute`: optional React subtree mounted under `/workspace` and `/workspace/$workspace/$`, receiving `{ host, workspace, splat }`. Both `Shell` and `WorkspaceRoute` may use `React.lazy` for on-demand loading; the host wraps them in `Suspense`.
 3. `modeSwitchActions`: optional mode-switch actions surfaced in Code's sidebar utility menu.
-4. `settingsDestinations`: optional settings destinations surfaced in Code's settings sidebar navigation (or cloud project settings when `scope: "cloud-project"`).
-5. `servicesLayer`: optional Effect `Layer<never, never, ConnectionRuntimeServices>` merged into `connectionAtomRuntime` at app startup before atoms subscribe (skipped on `/guest`).
+4. `resourceActions`: optional pure resolver `(resource: AppResourceRef) => ReadonlyArray<AppResourceAction>` contributing explicit cross-mode actions ("Open in <mode>") to Code's thread/project context menus and thread header. Distinguishes `cloud-thread`, `local-thread`, and `cloud-project` refs; local-thread actions route through `host.navigation.openCloudContinuation` so local sessions are never silently transferred.
+5. `settingsDestinations`: optional settings destinations surfaced in Code's settings sidebar navigation (`scope: "global"`), cloud project settings and menus (`scope: "cloud-project"`), or Code's account menu (`scope: "personal"`).
+6. `servicesLayer`: optional Effect `Layer<never, never, ConnectionRuntimeServices>` merged into `connectionAtomRuntime` at app startup before atoms subscribe (skipped on `/guest`).
 
 ### Session & Location Preservation
 
 - Switching between Code routes and `/workspace` routes keeps the root router, `AppAtomRegistryProvider`, `connectionAtomRuntime`, environment connections, and Code app tabs alive.
 - `startModeLocationTracking` remembers the last Code location and the last `/workspace` location independently; `host.navigation.switchMode("code")` restores the previous Code thread/view, and `host.navigation.switchMode("workspace")` restores the previous workspace location (or `/workspace` if none has been visited yet).
-- Cross-mode navigation uses stable references (`ScopedThreadRef`, `ScopedProjectRef`, workspace slugs) through `host.navigation.openWorkspace`, `host.navigation.openThread`, `host.navigation.openProject`, and `host.navigation.openSettings`.
+- Cross-mode navigation uses stable references (`ScopedThreadRef`, `ScopedProjectRef`, workspace slugs) through `host.navigation.openWorkspace`, `host.navigation.openThread`, `host.navigation.openProject`, `host.navigation.openSettings`, and `host.navigation.openCloudContinuation`.
 
 ## Guidance for Upstream Merges
 

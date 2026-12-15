@@ -24,6 +24,7 @@ import { environmentProjects } from "~/state/projects";
 import { threadHandoffEnvironment } from "~/state/threadHandoff";
 import { connectionAtomRuntime } from "../connection/runtime";
 
+import { useCloudProjectWorkspaces } from "./cloudEnvironment";
 import { useCloudSessionPlacement } from "./cloudSessions";
 import { syncStateValueAtom } from "./commands";
 
@@ -49,10 +50,14 @@ export type CloudHandoffMove = Omit<TrevizeCloudHandoff.ContinueInCloudInput, "o
 
 /**
  * Trevize Cloud as one more machine to move a thread to: a new sandbox for its GitHub
- * repository. Null when the thread cannot go there: signed out of Trevize, no GitHub remote,
+ * repository. Null when the thread cannot go there: signed out of Trevize, no GitHub remote
+ * (unless `includeUnavailableReason` is set for explicit cloud-continuation entry points),
  * or already in a sandbox.
  */
-export function useCloudHandoffOption(threadRef: ScopedThreadRef) {
+export function useCloudHandoffOption(
+  threadRef: ScopedThreadRef,
+  options?: { readonly includeUnavailableReason?: boolean },
+) {
   const gt = useGT();
   const thread = useThreadShell(threadRef);
   const project = useProject(
@@ -60,15 +65,76 @@ export function useCloudHandoffOption(threadRef: ScopedThreadRef) {
   );
   const identity = project?.repositoryIdentity;
   const placement = useCloudSessionPlacement(identity);
-  const inSandbox = useAtomValue(syncStateValueAtom).managedEnvironments.has(
-    threadRef.environmentId,
-  );
+  const syncState = useAtomValue(syncStateValueAtom);
+  const cloudProjectWorkspaces = useCloudProjectWorkspaces();
+  const inSandbox = syncState.managedEnvironments.has(threadRef.environmentId);
   const repository = TrevizeSpaces.githubRepositorySlug(identity);
-  if (thread === null || placement === null || repository === null || inSandbox) return null;
-  const workspace = placement.workspaceName;
+
+  if (thread === null || inSandbox) return null;
+
+  const workspacesById = new Map<string, TrevizeCloudHandoff.CloudHandoffWorkspaceOption>();
+  for (const workspace of syncState.workspaces) {
+    workspacesById.set(workspace.id, {
+      id: workspace.id,
+      slug: workspace.slug,
+      name: workspace.name,
+    });
+  }
+  const cloudProjects: Array<TrevizeCloudHandoff.CloudHandoffProjectOption> = [];
+  for (const info of cloudProjectWorkspaces.values()) {
+    if (!workspacesById.has(info.workspaceId)) {
+      workspacesById.set(info.workspaceId, {
+        id: info.workspaceId,
+        slug: info.workspaceSlug,
+        name: info.workspaceName,
+      });
+    }
+    cloudProjects.push({
+      id: info.projectId,
+      workspaceId: info.workspaceId,
+      name: info.projectName,
+    });
+  }
+  const workspaces = [...workspacesById.values()];
+
+  if (!syncState.signedIn) {
+    if (!options?.includeUnavailableReason) return null;
+    const option: ThreadHandoffOption = {
+      environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+      label: gt`Trevize Cloud`,
+      projectId: null,
+      reason: gt`Sign in to Trevize in Settings to continue this thread in the cloud.`,
+    };
+    return {
+      option,
+      connectUrl: null,
+      move: null,
+      workspaces,
+      projects: cloudProjects,
+    };
+  }
+
+  if (repository === null) {
+    if (!options?.includeUnavailableReason) return null;
+    const option: ThreadHandoffOption = {
+      environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+      label: gt`Trevize Cloud`,
+      projectId: null,
+      reason: gt`Connect a GitHub remote to continue this local thread in Trevize Cloud.`,
+    };
+    return {
+      option,
+      connectUrl: null,
+      move: null,
+      workspaces,
+      projects: cloudProjects,
+    };
+  }
+
+  if (placement === null) return null;
   const option: ThreadHandoffOption = {
     environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
-    label: workspace === null ? gt`Trevize Cloud` : gt`Trevize Cloud · ${{ workspace }}`,
+    label: gt`Trevize Cloud`,
     projectId: null,
     reason:
       placement.status === "not-connected" ? gt`Trevize cannot clone ${{ repository }} yet.` : null,
@@ -79,7 +145,13 @@ export function useCloudHandoffOption(threadRef: ScopedThreadRef) {
     repositoryKey: identity?.canonicalKey ?? null,
     title: thread.title,
   };
-  return { option, connectUrl: placement.connectUrl, move };
+  return {
+    option,
+    connectUrl: placement.connectUrl,
+    move,
+    workspaces,
+    projects: cloudProjects,
+  };
 }
 
 /**

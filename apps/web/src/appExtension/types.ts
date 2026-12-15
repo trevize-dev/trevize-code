@@ -1,4 +1,4 @@
-import type { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type * as Layer from "effect/Layer";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 import type { ComponentType, ReactNode } from "react";
@@ -21,8 +21,9 @@ export type AppSettingsTarget =
  * Where Code surfaces an extension-contributed settings destination:
  * - `global` (default): Code's settings sidebar navigation.
  * - `cloud-project`: cloud project settings and menus, bound to that project's owning workspace.
+ * - `personal`: account menu and personal settings entry points in both modes.
  */
-export type AppSettingsDestinationScope = "global" | "cloud-project";
+export type AppSettingsDestinationScope = "global" | "cloud-project" | "personal";
 
 /** Settings link contributed by an extension to Code and extension chrome. */
 export interface AppSettingsDestination {
@@ -49,6 +50,57 @@ export interface AppModeSwitchAction {
   readonly workspace?: string;
   readonly path?: string;
 }
+
+/** Typed resource reference supplied by Code when resolving extension resource actions. */
+export type AppResourceRef =
+  | {
+      readonly kind: "cloud-thread";
+      readonly threadRef: ScopedThreadRef;
+      readonly projectId: ProjectId;
+      readonly title?: string;
+      readonly workspace: CloudProjectWorkspaceOwner | null;
+    }
+  | {
+      readonly kind: "local-thread";
+      readonly threadRef: ScopedThreadRef;
+      readonly projectId: ProjectId;
+      readonly title?: string;
+    }
+  | {
+      readonly kind: "cloud-project";
+      readonly projectRef: ScopedProjectRef;
+      readonly projectName?: string;
+      readonly workspace: CloudProjectWorkspaceOwner;
+    };
+
+/** Surfaces in Code where an extension resource action can appear. */
+export type AppResourceActionPlacement = "menu" | "header";
+
+/** Declarative navigation/continuation target executed by the host for a resource action. */
+export type AppResourceActionTarget =
+  | {
+      readonly kind: "workspace";
+      readonly workspace?: string;
+      readonly path?: string;
+    }
+  | {
+      readonly kind: "cloud-continuation";
+      readonly threadRef: ScopedThreadRef;
+    };
+
+/** Explicit cross-mode action contributed by an extension for a Code thread or project. */
+export interface AppResourceAction {
+  readonly id: string;
+  readonly label: string;
+  readonly target: AppResourceActionTarget;
+  /** Where Code surfaces this action. Defaults to `["menu", "header"]` for threads and `["menu"]` for projects. */
+  readonly placement?: ReadonlyArray<AppResourceActionPlacement>;
+}
+
+/** Pure resolver returning extension actions for a given Code thread or project resource. */
+export type AppResourceActionsResolver = (
+  resource: AppResourceRef,
+) => ReadonlyArray<AppResourceAction>;
 
 /**
  * Host-provided typed navigation API.
@@ -79,6 +131,8 @@ export interface AppHostNavigation {
     target: AppSettingsTarget,
     options?: { readonly replace?: boolean },
   ) => Promise<void>;
+  /** Opens the host's cloud-continuation dialog for a local thread (never silently transfers). */
+  readonly openCloudContinuation: (ref: ScopedThreadRef) => void;
 }
 
 /** Read-only owning workspace metadata for a Trevize Cloud project. */
@@ -105,10 +159,33 @@ export interface CloudProjectWorkspaceLookup {
   readonly get: (projectId: ProjectId) => CloudProjectWorkspaceOwner | null;
 }
 
+/** Read-only summary of a Trevize Cloud thread from the host's T3 environment subscriptions. */
+export interface AppHostThreadSummary {
+  readonly ref: ScopedThreadRef;
+  readonly title: string;
+  readonly status: string;
+  readonly projectId: ProjectId;
+  readonly projectName: string | null;
+  readonly branch: string | null;
+  readonly updatedAt: string;
+}
+
+/**
+ * Read-only reactive lookup over the host runtime's existing T3 environment subscriptions
+ * for the Trevize Cloud environment (no new transport).
+ */
+export interface CloudThreadSubscriptionLookup {
+  /** Reactive read-only summary for a single cloud thread by runtime thread id, or `null` if not loaded. */
+  readonly threadAtom: (threadId: ThreadId) => Atom.Atom<AppHostThreadSummary | null>;
+  /** Reactive read-only list of all currently loaded Trevize Cloud threads. */
+  readonly listAtom: Atom.Atom<ReadonlyArray<AppHostThreadSummary>>;
+}
+
 /**
  * Host-owned runtime services supplied to an extension factory (`createAppExtension`).
  * Lets extensions share the host's Effect atom runtime, atom registry, Trevize Cloud
- * connection settings, and cloud project workspace lookup without importing web app internals.
+ * connection settings, cloud project workspace lookup, and existing cloud thread subscriptions
+ * without importing web app internals.
  */
 export interface AppHostServices {
   /** Shared Effect atom runtime backed by the host connection layer. */
@@ -119,6 +196,8 @@ export interface AppHostServices {
   readonly getCloudConnectionSettings: () => AppHostCloudConnectionSettings;
   /** Read-only lookup from a Trevize Cloud project to its owning workspace. */
   readonly cloudProjectWorkspaces: CloudProjectWorkspaceLookup;
+  /** Read-only lookup over existing host T3 environment subscriptions for Trevize Cloud threads. */
+  readonly cloudThreads: CloudThreadSubscriptionLookup;
 }
 
 /** Read-only host context supplied to the extension shell and workspace route subtree. */
@@ -159,6 +238,8 @@ export interface AppExtension {
   readonly WorkspaceRoute?: ComponentType<AppExtensionWorkspaceRouteProps>;
   /** Optional mode-switch actions surfaced by Code chrome. */
   readonly modeSwitchActions?: ReadonlyArray<AppModeSwitchAction>;
+  /** Optional resource-specific actions surfaced in Code's thread/project menus and thread header. */
+  readonly resourceActions?: AppResourceActionsResolver;
   /** Optional settings destinations surfaced in settings navigation. */
   readonly settingsDestinations?: ReadonlyArray<AppSettingsDestination>;
   /** Optional Effect service layer merged into the host connection runtime. */

@@ -9,6 +9,9 @@ import {
 import type {
   AppExtension,
   AppHostNavigation,
+  AppResourceAction,
+  AppResourceActionPlacement,
+  AppResourceRef,
   AppSettingsDestination,
   AppSettingsTarget,
   CloudProjectSettingsLinkContext,
@@ -68,6 +71,7 @@ export function resolveCloudProjectSettingsDestinations(
   const resolved: Array<AppSettingsDestination> = [];
   for (const destination of destinations) {
     if (destination.target.kind !== "workspace") continue;
+    if (destination.scope === "personal") continue;
     if (destination.scope !== "cloud-project" && destination.target.workspace !== undefined) {
       continue;
     }
@@ -86,12 +90,80 @@ export function resolveCloudProjectSettingsDestinations(
   return resolved;
 }
 
+/**
+ * Resolves personal settings destinations contributed by an extension for account menus.
+ * Returns `[]` in the public build.
+ */
+export function resolvePersonalSettingsDestinations(
+  extension: Pick<AppExtension, "settingsDestinations">,
+): ReadonlyArray<AppSettingsDestination> {
+  const destinations = extension.settingsDestinations;
+  if (!destinations || destinations.length === 0) {
+    return [];
+  }
+  return destinations.filter((destination) => destination.scope === "personal");
+}
+
+function defaultPlacementsForResource(
+  resource: AppResourceRef,
+): ReadonlyArray<AppResourceActionPlacement> {
+  return resource.kind === "cloud-project" ? ["menu"] : ["menu", "header"];
+}
+
+/**
+ * Resolves extension-contributed actions for a Code thread or project resource, optionally
+ * filtered to a specific surface (`"menu"` or `"header"`). Returns `[]` in the public build.
+ */
+export function resolveResourceActions(
+  extension: Pick<AppExtension, "resourceActions">,
+  resource: AppResourceRef,
+  placement?: AppResourceActionPlacement,
+): ReadonlyArray<AppResourceAction> {
+  const resolver = extension.resourceActions;
+  if (!resolver) {
+    return [];
+  }
+  const actions = resolver(resource);
+  if (actions.length === 0) {
+    return [];
+  }
+  if (placement === undefined) {
+    return actions;
+  }
+  const defaults = defaultPlacementsForResource(resource);
+  return actions.filter((action) => (action.placement ?? defaults).includes(placement));
+}
+
+/** Executes a resolved extension resource action through the host navigation API. */
+export async function executeResourceAction(
+  navigation: AppHostNavigation,
+  action: AppResourceAction,
+): Promise<void> {
+  if (action.target.kind === "cloud-continuation") {
+    navigation.openCloudContinuation(action.target.threadRef);
+    return;
+  }
+  if (action.target.workspace !== undefined) {
+    await navigation.openWorkspace(
+      action.target.workspace,
+      action.target.path !== undefined ? { path: action.target.path } : undefined,
+    );
+    return;
+  }
+  await navigation.switchMode(
+    "workspace",
+    action.target.path !== undefined ? { path: action.target.path } : undefined,
+  );
+}
+
 export function createAppHostNavigation(deps: {
   readonly navigate: NavigateHref;
   readonly memory: ModeLocationMemory;
   readonly resolveProjectKey?: (ref: ScopedProjectRef) => string;
+  readonly openCloudContinuation?: (ref: ScopedThreadRef) => void;
 }): AppHostNavigation {
   const resolveProjectKey = deps.resolveProjectKey ?? scopedProjectKey;
+  const openCloudContinuation = deps.openCloudContinuation ?? (() => {});
 
   return {
     switchMode: async (mode, options) => {
@@ -125,5 +197,6 @@ export function createAppHostNavigation(deps: {
         ...(options?.replace ? { replace: true } : {}),
       });
     },
+    openCloudContinuation,
   };
 }

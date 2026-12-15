@@ -3,10 +3,10 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { LayoutGridIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ExternalLinkIcon, LayoutGridIcon, SlidersHorizontalIcon } from "lucide-react";
 import { createContext, Suspense, useContext, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
@@ -16,7 +16,8 @@ import { isElectron } from "../env";
 import { getClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { readProject } from "../state/entities";
-import { useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
+import { openThreadHandoffDialog } from "../state/threadHandoff";
+import { isTrevizeCloudEnvironment, useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
 import { getActiveAppExtension, toCloudProjectWorkspaceOwner } from "./activeExtension";
 import {
   classifyAppMode,
@@ -25,10 +26,17 @@ import {
   parseWorkspaceRouteLocation,
   type ModeLocationMemory,
 } from "./modeLocation";
-import { createAppHostNavigation, resolveCloudProjectSettingsDestinations } from "./navigation";
+import {
+  createAppHostNavigation,
+  executeResourceAction,
+  resolveCloudProjectSettingsDestinations,
+  resolvePersonalSettingsDestinations,
+  resolveResourceActions,
+} from "./navigation";
 import type {
   AppExtension,
   AppHostContext,
+  AppResourceRef,
   CloudProjectSettingsLinkContext,
   CloudProjectWorkspaceOwner,
 } from "./types";
@@ -66,6 +74,8 @@ export function AppHostProvider({
   primaryEnvironmentAuthenticated,
   memory = hostModeLocationMemory,
   resolveProjectKey = resolveHostProjectKey,
+  openCloudContinuation = (ref: ScopedThreadRef) =>
+    openThreadHandoffDialog(ref, { preferCloud: true }),
   cloudProjectWorkspaces,
   children,
 }: {
@@ -74,6 +84,7 @@ export function AppHostProvider({
   readonly primaryEnvironmentAuthenticated: boolean;
   readonly memory?: ModeLocationMemory;
   readonly resolveProjectKey?: (ref: ScopedProjectRef) => string;
+  readonly openCloudContinuation?: (ref: ScopedThreadRef) => void;
   readonly cloudProjectWorkspaces?: ReadonlyMap<ProjectId, CloudProjectWorkspaceOwner>;
   readonly children: ReactNode;
 }) {
@@ -85,6 +96,7 @@ export function AppHostProvider({
     },
     memory,
     resolveProjectKey,
+    openCloudContinuation,
   });
 
   const getCloudProjectWorkspace = (projectId: ProjectId): CloudProjectWorkspaceOwner | null => {
@@ -248,7 +260,7 @@ export function ExtensionSettingsLinks({
 }) {
   const host = useOptionalAppHost();
   const destinations = extension.settingsDestinations?.filter(
-    (destination) => destination.scope !== "cloud-project",
+    (destination) => destination.scope !== "cloud-project" && destination.scope !== "personal",
   );
   if (!host || !destinations || destinations.length === 0) {
     return null;
@@ -283,6 +295,119 @@ export function ExtensionSettingsLinks({
         </SidebarMenu>
       </div>
     </div>
+  );
+}
+
+/** Builds a typed thread `AppResourceRef` distinguishing Trevize Cloud threads from local threads. */
+export function buildThreadResourceRef(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId;
+  readonly title?: string;
+  readonly getCloudProjectWorkspace: (projectId: ProjectId) => CloudProjectWorkspaceOwner | null;
+}): AppResourceRef {
+  if (isTrevizeCloudEnvironment(input.threadRef.environmentId)) {
+    return {
+      kind: "cloud-thread",
+      threadRef: input.threadRef,
+      projectId: input.projectId,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      workspace: input.getCloudProjectWorkspace(input.projectId),
+    };
+  }
+  return {
+    kind: "local-thread",
+    threadRef: input.threadRef,
+    projectId: input.projectId,
+    ...(input.title !== undefined ? { title: input.title } : {}),
+  };
+}
+
+/**
+ * Renders extension-contributed header actions (such as "Open in Trevize") for the active thread.
+ * Returns null in the public build or when no header-placed actions apply.
+ */
+export function ExtensionThreadHeaderActions({
+  extension = getActiveAppExtension(),
+  threadRef,
+  projectId,
+  title,
+}: {
+  readonly extension?: AppExtension;
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId;
+  readonly title?: string;
+}) {
+  const host = useOptionalAppHost();
+  if (!host) {
+    return null;
+  }
+  const resource = buildThreadResourceRef({
+    threadRef,
+    projectId,
+    ...(title !== undefined ? { title } : {}),
+    getCloudProjectWorkspace: host.getCloudProjectWorkspace,
+  });
+  const actions = resolveResourceActions(extension, resource, "header");
+  if (actions.length === 0) {
+    return null;
+  }
+
+  return (
+    <div
+      className="flex shrink-0 items-center gap-1"
+      data-extension-thread-header-actions={resource.kind}
+    >
+      {actions.map((action) => (
+        <Button
+          key={action.id}
+          type="button"
+          size="xs"
+          variant="outline"
+          data-extension-resource-action={action.id}
+          onClick={() => void executeResourceAction(host.navigation, action)}
+        >
+          <ExternalLinkIcon className="size-3.5" />
+          <span>{action.label}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Renders extension-contributed personal settings destinations in Code's account menu.
+ * Returns null in the public build or when no personal settings destinations are contributed.
+ */
+export function ExtensionPersonalSettingsLinks({
+  extension = getActiveAppExtension(),
+  onSelect,
+}: {
+  readonly extension?: AppExtension;
+  readonly onSelect?: () => void;
+}) {
+  const host = useOptionalAppHost();
+  const destinations = resolvePersonalSettingsDestinations(extension);
+  if (!host || destinations.length === 0) {
+    return null;
+  }
+
+  return (
+    <SidebarMenu>
+      {destinations.map((destination) => (
+        <SidebarMenuItem key={destination.id}>
+          <SidebarMenuButton
+            data-extension-personal-settings-destination={destination.id}
+            onClick={() => {
+              onSelect?.();
+              void host.navigation.openSettings(destination.target);
+            }}
+          >
+            <SlidersHorizontalIcon />
+            <span className="truncate">{destination.label}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </SidebarMenu>
   );
 }
 

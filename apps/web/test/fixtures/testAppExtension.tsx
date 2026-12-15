@@ -144,6 +144,36 @@ export const createAppExtension: AppExtensionFactory = (
         targetMode: "workspace",
       },
     ],
+    resourceActions: (resource) => {
+      if (resource.kind === "cloud-thread") {
+        return [
+          {
+            id: "test-open-in-workspace",
+            label: "Open in workspace",
+            target: {
+              kind: "workspace",
+              workspace: resource.workspace?.slug ?? DEFAULT_FIXTURE_WORKSPACE,
+              path: `conversations/${encodeURIComponent(resource.threadRef.threadId)}`,
+            },
+            placement: ["menu", "header"],
+          },
+        ];
+      }
+      if (resource.kind === "cloud-project") {
+        return [
+          {
+            id: "test-open-project-in-workspace",
+            label: "Open in workspace",
+            target: {
+              kind: "workspace",
+              workspace: resource.workspace.slug,
+            },
+            placement: ["menu"],
+          },
+        ];
+      }
+      return [];
+    },
     settingsDestinations: [
       {
         id: "test-workspace-settings",

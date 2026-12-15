@@ -1,12 +1,15 @@
 import * as rawAppExtensionModule from "#app-extension";
-import type { TrevizeCloudSession } from "@t3tools/client-runtime/trevize";
-import type { ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { TrevizeCloudProjection, type TrevizeCloudSession } from "@t3tools/client-runtime/trevize";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom } from "effect/reactivity";
 
 import { cloudProjectWorkspacesRef, connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentProjects } from "../state/projects";
+import { environmentThreadShells } from "../state/threads";
 import { cloudProjectWorkspacesAtom } from "../trevize/cloudEnvironment";
 import { defaultTrevizeCloudServerUrl, readStoredTrevizeSettings } from "../trevize/settingsStore";
 import type {
@@ -14,8 +17,10 @@ import type {
   AppExtensionModule,
   AppHostCloudConnectionSettings,
   AppHostServices,
+  AppHostThreadSummary,
   CloudProjectWorkspaceLookup,
   CloudProjectWorkspaceOwner,
+  CloudThreadSubscriptionLookup,
 } from "./types";
 
 export function toCloudProjectWorkspaceOwner(
@@ -46,6 +51,66 @@ function readHostCloudConnectionSettings(): AppHostCloudConnectionSettings {
   };
 }
 
+const cloudThreadSummaryAtomFamily = Atom.family((threadId: ThreadId) =>
+  Atom.make((get): AppHostThreadSummary | null => {
+    const environmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
+    const ref = scopeThreadRef(environmentId, threadId);
+    const shell = get(environmentThreadShells.threadShellAtom(ref));
+    if (shell === null) {
+      return null;
+    }
+    const project = get(
+      environmentProjects.projectAtom(scopeProjectRef(environmentId, shell.projectId)),
+    );
+    const workspaceInfo = get(cloudProjectWorkspacesAtom).get(shell.projectId);
+    return {
+      ref,
+      title: shell.title,
+      status: shell.latestRun?.status ?? shell.source.status,
+      projectId: shell.projectId,
+      projectName: project?.title ?? workspaceInfo?.projectName ?? null,
+      branch: shell.branch,
+      updatedAt: shell.updatedAt,
+    };
+  }).pipe(Atom.withLabel(`app-extension-cloud-thread:${threadId}`)),
+);
+
+const cloudThreadsListAtom: Atom.Atom<ReadonlyArray<AppHostThreadSummary>> = Atom.make(
+  (get): ReadonlyArray<AppHostThreadSummary> => {
+    const environmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
+    const shells = get(environmentThreadShells.environmentThreadsAtom(environmentId));
+    if (shells.length === 0) {
+      return [];
+    }
+    const projects = get(environmentProjects.projectsAtom);
+    const projectTitleById = new Map<ProjectId, string>();
+    for (const project of projects) {
+      if (project.environmentId === environmentId) {
+        projectTitleById.set(project.id, project.title);
+      }
+    }
+    const workspaceInfoById = get(cloudProjectWorkspacesAtom);
+    return shells.map((shell) => ({
+      ref: scopeThreadRef(environmentId, shell.id),
+      title: shell.title,
+      status: shell.status,
+      projectId: shell.projectId,
+      projectName:
+        projectTitleById.get(shell.projectId) ??
+        workspaceInfoById.get(shell.projectId)?.projectName ??
+        null,
+      branch: shell.branch,
+      updatedAt: String(shell.updatedAt),
+    }));
+  },
+).pipe(Atom.withLabel("app-extension-cloud-threads"));
+
+/** Read-only host lookup over existing T3 environment subscriptions for Trevize Cloud threads. */
+export const hostCloudThreads: CloudThreadSubscriptionLookup = {
+  threadAtom: cloudThreadSummaryAtomFamily,
+  listAtom: cloudThreadsListAtom,
+};
+
 /** Read-only host lookup from a Trevize Cloud project to its owning workspace. */
 export const hostCloudProjectWorkspaces: CloudProjectWorkspaceLookup = {
   atom: cloudProjectWorkspaceOwnersAtom,
@@ -62,6 +127,7 @@ export function createAppHostServices(): AppHostServices {
     atomRegistry: appAtomRegistry,
     getCloudConnectionSettings: readHostCloudConnectionSettings,
     cloudProjectWorkspaces: hostCloudProjectWorkspaces,
+    cloudThreads: hostCloudThreads,
   };
 }
 

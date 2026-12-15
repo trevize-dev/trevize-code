@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { TrevizeRefs } from "@t3tools/client-runtime/trevize";
-import { EnvironmentId } from "@t3tools/contracts";
+import { TrevizeCloudProjection, TrevizeRefs } from "@t3tools/client-runtime/trevize";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -27,6 +27,7 @@ import {
   AppExtensionShellSwitch,
   AppExtensionWorkspaceRouteView,
   AppHostProvider,
+  ExtensionThreadHeaderActions,
   useAppHost,
 } from "./hostContext";
 import {
@@ -105,7 +106,25 @@ function createShellTestRouter(
 
   function ThreadViewFixture() {
     const pathname = useLocation({ select: (location) => location.pathname });
-    return <div data-testid="code-thread-view">{pathname}</div>;
+    const segments = pathname.replace(/^\/+/u, "").split("/");
+    const environmentId = decodeURIComponent(segments[0] ?? "");
+    const threadId = decodeURIComponent(segments[1] ?? "");
+    return (
+      <div data-testid="code-thread-view">
+        <span>{pathname}</span>
+        {environmentId.length > 0 && threadId.length > 0 ? (
+          <ExtensionThreadHeaderActions
+            extension={extension}
+            threadRef={{
+              environmentId: EnvironmentId.make(environmentId),
+              threadId: ThreadId.make(threadId),
+            }}
+            projectId={TEST_EXTENSION_PROJECT_ID}
+            title="Fixture thread"
+          />
+        ) : null}
+      </div>
+    );
   }
 
   function ProjectViewFixture() {
@@ -382,6 +401,88 @@ describe("AppExtension shell selection and mode switching", () => {
               .element(screen.getByTestId("test-extension-workspace-slug"))
               .toHaveTextContent("beacon");
           });
+        }).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await screen[Symbol.asyncDispose]();
+              stopTracking();
+            }),
+          ),
+        );
+      }).pipe(Effect.ensuring(SubscriptionRef.set(cloudProjectWorkspacesRef, new Map()))),
+  );
+
+  it.live(
+    "shows the fixture extension's 'Open in workspace' action on a cloud thread and not on a local thread",
+    () =>
+      Effect.gen(function* () {
+        const workspaceId = TrevizeRefs.TrevizeWorkspaceId.make("ws-beacon");
+        yield* SubscriptionRef.set(
+          cloudProjectWorkspacesRef,
+          new Map([
+            [
+              TEST_EXTENSION_PROJECT_ID,
+              {
+                ref: {
+                  environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+                  workspaceId,
+                  projectId: TrevizeRefs.TrevizeCloudProjectId.make("cloud-proj-fixture"),
+                  runtimeProjectId: TEST_EXTENSION_PROJECT_ID,
+                },
+                workspaceId,
+                workspaceSlug: "beacon",
+                workspaceName: "Beacon Labs",
+                projectId: TEST_EXTENSION_PROJECT_ID,
+                projectName: "Fixture Project",
+              },
+            ],
+          ]),
+        );
+
+        const extension = createTestFixtureExtension();
+        const cloudThreadPath = `/${TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID}/thread-beacon-7`;
+        const { router, stopTracking } = createShellTestRouter(extension, cloudThreadPath);
+
+        const screen = yield* Effect.promise(async () => {
+          await router.load();
+          return await render(<RouterProvider router={router} />, { router: false });
+        });
+
+        return yield* Effect.promise(async () => {
+          // On a cloud thread, "Open in workspace" is rendered and opens that thread in its owning workspace.
+          const openAction = screen.getByRole("button", { name: "Open in workspace" });
+          await expect.element(openAction).toBeVisible();
+
+          await userEvent.click(openAction);
+          await expect.element(screen.getByTestId("test-extension-shell")).toBeVisible();
+          await expect
+            .element(screen.getByTestId("test-extension-workspace-slug"))
+            .toHaveTextContent("beacon");
+          await expect
+            .element(screen.getByTestId("test-extension-splat-value"))
+            .toHaveTextContent("conversations/thread-beacon-7");
+
+          // Navigating to a local thread shows no "Open in workspace" action from the fixture extension.
+          await router.navigate({ href: "/env-local/thread-local-1" });
+          await expect.element(screen.getByTestId("code-thread-view")).toBeVisible();
+          await expect
+            .element(screen.getByRole("button", { name: "Open in workspace" }))
+            .not.toBeInTheDocument();
+
+          // In the public default build, no action appears even on a cloud thread.
+          const publicHarness = createShellTestRouter(publicDefaultExtension, cloudThreadPath);
+          try {
+            await publicHarness.router.load();
+            await using publicScreen = await render(
+              <RouterProvider router={publicHarness.router} />,
+              { router: false },
+            );
+            await expect
+              .element(publicScreen.getByRole("button", { name: "Open in workspace" }))
+              .not.toBeInTheDocument();
+          } finally {
+            publicHarness.stopTracking();
+          }
         }).pipe(
           Effect.ensuring(
             Effect.promise(async () => {
