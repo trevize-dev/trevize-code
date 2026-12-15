@@ -16,7 +16,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
 import { environmentThreadShells } from "../state/threads";
 import { cloudProjectWorkspacesAtom } from "../trevize/cloudEnvironment";
-import { defaultTrevizeCloudServerUrl, readStoredTrevizeSettings } from "../trevize/settingsStore";
+import { resolveStoredTrevizeCloudServerUrl } from "../trevize/settingsStore";
 import type {
   AppExtension,
   AppExtensionModule,
@@ -52,7 +52,7 @@ const cloudProjectWorkspaceOwnersAtom: Atom.Atom<
 /** Reads the current effective Trevize Cloud connection settings (stored override or build default). */
 function readHostCloudConnectionSettings(): AppHostCloudConnectionSettings {
   return {
-    cloudServerUrl: readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl(),
+    cloudServerUrl: resolveStoredTrevizeCloudServerUrl(),
   };
 }
 

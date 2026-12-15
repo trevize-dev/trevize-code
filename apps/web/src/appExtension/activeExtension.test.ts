@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import {
+  TrevizeCloudSession,
   TrevizeRefs,
   createTrevizeAccount,
-  type TrevizeCloudSession,
   type TrevizeRelayTokenLookup,
 } from "@t3tools/client-runtime/trevize";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -88,7 +88,9 @@ describe("resolveAppExtensionModule and AppHostServices", () => {
     const host = createAppHostServices();
     expect(host.connectionAtomRuntime).toBe(connectionAtomRuntime);
     expect(host.atomRegistry).toBe(appAtomRegistry);
-    expect(host.getCloudConnectionSettings()).toEqual({ cloudServerUrl: null });
+    expect(host.getCloudConnectionSettings()).toEqual({
+      cloudServerUrl: TrevizeCloudSession.DEFAULT_TREVIZE_CLOUD_SERVER_URL,
+    });
     expect(host.getAuthenticatedUserId()).toBeNull();
     expect(host.authenticatedUserIdAtom).toBe(hostAuthenticatedUserIdAtom);
     expect(host.cloudProjectWorkspaces).toBe(hostCloudProjectWorkspaces);

@@ -24,6 +24,31 @@ export interface TrevizeCloudProjectWorkspaceInfo {
   readonly projectName: string;
 }
 
+export const DEFAULT_TREVIZE_CLOUD_SERVER_URL = "https://cloud.trevize.dev";
+
+export interface ResolveTrevizeCloudServerUrlInput {
+  readonly configuredUrl?: string | null | undefined;
+  readonly buildDefaultUrl?: string | null | undefined;
+}
+
+/**
+ * Resolves the effective Trevize Cloud server URL. Unset (`null`/`undefined`)
+ * falls back to `buildDefaultUrl` and then `DEFAULT_TREVIZE_CLOUD_SERVER_URL`;
+ * explicit strings (including empty/invalid) stay intact for validation.
+ */
+export function resolveTrevizeCloudServerUrl(
+  input: ResolveTrevizeCloudServerUrlInput = {},
+): string {
+  if (input.configuredUrl !== null && input.configuredUrl !== undefined) {
+    return input.configuredUrl;
+  }
+  const buildDefault = input.buildDefaultUrl?.trim() ?? "";
+  if (buildDefault.length > 0) {
+    return buildDefault;
+  }
+  return DEFAULT_TREVIZE_CLOUD_SERVER_URL;
+}
+
 export function normalizeCloudServerUrl(
   raw: string | null | undefined,
 ): { readonly httpBaseUrl: string; readonly wsBaseUrl: string } | null {

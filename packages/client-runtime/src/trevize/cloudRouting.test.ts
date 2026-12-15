@@ -72,7 +72,10 @@ import {
   type CloudRpcRouteDecision,
   type CloudServerAdvertisement,
 } from "./cloudRouting.ts";
-import type { TrevizeCloudProjectWorkspaceInfo } from "./cloudSession.ts";
+import {
+  DEFAULT_TREVIZE_CLOUD_SERVER_URL,
+  type TrevizeCloudProjectWorkspaceInfo,
+} from "./cloudSession.ts";
 import { TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID, saveTrevizeApiKey } from "./connect.ts";
 import { TrevizeWorkspaceId, makeCloudProjectRef } from "./refs.ts";
 import {
@@ -1146,7 +1149,106 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
   );
 
   it.effect(
-    "returns explicit configuration/transient errors when cloudServerUrl is missing or unreachable",
+    "connects natively using DEFAULT_TREVIZE_CLOUD_SERVER_URL when getCloudServerUrl is omitted or unset",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { stored, service: credentialStore } = makeInMemoryCredentialStore();
+          yield* saveTrevizeApiKey(TREVIZE_API_KEY).pipe(
+            Effect.provideService(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              credentialStore,
+            ),
+          );
+
+          const descriptor = makeDescriptor();
+          const serverConfig = makeServerConfig(descriptor);
+          const requestedUrls: Array<string> = [];
+
+          const http = layerRemoteHttpClient((input, init = {}) => {
+            const url = String(input);
+            requestedUrls.push(url);
+            if (url === `${DEFAULT_TREVIZE_CLOUD_SERVER_URL}/.well-known/t3/environment`) {
+              return Promise.resolve(Response.json(descriptor));
+            }
+            if (
+              url === `${DEFAULT_TREVIZE_CLOUD_SERVER_URL}/oauth/token` &&
+              init.method === "POST"
+            ) {
+              return Promise.resolve(
+                Response.json({
+                  access_token: "tvz_default_url_token",
+                  issued_token_type: AuthAccessTokenType,
+                  token_type: "Bearer",
+                  expires_in: 3600,
+                  scope: `${AuthOrchestrationReadScope} ${AuthOrchestrationOperateScope}`,
+                }),
+              );
+            }
+            return Promise.resolve(Response.json({}, { status: 404 }));
+          });
+
+          const baseDriver = ConnectionDriver.ConnectionDriver.of({
+            connect: (entry) =>
+              Effect.sync(() => {
+                const profile = Option.getOrUndefined(entry.profile);
+                const httpBaseUrl =
+                  profile?._tag === "BearerConnectionProfile"
+                    ? profile.httpBaseUrl
+                    : DEFAULT_TREVIZE_CLOUD_SERVER_URL;
+                const cred = stored.get(TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID);
+                const token = cred?._tag === "BearerConnectionCredential" ? cred.token : "missing";
+                const prepared: PreparedConnection = {
+                  environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+                  label: TREVIZE_CLOUD_LABEL,
+                  httpBaseUrl,
+                  socketUrl: `${httpBaseUrl.replace(/^https/u, "wss")}/ws`,
+                  httpAuthorization: { _tag: "Bearer", token },
+                  target: entry.target,
+                  descriptor,
+                };
+                return {
+                  prepared,
+                  session: makeFakeRpcSession({}, serverConfig),
+                  refusedRouteIds: [],
+                };
+              }),
+            preflight: () => Effect.succeed("ready" as const),
+            checkHost: () => Effect.succeed("answered" as const),
+          });
+
+          // 1. No options at all -> falls back to DEFAULT_TREVIZE_CLOUD_SERVER_URL.
+          const defaultDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver).pipe(
+            Effect.provide(http),
+            Effect.provideService(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              credentialStore,
+            ),
+          );
+          const defaultLease = yield* defaultDriver.connect(makeCloudEntry(), () => Effect.void);
+          expect(defaultLease.prepared.httpBaseUrl).toBe(DEFAULT_TREVIZE_CLOUD_SERVER_URL);
+
+          // 2. getCloudServerUrl returning null (unset) -> also uses DEFAULT_TREVIZE_CLOUD_SERVER_URL.
+          const unsetDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
+            getCloudServerUrl: () => null,
+          }).pipe(
+            Effect.provide(http),
+            Effect.provideService(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              credentialStore,
+            ),
+          );
+          const unsetLease = yield* unsetDriver.connect(makeCloudEntry(), () => Effect.void);
+          expect(unsetLease.prepared.httpBaseUrl).toBe(DEFAULT_TREVIZE_CLOUD_SERVER_URL);
+          expect(requestedUrls).toContain(
+            `${DEFAULT_TREVIZE_CLOUD_SERVER_URL}/.well-known/t3/environment`,
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "returns user-actionable configuration errors for cleared/invalid URLs and transient errors when unreachable",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1181,9 +1283,9 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
             Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 })),
           );
 
-          // 1. Missing cloudServerUrl -> ConnectionBlockedError(configuration)
-          const missingUrlDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
-            getCloudServerUrl: () => null,
+          // 1. Explicitly cleared URL ("") -> actionable ConnectionBlockedError(configuration)
+          const clearedUrlDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
+            getCloudServerUrl: () => "   ",
           }).pipe(
             Effect.provide(http),
             Effect.provideService(
@@ -1191,20 +1293,47 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
               credentialStore,
             ),
           );
-          const missingExit = yield* Effect.exit(
-            missingUrlDriver.connect(makeCloudEntry(), () => Effect.void),
+          const clearedExit = yield* Effect.exit(
+            clearedUrlDriver.connect(makeCloudEntry(), () => Effect.void),
           );
-          expect(Exit.isFailure(missingExit)).toBe(true);
-          if (Exit.isFailure(missingExit)) {
-            const err = Cause.findErrorOption(missingExit.cause);
+          expect(Exit.isFailure(clearedExit)).toBe(true);
+          if (Exit.isFailure(clearedExit)) {
+            const err = Cause.findErrorOption(clearedExit.cause);
             expect(Option.isSome(err)).toBe(true);
             if (Option.isSome(err)) {
               expect(err.value._tag).toBe("ConnectionBlockedError");
               expect(err.value.reason).toBe("configuration");
+              expect(err.value.detail).toContain("empty");
+              expect(err.value.detail).toContain("http:// or https://");
             }
           }
 
-          // 2. Unreachable descriptor -> ConnectionTransientError
+          // 2. Invalid URL -> actionable ConnectionBlockedError(configuration) quoting the bad URL
+          const invalidUrlDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
+            getCloudServerUrl: () => "ftp://bad.example.test",
+          }).pipe(
+            Effect.provide(http),
+            Effect.provideService(
+              ConnectionCredentialStore.ConnectionCredentialStore,
+              credentialStore,
+            ),
+          );
+          const invalidExit = yield* Effect.exit(
+            invalidUrlDriver.connect(makeCloudEntry(), () => Effect.void),
+          );
+          expect(Exit.isFailure(invalidExit)).toBe(true);
+          if (Exit.isFailure(invalidExit)) {
+            const err = Cause.findErrorOption(invalidExit.cause);
+            expect(Option.isSome(err)).toBe(true);
+            if (Option.isSome(err)) {
+              expect(err.value._tag).toBe("ConnectionBlockedError");
+              expect(err.value.reason).toBe("configuration");
+              expect(err.value.detail).toContain("ftp://bad.example.test");
+              expect(err.value.detail).toContain("http:// or https://");
+            }
+          }
+
+          // 3. Unreachable descriptor -> ConnectionTransientError
           const unreachableDriver = yield* decorateConnectionDriverForTrevizeCloud(baseDriver, {
             getCloudServerUrl: () => CLOUD_SERVER_URL,
           }).pipe(
@@ -1226,7 +1355,7 @@ describe("decorateConnectionDriverForTrevizeCloud native routing & auth", () => 
             }
           }
 
-          // 3. Non-cloud environments pass straight through to baseDriver.
+          // 4. Non-cloud environments pass straight through to baseDriver.
           const otherEntry: ConnectionCatalogEntry = {
             target: new BearerConnectionTarget({
               environmentId: EnvironmentId.make("env_other"),

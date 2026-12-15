@@ -56,6 +56,7 @@ import {
 import {
   cloudApiConfigFromPrepared,
   normalizeCloudServerUrl,
+  resolveTrevizeCloudServerUrl,
   type TrevizeCloudProjectWorkspaceInfo,
 } from "./cloudSession.ts";
 import { TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID, loadTrevizeApiKey } from "./connect.ts";
@@ -85,7 +86,13 @@ export const loadTrevizeCloudRegistration = Effect.fn(
     readonly cloudServerUrl?: string | null;
   },
 ) {
-  const hasCloudServer = normalizeCloudServerUrl(settings.cloudServerUrl) !== null;
+  const hasExplicitCloudServer =
+    settings.cloudServerUrl !== null && settings.cloudServerUrl !== undefined;
+  const hasCloudServer =
+    hasExplicitCloudServer ||
+    normalizeCloudServerUrl(
+      resolveTrevizeCloudServerUrl({ configuredUrl: settings.cloudServerUrl }),
+    ) !== null;
   if (!settings.cloudAdapter && !hasCloudServer) {
     return Option.none<BearerConnectionRegistration>();
   }
@@ -359,12 +366,19 @@ export const decorateConnectionDriverForTrevizeCloud: (
         });
       }
 
-      const rawCloudServerUrl = options?.getCloudServerUrl?.() ?? null;
-      const cloudServer = normalizeCloudServerUrl(rawCloudServerUrl);
+      const rawCloudServerUrl = options?.getCloudServerUrl?.();
+      const effectiveCloudServerUrl = resolveTrevizeCloudServerUrl({
+        configuredUrl: rawCloudServerUrl,
+      });
+      const cloudServer = normalizeCloudServerUrl(effectiveCloudServerUrl);
       if (cloudServer === null) {
+        const trimmed = effectiveCloudServerUrl.trim();
         return yield* new ConnectionBlockedError({
           reason: "configuration",
-          detail: "Trevize Cloud server URL is not configured.",
+          detail:
+            trimmed.length === 0
+              ? "Trevize Cloud server URL is empty. Enter a valid http:// or https:// URL in Trevize Cloud settings, or clear the override to use the default."
+              : `Trevize Cloud server URL "${trimmed}" is invalid. Enter a valid http:// or https:// URL in Trevize Cloud settings, or clear the override to use the default.`,
         });
       }
 

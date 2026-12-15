@@ -13,13 +13,38 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import {
+  DEFAULT_TREVIZE_CLOUD_SERVER_URL,
   cloudApiConfigFromPrepared,
   makeCloudAdapterUnsupportedError,
   makeTrevizeCloudAdapterClient,
   normalizeCloudServerUrl,
+  resolveTrevizeCloudServerUrl,
 } from "./cloudSession.ts";
 
 describe("cloudSession adapter-only helpers", () => {
+  it("resolves unset cloudServerUrl to build default or DEFAULT_TREVIZE_CLOUD_SERVER_URL while preserving explicit overrides", () => {
+    expect(resolveTrevizeCloudServerUrl()).toBe(DEFAULT_TREVIZE_CLOUD_SERVER_URL);
+    expect(resolveTrevizeCloudServerUrl({ configuredUrl: null })).toBe(
+      DEFAULT_TREVIZE_CLOUD_SERVER_URL,
+    );
+    expect(
+      resolveTrevizeCloudServerUrl({
+        configuredUrl: null,
+        buildDefaultUrl: "  https://cloud-pr.trevize.example.test  ",
+      }),
+    ).toBe("https://cloud-pr.trevize.example.test");
+    expect(
+      resolveTrevizeCloudServerUrl({
+        configuredUrl: "https://custom.trevize.example.test",
+        buildDefaultUrl: "https://cloud-pr.trevize.example.test",
+      }),
+    ).toBe("https://custom.trevize.example.test");
+    // Explicit empty or invalid strings are preserved so the driver can surface an actionable error.
+    expect(resolveTrevizeCloudServerUrl({ configuredUrl: "" })).toBe("");
+    expect(resolveTrevizeCloudServerUrl({ configuredUrl: "   " })).toBe("   ");
+    expect(resolveTrevizeCloudServerUrl({ configuredUrl: "not-a-url" })).toBe("not-a-url");
+  });
+
   it("normalizes HTTP/HTTPS cloud server URLs into httpBaseUrl and wsBaseUrl", () => {
     expect(normalizeCloudServerUrl("https://cloud.trevize.example.test///")).toEqual({
       httpBaseUrl: "https://cloud.trevize.example.test",

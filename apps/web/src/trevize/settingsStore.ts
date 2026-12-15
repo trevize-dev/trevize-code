@@ -1,4 +1,4 @@
-import { TrevizeApi, TrevizeSync } from "@t3tools/client-runtime/trevize";
+import { TrevizeApi, TrevizeCloudSession, TrevizeSync } from "@t3tools/client-runtime/trevize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -15,8 +15,19 @@ export function defaultTrevizeBaseUrl(): string {
   return import.meta.env.VITE_TREVIZE_API_URL?.trim() || TrevizeApi.DEFAULT_TREVIZE_API_URL;
 }
 
-export function defaultTrevizeCloudServerUrl(): string | null {
-  return import.meta.env.VITE_TREVIZE_CLOUD_SERVER_URL?.trim() || null;
+export function defaultTrevizeCloudServerUrl(): string {
+  return TrevizeCloudSession.resolveTrevizeCloudServerUrl({
+    buildDefaultUrl: import.meta.env.VITE_TREVIZE_CLOUD_SERVER_URL,
+  });
+}
+
+export function resolveStoredTrevizeCloudServerUrl(
+  settings: Pick<TrevizeSync.TrevizeClientSettings, "cloudServerUrl"> = readStoredTrevizeSettings(),
+): string {
+  return TrevizeCloudSession.resolveTrevizeCloudServerUrl({
+    configuredUrl: settings.cloudServerUrl,
+    buildDefaultUrl: defaultTrevizeCloudServerUrl(),
+  });
 }
 
 export function defaultTrevizeSettings(): TrevizeSync.TrevizeClientSettings {

@@ -69,7 +69,10 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
-import { defaultTrevizeCloudServerUrl, readStoredTrevizeSettings } from "../trevize/settingsStore";
+import {
+  readStoredTrevizeSettings,
+  resolveStoredTrevizeCloudServerUrl,
+} from "../trevize/settingsStore";
 
 let nextObservedRpcRequestId = 0;
 
@@ -727,7 +730,7 @@ const layerPlatformConnectionSource = Layer.effect(
       const storedTrevizeSettings = readStoredTrevizeSettings();
       const trevizeCloud = yield* TrevizeCloudDriver.loadTrevizeCloudRegistration({
         ...storedTrevizeSettings,
-        cloudServerUrl: storedTrevizeSettings.cloudServerUrl ?? defaultTrevizeCloudServerUrl(),
+        cloudServerUrl: resolveStoredTrevizeCloudServerUrl(storedTrevizeSettings),
       }).pipe(Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore));
       if (Option.isSome(trevizeCloud)) {
         registrations.push(trevizeCloud.value);

@@ -23,9 +23,9 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import {
-  defaultTrevizeCloudServerUrl,
   layerTrevizeSettingsStore,
   readStoredTrevizeSettings,
+  resolveStoredTrevizeCloudServerUrl,
 } from "../trevize/settingsStore";
 import * as ConnectionPlatform from "./platform";
 
@@ -57,8 +57,7 @@ export const cloudProjectWorkspacesRef: SubscriptionRef.SubscriptionRef<
   >(new Map()),
 );
 
-const getTrevizeCloudServerUrl = (): string | null =>
-  readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl();
+const getTrevizeCloudServerUrl = (): string => resolveStoredTrevizeCloudServerUrl();
 
 const getTrevizeCloudAdapterOverrides = () => readStoredTrevizeSettings().cloudAdapterOverrides;
 

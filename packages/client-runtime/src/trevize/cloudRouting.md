@@ -101,13 +101,13 @@ While the retired native-parity adapter code is absent, forcing a native-parity 
 
 ## Rollback Procedure
 
-After the adapter-deletion commit (`refactor(trevize): remove native-parity cloud adapter paths`), rolling back to the full dual-path adapter fallback is a single clean revert:
+After the adapter-deletion commit (`4e30d29774`, `refactor(trevize): remove native-parity cloud adapter paths`) and the follow-up default cloud server URL / mobile wiring fix commit on top of it, rolling back to Commit 1's full dual-path adapter fallback reverts **both** commits together:
 
 ```bash
-git revert <commit-2-sha>
+git revert <default-url-fix-sha> 4e30d297743021b165f6e76d0d66f1c79c0667d1
 ```
 
-Reverting that commit restores:
+Reverting those commits restores:
 
 1. The full legacy REST/SSE adapter (`makeTrevizeCloudSession`, `cloudProjection.ts`, `messageIds.ts`, HTTP snapshot/diff loader decorators, and `TREVIZE_CLOUD_SESSION_STATE`).
 2. Automatic fallback to the adapter whenever `cloudServerUrl` is absent or unreachable.
