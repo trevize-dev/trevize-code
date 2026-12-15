@@ -6,6 +6,7 @@ export { CloudThreadDecodeError, CloudThreadProtocolMismatchError } from "./clou
 export * as TrevizeCloudHandoff from "./cloudHandoff.ts";
 export { CloudHandoffSandboxError } from "./cloudHandoff.ts";
 export * as TrevizeCloudSession from "./cloudSession.ts";
+export * as TrevizeCloudRouting from "./cloudRouting.ts";
 export * as TrevizeCloudDriver from "./cloudDriver.ts";
 export * as TrevizeRefs from "./refs.ts";
 export * as TrevizeWorkspaceIsolation from "./workspaceIsolation.ts";

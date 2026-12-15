@@ -55,10 +55,16 @@ export const cloudProjectWorkspacesRef: SubscriptionRef.SubscriptionRef<
 const getTrevizeCloudServerUrl = (): string | null =>
   readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl();
 
+const getTrevizeCloudAdapterOverrides = () => readStoredTrevizeSettings().cloudAdapterOverrides;
+
 const layerSnapshotLoader = Layer.mergeAll(
-  // Trevize: bypass HTTP snapshots for the virtual `trevize-cloud` environment so state uses its session streams.
-  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
-  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
+  // Trevize: use native HTTP snapshots when `trevize-cloud` connects natively, or bypass for adapter mode.
+  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloudOptions({
+    getAdapterOverrides: getTrevizeCloudAdapterOverrides,
+  }),
+  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloudOptions({
+    getAdapterOverrides: getTrevizeCloudAdapterOverrides,
+  }),
   ThreadHistoryController.layer,
   TrevizeCloudDriver.layerPullRequestDiffLoaderWithTrevizeCloud({
     getCloudServerUrl: getTrevizeCloudServerUrl,
@@ -82,6 +88,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       decorateDriver: (base) =>
         TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud(base, {
           getCloudServerUrl: getTrevizeCloudServerUrl,
+          getAdapterOverrides: getTrevizeCloudAdapterOverrides,
           projectWorkspacesRef: cloudProjectWorkspacesRef,
         }),
     }),

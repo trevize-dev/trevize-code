@@ -219,8 +219,12 @@ function makeEnvironmentSessionAtoms<R, E>(
         if (prepared === null || Option.isNone(connection)) {
           return Effect.never;
         }
-        // Trevize: the virtual cloud environment has no auth endpoint to ask.
-        if (prepared.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID) {
+        // Trevize: only the virtual adapter-only cloud environment lacks an auth endpoint;
+        // a native cloud-server connection carries a descriptor and serves GET /api/auth/session.
+        if (
+          prepared.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID &&
+          prepared.descriptor === undefined
+        ) {
           return Effect.succeed(TREVIZE_CLOUD_SESSION_STATE);
         }
         if (connection.value !== backoffConnection) {

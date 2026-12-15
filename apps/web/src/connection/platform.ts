@@ -69,7 +69,7 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
-import { readStoredTrevizeSettings } from "../trevize/settingsStore";
+import { defaultTrevizeCloudServerUrl, readStoredTrevizeSettings } from "../trevize/settingsStore";
 
 let nextObservedRpcRequestId = 0;
 
@@ -723,10 +723,12 @@ const layerPlatformConnectionSource = Layer.effect(
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
 
-      // Trevize: the virtual `trevize-cloud` environment, while the opt-in cloudAdapter is on.
-      const trevizeCloud = yield* TrevizeCloudDriver.loadTrevizeCloudRegistration(
-        readStoredTrevizeSettings(),
-      ).pipe(Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore));
+      // Trevize: register `trevize-cloud` when signed in with a cloud server URL or cloudAdapter.
+      const storedTrevizeSettings = readStoredTrevizeSettings();
+      const trevizeCloud = yield* TrevizeCloudDriver.loadTrevizeCloudRegistration({
+        ...storedTrevizeSettings,
+        cloudServerUrl: storedTrevizeSettings.cloudServerUrl ?? defaultTrevizeCloudServerUrl(),
+      }).pipe(Effect.provideService(CredentialStore.ConnectionCredentialStore, credentialStore));
       if (Option.isSome(trevizeCloud)) {
         registrations.push(trevizeCloud.value);
       }

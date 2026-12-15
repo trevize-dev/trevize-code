@@ -57,6 +57,7 @@ import {
   type TrevizeWorkspace,
   type TrevizeWorkspaceMember,
 } from "./api.ts";
+import { CloudRpcAdapterOverride } from "./cloudRouting.ts";
 import {
   connectTrevizeEnvironment,
   findSavedTrevizeEnvironment,
@@ -81,6 +82,13 @@ export const TrevizeClientSettings = Schema.Struct({
   cloudServerUrl: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /**
+   * Runtime rollback override forcing named `trevize-cloud` RPC method groups
+   * (or `"all"`) to the client adapter instead of the native cloud server.
+   */
+  cloudAdapterOverrides: Schema.Array(CloudRpcAdapterOverride).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
   managedOrigins: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -97,6 +105,7 @@ export function defaultTrevizeClientSettings(
     autoConnect: true,
     cloudAdapter: false,
     cloudServerUrl,
+    cloudAdapterOverrides: [] as ReadonlyArray<CloudRpcAdapterOverride>,
     managedOrigins: [],
   };
 }

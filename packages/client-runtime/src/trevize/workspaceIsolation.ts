@@ -250,15 +250,20 @@ export const makeWorkspaceSubscriptionRegistry: Effect.Effect<WorkspaceSubscript
   });
 
 const isTrevizeApiError = Schema.is(TrevizeApiError);
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 const MEMBERSHIP_REVOKED_PATTERN =
-  /\b(?:membership[_\s-]?revoked|access[_\s-]?removed|not an active member|not a member|removed from (?:this |the )?workspace)\b/i;
+  /\b(?:membership[_\s-]?revoked|access[_\s-]?removed|(?:workspace|project|thread|principal)[_\s-]?access[_\s-]?revoked|principal[_\s-]?revoked|access[_\s-]?denied|not an active member|not a member|removed from (?:this |the )?workspace)\b/i;
 
 /**
  * True when an error indicates the caller lost authorization or workspace
- * membership (HTTP 401, HTTP 403, `unauthorized`, or membership-revoked body).
+ * membership (HTTP 401/403, `EnvironmentAuthorizationError`, `unauthorized`,
+ * or a membership-revoked denial code/body).
  */
 export function isWorkspaceAccessRevokedError(error: unknown): boolean {
+  if (isEnvironmentAuthorizationError(error)) {
+    return true;
+  }
   if (isTrevizeApiError(error)) {
     if (error.status === 401 || error.status === 403 || error.reason === "unauthorized") {
       return true;

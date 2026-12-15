@@ -92,6 +92,7 @@ describe("TrevizeClientSettings", () => {
       autoConnect: true,
       cloudAdapter: false,
       cloudServerUrl: null,
+      cloudAdapterOverrides: [],
       managedOrigins: [],
     });
   });
