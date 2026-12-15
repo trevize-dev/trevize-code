@@ -5,7 +5,8 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type { ProjectProvidersState } from "@t3tools/client-runtime/state/server";
 import * as Option from "effect/Option";
 import { useState } from "react";
 
@@ -18,6 +19,7 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import { projectProvidersStateAtom } from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -68,6 +70,25 @@ export function readEnvironmentProviders(environmentId: EnvironmentId) {
   return appAtomRegistry
     .get(environmentPresentations.providersByEnvironmentAtom)
     .get(environmentId);
+}
+
+/**
+ * Resolves providers for a specific `(environmentId, cwd)`. Stock T3 servers use the
+ * environment's config providers with per-cwd snapshot overrides; on-demand servers
+ * (such as Trevize Cloud) resolve providers per project via `server.refreshProviders({ cwd })`.
+ */
+export function useProjectProviders(
+  environmentId: EnvironmentId | null | undefined,
+  cwd: string | null | undefined,
+): ProjectProvidersState {
+  return useAtomValue(projectProvidersStateAtom(environmentId, cwd));
+}
+
+export function readProjectProviders(
+  environmentId: EnvironmentId,
+  cwd: string | null | undefined,
+): ReadonlyArray<ServerProvider> {
+  return appAtomRegistry.get(projectProvidersStateAtom(environmentId, cwd)).providers;
 }
 
 export function usePrimaryEnvironmentId(): EnvironmentId | null {

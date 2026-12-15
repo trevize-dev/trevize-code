@@ -21,6 +21,10 @@ interface ForbiddenPattern {
 
 const BASE_FORBIDDEN_PATTERNS: ReadonlyArray<ForbiddenPattern> = [
   {
+    label: "private @trevize/ package specifier",
+    regex: /(?:^|[^a-z0-9._-])@trevize\/[a-z0-9._-]+/gi,
+  },
+  {
     label: "private package trevize-ui",
     regex: /(?:^|[^a-z0-9_-])(?:@[a-z0-9._-]+\/)?trevize-ui(?=$|[^a-z0-9_-])/gi,
   },

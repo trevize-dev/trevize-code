@@ -191,6 +191,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/tools"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
+      includeManagedSandboxes={pathname === "/settings/diagnostics"}
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.
         void navigate({

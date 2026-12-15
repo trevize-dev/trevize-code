@@ -2409,4 +2409,32 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
   );
+
+  it.effect(
+    "evicts cached projection data and persisted cache when authorization is revoked on an open thread",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          socketSnapshots: true,
+        });
+        yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.data));
+
+        yield* Queue.offer(
+          harness.inputs,
+          new EnvironmentAuthorizationError({
+            message: "Workspace access removed (ws_beacon): membership_revoked",
+            requiredScope: "orchestration:read",
+          }),
+        );
+        const settled = yield* awaitThreadState(
+          harness.observed,
+          (value) => Option.isSome(value.error) && Option.isNone(value.data),
+        );
+        expect(settled.status).toBe("empty");
+        expect(Option.isNone(settled.data)).toBe(true);
+        expect(Option.getOrUndefined(settled.error)).toContain("Workspace access removed");
+        expect(yield* Ref.get(harness.removedThreads)).toContain(THREAD_ID);
+      }),
+  );
 });

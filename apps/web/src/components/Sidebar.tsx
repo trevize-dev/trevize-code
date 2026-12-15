@@ -1,6 +1,10 @@
+import { appExtension as buildAppExtension } from "#app-extension";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
+import { useOptionalAppHost } from "../appExtension/hostContext";
+import { resolveCloudProjectSettingsDestinations } from "../appExtension/navigation";
+import { isTrevizeCloudEnvironment, useCloudProjectWorkspaces } from "../trevize/cloudEnvironment";
 import { openNewAppTab } from "../appTabNavigation";
 import { buildThreadTabUrl } from "../appTabsStore";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -1322,6 +1326,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const appHost = useOptionalAppHost();
+  const cloudProjectWorkspaces = useCloudProjectWorkspaces();
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1330,6 +1336,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      const cloudMember = group.memberProjects.find((member) =>
+        isTrevizeCloudEnvironment(member.environmentId),
+      );
+      const cloudWorkspace = cloudMember
+        ? (cloudProjectWorkspaces.get(cloudMember.id) ?? null)
+        : null;
+      const cloudDestinations =
+        appHost !== null && cloudWorkspace !== null
+          ? resolveCloudProjectSettingsDestinations(buildAppExtension, {
+              workspaceId: cloudWorkspace.workspaceId,
+              workspaceSlug: cloudWorkspace.workspaceSlug,
+              workspaceName: cloudWorkspace.workspaceName,
+              projectId: cloudWorkspace.projectId,
+              projectName: cloudWorkspace.projectName,
+            })
+          : [];
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1344,12 +1366,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
+              ...cloudDestinations.map((destination) => ({
+                id: `extension-settings:${destination.id}`,
+                label: destination.label,
+                icon: "settings",
+              })),
             ],
             position,
             source,
           ),
         );
         if (clicked._tag === "Failure") return;
+        if (clicked.value?.startsWith("extension-settings:") && appHost !== null) {
+          const destinationId = clicked.value.slice("extension-settings:".length);
+          const match = cloudDestinations.find((destination) => destination.id === destinationId);
+          if (match) {
+            void appHost.navigation.openSettings(match.target);
+          }
+          return;
+        }
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);

@@ -7,6 +7,8 @@ export * as TrevizeCloudHandoff from "./cloudHandoff.ts";
 export { CloudHandoffSandboxError } from "./cloudHandoff.ts";
 export * as TrevizeCloudSession from "./cloudSession.ts";
 export * as TrevizeCloudDriver from "./cloudDriver.ts";
+export * as TrevizeRefs from "./refs.ts";
+export * as TrevizeWorkspaceIsolation from "./workspaceIsolation.ts";
 export * from "./connect.ts";
 export * from "./deviceAuth.ts";
 export * as TrevizeSync from "./sync.ts";

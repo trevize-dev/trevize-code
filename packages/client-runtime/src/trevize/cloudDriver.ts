@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type * as SubscriptionRef from "effect/SubscriptionRef";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
 
 import {
   BearerConnectionCredential,
@@ -35,6 +35,7 @@ import {
   cloudApiConfigFromPrepared,
   makeTrevizeCloudSession,
   normalizeCloudServerUrl,
+  type TrevizeCloudProjectWorkspaceInfo,
   type TrevizeCloudWakeProgress,
 } from "./cloudSession.ts";
 import { loadTrevizeApiKey } from "./connect.ts";
@@ -85,6 +86,9 @@ export const loadTrevizeCloudRegistration = Effect.fn(
 export interface TrevizeCloudDriverOptions {
   readonly wakeProgressRef?: SubscriptionRef.SubscriptionRef<
     ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
+  >;
+  readonly projectWorkspacesRef?: SubscriptionRef.SubscriptionRef<
+    ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
   >;
   readonly getCloudServerUrl?: () => string | null;
 }
@@ -169,6 +173,9 @@ export const decorateConnectionDriverForTrevizeCloud: (
         config: cloudApiConfigFromPrepared({ httpBaseUrl: profile.httpBaseUrl, token }),
         ...(Option.isSome(focusWakeups) ? { wakeups: focusWakeups.value } : {}),
         ...(options?.wakeProgressRef ? { wakeProgressRef: options.wakeProgressRef } : {}),
+        ...(options?.projectWorkspacesRef
+          ? { projectWorkspacesRef: options.projectWorkspacesRef }
+          : {}),
         ...(cloudServerUrl !== null ? { cloudServerUrl } : {}),
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       yield* reportProgress({ stage: "synchronizing", prepared, session });

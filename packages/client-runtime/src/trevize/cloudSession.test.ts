@@ -55,7 +55,9 @@ import {
   TREVIZE_CLOUD_CONNECTION_ID,
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
+  cloudProjectWorkspaceRoot,
 } from "./cloudProjection.ts";
+import { TrevizeWorkspaceId } from "./refs.ts";
 import {
   PULL_REQUEST_WS_METHODS,
   isRetryablePullRequestTransportError,
@@ -104,6 +106,15 @@ function layerFakeHttp(calls: Array<RecordedCall>, handler: (req: RecordedCall) 
     calls.push(call);
     return Promise.resolve(handler(call));
   });
+}
+
+function readBodyRecord(body: unknown): Record<string, unknown> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    out[key] = value;
+  }
+  return out;
 }
 
 function sampleSnapshotJson(sandboxProjectId: string) {
@@ -161,55 +172,101 @@ function sampleSnapshotJson(sandboxProjectId: string) {
 }
 
 describe("makeTrevizeCloudSession", () => {
-  it.effect("synthesizes initialConfig with cloud providers and falls back on 404", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const calls: Array<RecordedCall> = [];
-        const http = layerFakeHttp(calls, (req) => {
-          if (req.url.endsWith("/api/v1/workspaces")) {
-            return Response.json({
-              items: [
-                { id: "ws_1", name: "Acme", slug: "acme" },
-                { id: "ws_2", name: "Beta", slug: "beta" },
-              ],
-            });
-          }
-          if (req.url.endsWith("/workspaces/ws_1/cloud-providers")) {
-            return Response.json({
-              providers: [
-                {
-                  providerInstanceId: "claudeAgent",
-                  driver: "claudeAgent",
-                  displayName: "Claude",
-                  available: true,
-                  reason: null,
-                  defaultModel: "claude-sonnet-4-6",
-                  models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
-                },
-              ],
-            });
-          }
-          if (req.url.endsWith("/workspaces/ws_2/cloud-providers")) {
+  it.effect(
+    "keeps connection-wide providers empty and resolves per-project providers on demand via server.refreshProviders",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const calls: Array<RecordedCall> = [];
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({
+                items: [
+                  { id: "ws_1", name: "Acme", slug: "acme" },
+                  { id: "ws_2", name: "Beta", slug: "beta" },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_1")) {
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_1",
+                    workspaceId: "ws_1",
+                    name: "Acme App",
+                    repositories: [],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_2")) {
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_2",
+                    workspaceId: "ws_2",
+                    name: "Beta App",
+                    repositories: [],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.endsWith("/workspaces/ws_1/cloud-providers")) {
+              return Response.json({
+                providers: [
+                  {
+                    providerInstanceId: "claudeAgent",
+                    driver: "claudeAgent",
+                    displayName: "Claude",
+                    available: true,
+                    reason: null,
+                    defaultModel: "claude-sonnet-4-6",
+                    models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
+                  },
+                ],
+              });
+            }
+            if (req.url.endsWith("/workspaces/ws_2/cloud-providers")) {
+              return Response.json({}, { status: 404 });
+            }
             return Response.json({}, { status: 404 });
-          }
-          return Response.json({}, { status: 404 });
-        });
+          });
 
-        const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
-        const initial = yield* session.initialConfig;
+          const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+          const initial = yield* session.initialConfig;
 
-        expect(initial.environment.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
-        expect(initial.environment.platform.machine).toBe("cloud");
-        expect(initial.threadSnapshotPagination).toBe(true);
-        expect(initial.providers).toHaveLength(1);
-        expect(initial.providers[0]?.instanceId).toBe("claudeAgent");
+          expect(initial.environment.environmentId).toBe(TREVIZE_CLOUD_ENVIRONMENT_ID);
+          expect(initial.environment.platform.machine).toBe("cloud");
+          expect(initial.environment.capabilities.providerWorkspaceSnapshotsOnDemand).toBe(true);
+          expect(initial.threadSnapshotPagination).toBe(true);
+          // Connection-wide config never merges providers across workspaces.
+          expect(initial.providers).toEqual([]);
 
-        const firstConfigEvent = yield* session
-          .subscribeServerConfig()
-          .pipe(Stream.take(1), Stream.runCollect);
-        expect(firstConfigEvent[0]?.type).toBe("snapshot");
-      }),
-    ),
+          const connectionWide = yield* session.client[WS_METHODS.serverRefreshProviders]({});
+          expect(connectionWide.providers).toEqual([]);
+
+          const acmeProviders = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot("proj_1"),
+          });
+          expect(acmeProviders.providers).toHaveLength(1);
+          expect(acmeProviders.providers[0]?.instanceId).toBe("claudeAgent");
+          expect(acmeProviders.providers[0]?.auth.workspaceId).toBe("ws_1");
+
+          const betaProviders = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot("proj_2"),
+          });
+          expect(betaProviders.providers).toEqual([]);
+
+          const firstConfigEvent = yield* session
+            .subscribeServerConfig()
+            .pipe(Stream.take(1), Stream.runCollect);
+          expect(firstConfigEvent[0]?.type).toBe("snapshot");
+        }),
+      ),
   );
 
   it.effect(
@@ -1495,5 +1552,526 @@ describe("cloudDriver decorators", () => {
         "https://trevize.example.test",
       ]);
     }),
+  );
+
+  it.effect(
+    "isolates two workspaces (Acme permits Claude, Beacon permits Codex) on one cloud connection and evicts Beacon on revocation while Acme keeps working",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let beaconRevoked = false;
+          const calls: Array<RecordedCall> = [];
+          const acmeThreadPostBodies: Array<Record<string, unknown>> = [];
+          const beaconThreadPostBodies: Array<Record<string, unknown>> = [];
+          const projectPatchCalls: Array<{ readonly url: string; readonly body: unknown }> = [];
+          const acmeTurnCommands: Array<Record<string, unknown>> = [];
+
+          const http = layerFakeHttp(calls, (req) => {
+            if (req.url.endsWith("/api/v1/workspaces")) {
+              return Response.json({
+                items: beaconRevoked
+                  ? [{ id: "ws_acme", name: "Acme", slug: "acme" }]
+                  : [
+                      { id: "ws_acme", name: "Acme", slug: "acme" },
+                      { id: "ws_beacon", name: "Beacon", slug: "beacon" },
+                    ],
+              });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_acme")) {
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_acme",
+                    workspaceId: "ws_acme",
+                    name: "Acme Core",
+                    repositories: [{ repositoryId: "10", folder: null }],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/projects?workspaceId=ws_beacon")) {
+              if (beaconRevoked) {
+                return Response.json(
+                  { error: "membership_revoked: Workspace membership removed" },
+                  { status: 403 },
+                );
+              }
+              return Response.json({
+                projects: [
+                  {
+                    id: "proj_beacon",
+                    workspaceId: "ws_beacon",
+                    name: "Beacon Core",
+                    repositories: [{ repositoryId: "20", folder: null }],
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                    updatedAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/workspaces/ws_acme/repositories")) {
+              return Response.json({
+                items: [{ id: 10, name: "core", fullName: "acme/core", private: true }],
+              });
+            }
+            if (req.url.includes("/workspaces/ws_beacon/repositories")) {
+              if (beaconRevoked) {
+                return Response.json({ error: "membership_revoked" }, { status: 403 });
+              }
+              return Response.json({
+                items: [{ id: 20, name: "core", fullName: "beacon/core", private: true }],
+              });
+            }
+            if (req.url.endsWith("/workspaces/ws_acme/cloud-providers")) {
+              return Response.json({
+                providers: [
+                  {
+                    providerInstanceId: "claudeAgent",
+                    driver: "claudeAgent",
+                    displayName: "Claude",
+                    available: true,
+                    reason: null,
+                    defaultModel: "claude-sonnet-4-6",
+                    models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
+                  },
+                  {
+                    providerInstanceId: "codex",
+                    driver: "codex",
+                    displayName: "Codex",
+                    available: false,
+                    reason: "Codex is disabled in Acme",
+                    defaultModel: null,
+                    models: null,
+                  },
+                ],
+              });
+            }
+            if (req.url.endsWith("/workspaces/ws_beacon/cloud-providers")) {
+              if (beaconRevoked) {
+                return Response.json(
+                  { error: "membership_revoked: Access to Beacon removed" },
+                  { status: 403 },
+                );
+              }
+              return Response.json({
+                providers: [
+                  {
+                    providerInstanceId: "claudeAgent",
+                    driver: "claudeAgent",
+                    displayName: "Claude",
+                    available: false,
+                    reason: "Claude is disabled in Beacon",
+                    defaultModel: null,
+                    models: null,
+                  },
+                  {
+                    providerInstanceId: "codex",
+                    driver: "codex",
+                    displayName: "Codex",
+                    available: true,
+                    reason: null,
+                    defaultModel: "gpt-5.4",
+                    models: [{ id: "gpt-5.4", displayName: "GPT-5.4" }],
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/threads?workspaceId=ws_acme&spaceId=none")) {
+              return Response.json({
+                threads: [
+                  {
+                    id: "tvz_thr_acme",
+                    environmentId: "env_acme",
+                    workspaceId: "ws_acme",
+                    projectId: "proj_acme",
+                    runtimeThreadId: "rt_thr_acme",
+                    title: "Acme thread",
+                    sourceKind: "manual",
+                    status: "idle",
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.url.includes("/api/v1/threads?workspaceId=ws_beacon&spaceId=none")) {
+              if (beaconRevoked) {
+                return Response.json({ error: "membership_revoked" }, { status: 403 });
+              }
+              return Response.json({
+                threads: [
+                  {
+                    id: "tvz_thr_beacon",
+                    environmentId: "env_beacon",
+                    workspaceId: "ws_beacon",
+                    projectId: "proj_beacon",
+                    runtimeThreadId: "rt_thr_beacon",
+                    title: "Beacon thread",
+                    sourceKind: "manual",
+                    status: "idle",
+                    createdAt: "2026-10-01T00:00:00.000Z",
+                  },
+                ],
+              });
+            }
+            if (req.method === "POST" && req.url.endsWith("/api/v1/threads")) {
+              const body = readBodyRecord(req.body);
+              if (body.projectId === "proj_acme") {
+                acmeThreadPostBodies.push(body);
+                return Response.json({
+                  id: "tvz_thr_acme_new",
+                  environmentId: "env_acme",
+                  workspaceId: "ws_acme",
+                  projectId: "proj_acme",
+                  runtimeThreadId: "rt_thr_acme_new",
+                  title: "Acme task",
+                  sourceKind: "api",
+                  status: "dispatching",
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                });
+              }
+              if (body.projectId === "proj_beacon") {
+                beaconThreadPostBodies.push(body);
+                if (body.providerInstanceId === "claudeAgent") {
+                  return Response.json(
+                    { error: "Provider claudeAgent is not permitted in Beacon" },
+                    { status: 422 },
+                  );
+                }
+                return Response.json({
+                  id: "tvz_thr_beacon_new",
+                  environmentId: "env_beacon",
+                  workspaceId: "ws_beacon",
+                  projectId: "proj_beacon",
+                  runtimeThreadId: "rt_thr_beacon_new",
+                  title: "Beacon task",
+                  sourceKind: "api",
+                  status: "dispatching",
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                });
+              }
+            }
+            if (
+              req.method === "POST" &&
+              (req.url.endsWith("/api/v1/threads/tvz_thr_acme/messages") ||
+                req.url.endsWith("/api/v1/threads/tvz_thr_acme_new/messages"))
+            ) {
+              const body = readBodyRecord(req.body);
+              acmeTurnCommands.push(body);
+              return Response.json({
+                threadId: "tvz_thr_acme",
+                runtimeThreadId: "rt_thr_acme",
+                status: "running",
+                messageId: "msg_acme_2",
+                runId: "run_acme_2",
+              });
+            }
+            if (req.method === "PATCH" && req.url.includes("/api/v1/projects/")) {
+              projectPatchCalls.push({ url: req.url, body: req.body });
+              if (req.url.endsWith("/api/v1/projects/proj_beacon")) {
+                if (beaconRevoked) {
+                  return Response.json({ error: "membership_revoked" }, { status: 403 });
+                }
+                return Response.json({
+                  id: "proj_beacon",
+                  workspaceId: "ws_beacon",
+                  name: "Beacon Renamed",
+                  repositories: [{ repositoryId: "20", folder: null }],
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                  updatedAt: "2026-10-02T00:00:00.000Z",
+                });
+              }
+              if (req.url.endsWith("/api/v1/projects/proj_acme")) {
+                return Response.json({
+                  id: "proj_acme",
+                  workspaceId: "ws_acme",
+                  name: "Acme Renamed",
+                  repositories: [{ repositoryId: "10", folder: null }],
+                  createdAt: "2026-10-01T00:00:00.000Z",
+                  updatedAt: "2026-10-02T00:00:00.000Z",
+                });
+              }
+            }
+            if (req.url.endsWith("/api/v1/threads/tvz_thr_acme/events")) {
+              const encoder = new TextEncoder();
+              const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  const snapshot = sampleSnapshotJson("sandbox_acme");
+                  snapshot.projection.thread.id = "rt_thr_acme";
+                  const frame = JSON.stringify({
+                    protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    sequence: 3,
+                    kind: "snapshot",
+                    item: snapshot,
+                  });
+                  controller.enqueue(encoder.encode(`id: 3\ndata: ${frame}\n\n`));
+                },
+              });
+              return new Response(stream, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
+            if (req.url.endsWith("/api/v1/threads/tvz_thr_beacon/events")) {
+              if (beaconRevoked) {
+                return Response.json(
+                  { error: "membership_revoked: Beacon access removed" },
+                  { status: 403 },
+                );
+              }
+              const encoder = new TextEncoder();
+              const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  const snapshot = sampleSnapshotJson("sandbox_beacon");
+                  snapshot.projection.thread.id = "rt_thr_beacon";
+                  const frame = JSON.stringify({
+                    protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    sequence: 3,
+                    kind: "snapshot",
+                    item: snapshot,
+                  });
+                  controller.enqueue(encoder.encode(`id: 3\ndata: ${frame}\n\n`));
+                },
+              });
+              return new Response(stream, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
+            return Response.json({}, { status: 404 });
+          });
+
+          const session = yield* makeTrevizeCloudSession({ config }).pipe(Effect.provide(http));
+
+          // 1. Load shell across both workspaces on the single Trevize Cloud connection.
+          const shellItems = yield* session.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell](
+            {},
+          ).pipe(Stream.take(2), Stream.runCollect);
+          expect(shellItems[0]?.kind).toBe("snapshot");
+
+          // Verify typed resource references carry owning workspace and distinct runtimeThreadId.
+          const acmeProjectRef = Option.getOrUndefined(
+            yield* session.projectRef(ProjectId.make("proj_acme")),
+          );
+          const beaconProjectRef = Option.getOrUndefined(
+            yield* session.projectRef(ProjectId.make("proj_beacon")),
+          );
+          expect(acmeProjectRef?.workspaceId).toBe("ws_acme");
+          expect(beaconProjectRef?.workspaceId).toBe("ws_beacon");
+          const acmeThreadRef = Option.getOrUndefined(
+            yield* session.threadRef(ThreadId.make("rt_thr_acme")),
+          );
+          expect(acmeThreadRef?.trevizeThreadId).toBe("tvz_thr_acme");
+          expect(acmeThreadRef?.runtimeThreadId).toBe("rt_thr_acme");
+          expect(acmeThreadRef?.workspaceId).toBe("ws_acme");
+
+          // 2. Each project exposes only its own providers with owning workspace attribution.
+          const acmeProviders = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot("proj_acme"),
+          });
+          const beaconProviders = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot("proj_beacon"),
+          });
+
+          const acmeClaude = acmeProviders.providers.find((p) => p.instanceId === "claudeAgent");
+          const acmeCodex = acmeProviders.providers.find((p) => p.instanceId === "codex");
+          expect(acmeClaude?.enabled).toBe(true);
+          expect(acmeClaude?.availability).toBe("available");
+          expect(acmeClaude?.auth.workspaceId).toBe("ws_acme");
+          expect(acmeCodex?.enabled).toBe(false);
+          expect(acmeCodex?.availability).toBe("unavailable");
+          expect(acmeCodex?.auth.workspaceId).toBe("ws_acme");
+
+          const beaconClaude = beaconProviders.providers.find(
+            (p) => p.instanceId === "claudeAgent",
+          );
+          const beaconCodex = beaconProviders.providers.find((p) => p.instanceId === "codex");
+          expect(beaconClaude?.enabled).toBe(false);
+          expect(beaconClaude?.availability).toBe("unavailable");
+          expect(beaconClaude?.auth.workspaceId).toBe("ws_beacon");
+          expect(beaconCodex?.enabled).toBe(true);
+          expect(beaconCodex?.availability).toBe("available");
+          expect(beaconCodex?.auth.workspaceId).toBe("ws_beacon");
+
+          // 3. Starting runs in two tabs isolates execution context and selection.
+          const dispatch = session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand];
+          const launch = session.client[ORCHESTRATION_V2_WS_METHODS.launchThread];
+
+          // Launch Acme run with Claude; verify workspaceId + projectId + provider.
+          const launchedAcme = yield* launch({
+            commandId: CommandId.make("cmd_acme_launch"),
+            projectId: ProjectId.make("proj_acme"),
+            title: TrimmedNonEmptyString.make("Acme task"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
+            },
+            runtimeMode: DEFAULT_RUNTIME_MODE,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { text: "Hello Acme", attachments: [] },
+          });
+          expect(launchedAcme.threadId).toBe("rt_thr_acme_new");
+          expect(launchedAcme.projection.thread.projectId).toBe("proj_acme");
+
+          // Launch Beacon run with Codex in a second tab.
+          const launchedBeacon = yield* launch({
+            commandId: CommandId.make("cmd_beacon_launch"),
+            projectId: ProjectId.make("proj_beacon"),
+            title: TrimmedNonEmptyString.make("Beacon task"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: TrimmedNonEmptyString.make("gpt-5.4"),
+            },
+            runtimeMode: DEFAULT_RUNTIME_MODE,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { text: "Hello Beacon", attachments: [] },
+          });
+          expect(launchedBeacon.threadId).toBe("rt_thr_beacon_new");
+          expect(launchedBeacon.projection.thread.projectId).toBe("proj_beacon");
+
+          expect(acmeThreadPostBodies).toHaveLength(1);
+          expect(acmeThreadPostBodies[0]?.workspaceId).toBe("ws_acme");
+          expect(acmeThreadPostBodies[0]?.projectId).toBe("proj_acme");
+          expect(acmeThreadPostBodies[0]?.providerInstanceId).toBe("claudeAgent");
+
+          expect(beaconThreadPostBodies).toHaveLength(1);
+          expect(beaconThreadPostBodies[0]?.workspaceId).toBe("ws_beacon");
+          expect(beaconThreadPostBodies[0]?.projectId).toBe("proj_beacon");
+          expect(beaconThreadPostBodies[0]?.providerInstanceId).toBe("codex");
+
+          // Changing Beacon tab's model selection must not leak into Acme's next turn.
+          yield* dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("cmd_beacon_sel"),
+            threadId: ThreadId.make("rt_thr_beacon"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: TrimmedNonEmptyString.make("gpt-5.4"),
+            },
+          });
+
+          // Attempting a disallowed provider (Claude in Beacon) fails cleanly without affecting Acme.
+          const rejectedExit = yield* Effect.exit(
+            launch({
+              commandId: CommandId.make("cmd_beacon_bad_launch"),
+              projectId: ProjectId.make("proj_beacon"),
+              title: TrimmedNonEmptyString.make("Disallowed"),
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: TrimmedNonEmptyString.make("claude-sonnet-4-6"),
+              },
+              runtimeMode: DEFAULT_RUNTIME_MODE,
+              interactionMode: "default",
+              workspaceStrategy: { type: "root" },
+              initialMessage: { text: "Should fail", attachments: [] },
+            }),
+          );
+          expect(Exit.isFailure(rejectedExit)).toBe(true);
+
+          // Follow-up turn on existing Acme thread still routes to Acme with its own context (no Codex leakage).
+          yield* dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("cmd_acme_followup"),
+            threadId: ThreadId.make("rt_thr_acme"),
+            messageId: MessageId.make("msg_acme_2"),
+            text: "Continue in Acme",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          expect(acmeTurnCommands).toHaveLength(1);
+          expect(acmeTurnCommands[0]?.provider).toBeUndefined();
+
+          // 4. Settings writes target the named project's owning workspace.
+          const renamedBeacon = yield* session.client[WS_METHODS.projectsMutate]({
+            type: "project.update",
+            commandId: CommandId.make("cmd_rename_beacon"),
+            projectId: ProjectId.make("proj_beacon"),
+            title: TrimmedNonEmptyString.make("Beacon Renamed"),
+          });
+          expect(renamedBeacon.id).toBe("proj_beacon");
+          expect(projectPatchCalls[0]?.url).toContain("/api/v1/projects/proj_beacon");
+
+          // 5. Open live subscriptions on both Acme and Beacon tabs, then revoke Beacon access.
+          const acmeStreamFiber = yield* session.client[
+            ORCHESTRATION_V2_WS_METHODS.subscribeThread
+          ]({
+            threadId: ThreadId.make("rt_thr_acme"),
+          }).pipe(Stream.runCollect, Effect.forkScoped);
+          const beaconStreamFiber = yield* session.client[
+            ORCHESTRATION_V2_WS_METHODS.subscribeThread
+          ]({
+            threadId: ThreadId.make("rt_thr_beacon"),
+          }).pipe(Stream.runCollect, Effect.forkScoped);
+
+          // Allow both subscriptions to register and emit their initial snapshots.
+          yield* TestClock.adjust("50 millis");
+          expect(
+            yield* session.activeWorkspaceSubscriptions(TrevizeWorkspaceId.make("ws_acme")),
+          ).toBe(1);
+          expect(
+            yield* session.activeWorkspaceSubscriptions(TrevizeWorkspaceId.make("ws_beacon")),
+          ).toBe(1);
+          expect(
+            (yield* session.cachedWorkspaceResources(TrevizeWorkspaceId.make("ws_beacon"))).length,
+          ).toBeGreaterThan(0);
+
+          // Revoke Beacon membership on the server and trigger a fresh read on Beacon.
+          beaconRevoked = true;
+          const revokedRefreshExit = yield* Effect.exit(
+            session.client[WS_METHODS.serverRefreshProviders]({
+              cwd: cloudProjectWorkspaceRoot("proj_beacon"),
+              fresh: true,
+            }),
+          );
+          expect(Exit.isFailure(revokedRefreshExit)).toBe(true);
+          if (Exit.isFailure(revokedRefreshExit)) {
+            const err = Cause.squash(revokedRefreshExit.cause);
+            expect(err).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+          }
+
+          // Beacon's active subscription terminates with EnvironmentAuthorizationError and its caches are evicted.
+          const beaconStreamExit = yield* Fiber.await(beaconStreamFiber);
+          expect(Exit.isFailure(beaconStreamExit)).toBe(true);
+          if (Exit.isFailure(beaconStreamExit)) {
+            const err = Cause.squash(beaconStreamExit.cause);
+            expect(err).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+          }
+          expect(
+            yield* session.activeWorkspaceSubscriptions(TrevizeWorkspaceId.make("ws_beacon")),
+          ).toBe(0);
+          expect(
+            yield* session.cachedWorkspaceResources(TrevizeWorkspaceId.make("ws_beacon")),
+          ).toEqual([]);
+
+          // Acme's subscription, caches, providers, and project writes keep working unaffected!
+          expect(
+            yield* session.activeWorkspaceSubscriptions(TrevizeWorkspaceId.make("ws_acme")),
+          ).toBe(1);
+          expect(
+            (yield* session.cachedWorkspaceResources(TrevizeWorkspaceId.make("ws_acme"))).length,
+          ).toBeGreaterThan(0);
+          const acmeProvidersAfter = yield* session.client[WS_METHODS.serverRefreshProviders]({
+            cwd: cloudProjectWorkspaceRoot("proj_acme"),
+            fresh: true,
+          });
+          expect(
+            acmeProvidersAfter.providers.find((p) => p.instanceId === "claudeAgent")?.enabled,
+          ).toBe(true);
+          const renamedAcme = yield* session.client[WS_METHODS.projectsMutate]({
+            type: "project.update",
+            commandId: CommandId.make("cmd_rename_acme"),
+            projectId: ProjectId.make("proj_acme"),
+            title: TrimmedNonEmptyString.make("Acme Renamed"),
+          });
+          expect(renamedAcme.id).toBe("proj_acme");
+
+          yield* Fiber.interrupt(acmeStreamFiber);
+        }),
+      ),
   );
 });

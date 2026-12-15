@@ -16,11 +16,28 @@ export type AppSettingsTarget =
   | { readonly kind: "workspace"; readonly workspace?: string; readonly path: string }
   | { readonly kind: "code"; readonly path: `/settings${string}` };
 
+/**
+ * Where Code surfaces an extension-contributed settings destination:
+ * - `global` (default): Code's settings sidebar navigation.
+ * - `cloud-project`: cloud project settings and menus, bound to that project's owning workspace.
+ */
+export type AppSettingsDestinationScope = "global" | "cloud-project";
+
 /** Settings link contributed by an extension to Code and extension chrome. */
 export interface AppSettingsDestination {
   readonly id: string;
   readonly label: string;
   readonly target: AppSettingsTarget;
+  readonly scope?: AppSettingsDestinationScope;
+}
+
+/** Owning workspace and project metadata supplied when resolving cloud-project settings links. */
+export interface CloudProjectSettingsLinkContext {
+  readonly workspaceId: string;
+  readonly workspaceSlug: string;
+  readonly workspaceName: string;
+  readonly projectId: string;
+  readonly projectName?: string;
 }
 
 /** Mode-switch action contributed by an extension. */

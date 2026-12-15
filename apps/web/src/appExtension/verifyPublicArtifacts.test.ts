@@ -25,10 +25,16 @@ describe("scanPublicArtifacts", () => {
     withTempDist(
       {
         "index.html": "<html><script src='/assets/index.js'></script></html>",
-        "assets/index.js": "export const appExtension = {}; console.log('trevize-code');",
+        "assets/index.js":
+          "import '@t3tools/contracts'; export const appExtension = {}; console.log('trevize-code');",
         "assets/index.js.map": JSON.stringify({
           version: 3,
-          sources: ["../src/appExtension/defaultExtension.ts", "../src/trevize/Spaces.tsx"],
+          sources: [
+            "../src/appExtension/defaultExtension.ts",
+            "../src/trevize/Spaces.tsx",
+            "../../packages/contracts/src/index.ts",
+            "node_modules/@t3tools/client-runtime/src/index.ts",
+          ],
         }),
       },
       (dir) => {
@@ -49,9 +55,44 @@ describe("scanPublicArtifacts", () => {
       (dir) => {
         const findings = scanPublicArtifacts(dir);
         expect(findings.map((finding) => [finding.file, finding.label])).toEqual([
+          ["assets/chunk-a.js", "private @trevize/ package specifier"],
           ["assets/chunk-a.js", "private package trevize-ui"],
           ["assets/chunk-a.js", "private package trevize-client"],
           ["assets/chunk-b.js.map", "private package trevize-contracts"],
+        ]);
+      },
+    );
+  });
+
+  it("rejects any @trevize/ package specifier in bundles and source maps", () => {
+    withTempDist(
+      {
+        "assets/chunk-contracts.js": 'import { foo } from "@trevize/contracts";',
+        "assets/chunk-server.js": 'const pkg = "@trevize/cloud-server/rpc";',
+        "assets/chunk-ui.js.map": JSON.stringify({
+          version: 3,
+          sources: ["../../../node_modules/@trevize/ui/dist/index.js"],
+        }),
+        "assets/chunk-client.js.map": JSON.stringify({
+          version: 3,
+          sources: ["../../../node_modules/@trevize/client/src/index.ts"],
+        }),
+      },
+      (dir) => {
+        const findings = scanPublicArtifacts(dir);
+        expect(findings.map((finding) => [finding.file, finding.label, finding.match])).toEqual([
+          ["assets/chunk-client.js.map", "private @trevize/ package specifier", "/@trevize/client"],
+          [
+            "assets/chunk-contracts.js",
+            "private @trevize/ package specifier",
+            '"@trevize/contracts',
+          ],
+          [
+            "assets/chunk-server.js",
+            "private @trevize/ package specifier",
+            '"@trevize/cloud-server',
+          ],
+          ["assets/chunk-ui.js.map", "private @trevize/ package specifier", "/@trevize/ui"],
         ]);
       },
     );

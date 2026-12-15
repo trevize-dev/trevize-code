@@ -15,6 +15,7 @@ import {
   buildProjectRouteHref,
   buildThreadRouteHref,
   createAppHostNavigation,
+  resolveCloudProjectSettingsDestinations,
   resolveSettingsTargetHref,
 } from "./navigation";
 
@@ -190,5 +191,54 @@ describe("createAppHostNavigation", () => {
         path: "settings/members",
       }),
     ).toBe(`${WORKSPACE_ROUTE_PREFIX}/acme/settings/members`);
+  });
+
+  it("resolves cloud project settings links against the project's owning workspace and shows nothing in public builds", () => {
+    const context = {
+      workspaceId: "ws_beacon",
+      workspaceSlug: "beacon",
+      workspaceName: "Beacon",
+      projectId: ProjectId.make("proj_beacon"),
+      projectName: "Beacon Core",
+    };
+
+    // Public build has no extension destinations -> renders nothing extra.
+    expect(resolveCloudProjectSettingsDestinations({}, context)).toEqual([]);
+
+    const extension = {
+      settingsDestinations: [
+        {
+          id: "pinned-other-workspace",
+          label: "Acme settings",
+          target: { kind: "workspace" as const, workspace: "acme", path: "settings" },
+        },
+        {
+          id: "project-workspace",
+          label: "{workspaceName} project settings",
+          scope: "cloud-project" as const,
+          target: {
+            kind: "workspace" as const,
+            path: "settings/projects/{projectId}",
+          },
+        },
+      ],
+    };
+
+    const resolved = resolveCloudProjectSettingsDestinations(extension, context);
+    expect(resolved).toEqual([
+      {
+        id: "project-workspace",
+        label: "Beacon project settings",
+        scope: "cloud-project",
+        target: {
+          kind: "workspace",
+          workspace: "beacon",
+          path: "settings/projects/proj_beacon",
+        },
+      },
+    ]);
+    expect(resolveSettingsTargetHref(resolved[0]!.target)).toBe(
+      `${WORKSPACE_ROUTE_PREFIX}/beacon/settings/projects/proj_beacon`,
+    );
   });
 });

@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
+import { TrevizeWorkspaceId } from "./refs.ts";
 import type {
   TrevizeCloudProvider,
   TrevizeProject,
@@ -27,11 +28,13 @@ import {
   TREVIZE_CLOUD_ENVIRONMENT_ID,
   TREVIZE_CLOUD_LABEL,
   buildCloudRepositoryIdentity,
+  cloudProjectWorkspaceRoot,
   cloudThreadSettledAt,
   decodeCloudThreadStreamItem,
   mapCloudProvidersToServerProviders,
   mapTrevizeProjectsToProjectShells,
   mapTrevizeThreadToThreadShell,
+  parseCloudProjectIdFromWorkspaceRoot,
   rewriteThreadStreamItemProjectId,
   synthesizeCloudServerConfig,
 } from "./cloudProjection.ts";
@@ -50,6 +53,7 @@ describe("cloudProjection", () => {
       expect(config.threadSnapshotPagination).toBe(true);
       expect(config.availableEditors).toEqual([]);
       expect(config.providers).toEqual([]);
+      expect(config.environment.capabilities.providerWorkspaceSnapshotsOnDemand).toBe(true);
       expect(config.environment.capabilities.repositoryIdentity).toBe(true);
       expect(config.environment.capabilities.threadStop).toBe(true);
       expect(config.environment.capabilities.attachmentUploads).toBeUndefined();
@@ -145,7 +149,7 @@ describe("cloudProjection", () => {
       ).toBe(true);
     });
 
-    it("deduplicates providers across workspaces, preferring an available instance", () => {
+    it("fails closed on duplicate provider ids and attaches workspaceId attribution and cwd snapshot", () => {
       const result = mapCloudProvidersToServerProviders(
         [
           {
@@ -153,7 +157,7 @@ describe("cloudProjection", () => {
             driver: "codex",
             displayName: "Codex",
             available: false,
-            reason: "Missing key",
+            reason: "Disabled by workspace policy",
             defaultModel: null,
             models: null,
           },
@@ -166,13 +170,45 @@ describe("cloudProjection", () => {
             defaultModel: "gpt-5.4",
             models: [{ id: "gpt-5.4", displayName: "GPT-5.4" }],
           },
+          {
+            providerInstanceId: "claudeAgent",
+            driver: "claudeAgent",
+            displayName: "Claude",
+            available: true,
+            reason: null,
+            defaultModel: "claude-sonnet-4-6",
+            models: [{ id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6" }],
+          },
         ],
         NOW_ISO,
+        {
+          workspaceId: TrevizeWorkspaceId.make("ws_acme"),
+          workspaceSnapshotCwd: "/trevize/proj_acme",
+        },
       );
 
-      expect(result).toHaveLength(1);
-      expect(result[0]?.status).toBe("ready");
-      expect(result[0]?.models[0]?.slug).toBe("gpt-5.4");
+      expect(result).toHaveLength(2);
+      // Duplicate codex fails closed (never upgrades unavailable to available).
+      expect(result[0]?.instanceId).toBe("codex");
+      expect(result[0]?.enabled).toBe(false);
+      expect(result[0]?.availability).toBe("unavailable");
+      expect(result[0]?.auth.workspaceId).toBe("ws_acme");
+      expect(result[0]?.workspaceSnapshots?.[0]?.cwd).toBe("/trevize/proj_acme");
+
+      expect(result[1]?.instanceId).toBe("claudeAgent");
+      expect(result[1]?.enabled).toBe(true);
+      expect(result[1]?.availability).toBe("available");
+      expect(result[1]?.auth.workspaceId).toBe("ws_acme");
+      expect(result[1]?.workspaceSnapshots?.[0]?.cwd).toBe("/trevize/proj_acme");
+    });
+
+    it("parses and validates /trevize/<projectId> workspace roots", () => {
+      expect(cloudProjectWorkspaceRoot("proj_acme")).toBe("/trevize/proj_acme");
+      expect(parseCloudProjectIdFromWorkspaceRoot("/trevize/proj_acme")).toBe("proj_acme");
+      expect(parseCloudProjectIdFromWorkspaceRoot("/trevize/proj_acme/")).toBe("proj_acme");
+      expect(parseCloudProjectIdFromWorkspaceRoot("/trevize/proj_acme/nested")).toBe("proj_acme");
+      expect(parseCloudProjectIdFromWorkspaceRoot("/trevize/..")).toBeNull();
+      expect(parseCloudProjectIdFromWorkspaceRoot("/Users/dev/repo")).toBeNull();
     });
   });
 

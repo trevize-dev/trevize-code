@@ -24,8 +24,8 @@ import {
   parseWorkspaceRouteLocation,
   type ModeLocationMemory,
 } from "./modeLocation";
-import { createAppHostNavigation } from "./navigation";
-import type { AppExtension, AppHostContext } from "./types";
+import { createAppHostNavigation, resolveCloudProjectSettingsDestinations } from "./navigation";
+import type { AppExtension, AppHostContext, CloudProjectSettingsLinkContext } from "./types";
 
 const AppHostReactContext = createContext<AppHostContext | null>(null);
 
@@ -42,7 +42,7 @@ function resolveHostProjectKey(ref: ScopedProjectRef): string {
   );
 }
 
-function useOptionalAppHost(): AppHostContext | null {
+export function useOptionalAppHost(): AppHostContext | null {
   return useContext(AppHostReactContext);
 }
 
@@ -229,7 +229,9 @@ export function ExtensionSettingsLinks({
   readonly compactSearchOpen: boolean;
 }) {
   const host = useOptionalAppHost();
-  const destinations = extension.settingsDestinations;
+  const destinations = extension.settingsDestinations?.filter(
+    (destination) => destination.scope !== "cloud-project",
+  );
   if (!host || !destinations || destinations.length === 0) {
     return null;
   }
@@ -262,6 +264,44 @@ export function ExtensionSettingsLinks({
           ))}
         </SidebarMenu>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Renders extension-contributed workspace/project settings links for a specific
+ * Trevize Cloud project. Returns null in the public build or when no links apply.
+ */
+export function CloudProjectExtensionSettingsLinks({
+  extension = buildAppExtension,
+  project,
+}: {
+  readonly extension?: AppExtension;
+  readonly project: CloudProjectSettingsLinkContext;
+}) {
+  const host = useOptionalAppHost();
+  const destinations = resolveCloudProjectSettingsDestinations(extension, project);
+  if (!host || destinations.length === 0) {
+    return null;
+  }
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2.5 sm:px-4"
+      data-cloud-project-extension-links={project.workspaceSlug}
+    >
+      {destinations.map((destination) => (
+        <Button
+          key={destination.id}
+          size="xs"
+          variant="outline"
+          data-cloud-project-settings-destination={destination.id}
+          onClick={() => void host.navigation.openSettings(destination.target)}
+        >
+          <SlidersHorizontalIcon className="size-3.5" />
+          <span>{destination.label}</span>
+        </Button>
+      ))}
     </div>
   );
 }

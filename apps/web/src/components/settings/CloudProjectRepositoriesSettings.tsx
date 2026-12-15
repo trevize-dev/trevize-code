@@ -5,10 +5,11 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { TrevizeApi } from "@t3tools/client-runtime/trevize";
+import { TrevizeWorkspaceIsolation, type TrevizeApi } from "@t3tools/client-runtime/trevize";
 import { msg, T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 
+import { CloudProjectExtensionSettingsLinks } from "../../appExtension/hostContext";
 import { m } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
 import * as Trevize from "../../trevize/commands";
@@ -35,6 +36,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 type Loaded = {
   readonly project: TrevizeApi.TrevizeProject;
+  readonly workspace: TrevizeApi.TrevizeWorkspace | null;
   readonly workspaceRepositories: ReadonlyArray<TrevizeApi.TrevizeRepository>;
 };
 
@@ -58,6 +60,7 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
   });
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [accessRemoved, setAccessRemoved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
 
@@ -69,7 +72,11 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
       if (result._tag === "Success") {
         setLoaded(result.value);
         setLoadError(null);
+        setAccessRemoved(false);
       } else {
+        const failure = squashAtomCommandFailure(result);
+        setLoaded(null);
+        setAccessRemoved(TrevizeWorkspaceIsolation.isWorkspaceAccessRevokedError(failure));
         setLoadError(failureMessage(result, m(msg("Could not load the project from Trevize."))));
       }
     });
@@ -82,14 +89,25 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
     repositories: ReadonlyArray<TrevizeApi.TrevizeProjectRepository>,
     failureTitle: string,
   ): Promise<boolean> => {
+    if (loaded === null) return false;
     setSaving(true);
-    const result = await updateRepositories({ projectId, repositories });
+    const result = await updateRepositories({
+      projectId,
+      workspaceId: loaded.project.workspaceId,
+      repositories,
+    });
     setSaving(false);
     if (result._tag === "Success") {
       setLoaded((current) => (current ? { ...current, project: result.value } : current));
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      if (TrevizeWorkspaceIsolation.isWorkspaceAccessRevokedError(failure)) {
+        setLoaded(null);
+        setAccessRemoved(true);
+        setLoadError(failureMessage(result, m(msg("Access to this workspace was removed."))));
+      }
       toastManager.add({
         type: "error",
         title: failureTitle,
@@ -122,11 +140,17 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
     >
       {loaded === null ? (
         <p className="flex items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground sm:px-4">
-          {loadError ?? (
-            <>
-              <Spinner size="sm" />
-              <T>Loading repositories…</T>
-            </>
+          {accessRemoved ? (
+            <span>
+              <T>Access removed.</T> {loadError}
+            </span>
+          ) : (
+            (loadError ?? (
+              <>
+                <Spinner size="sm" />
+                <T>Loading repositories…</T>
+              </>
+            ))
           )}
         </p>
       ) : (
@@ -163,6 +187,17 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           <T>A project needs at least one repository.</T>
         </p>
+      ) : null}
+      {loaded !== null && loaded.workspace !== null ? (
+        <CloudProjectExtensionSettingsLinks
+          project={{
+            workspaceId: loaded.workspace.id,
+            workspaceSlug: loaded.workspace.slug,
+            workspaceName: loaded.workspace.name,
+            projectId: loaded.project.id,
+            projectName: loaded.project.name,
+          }}
+        />
       ) : null}
       {addOpen && loaded !== null ? (
         <AddCloudRepositoriesDialog

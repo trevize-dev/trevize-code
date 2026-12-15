@@ -1,9 +1,15 @@
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
 import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
-import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
+import {
+  TrevizeCloudDriver,
+  type TrevizeCloudSession,
+  TrevizeSync,
+} from "@t3tools/client-runtime/trevize";
+import type { ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
@@ -38,6 +44,14 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
+export const cloudProjectWorkspacesRef: SubscriptionRef.SubscriptionRef<
+  ReadonlyMap<ProjectId, TrevizeCloudSession.TrevizeCloudProjectWorkspaceInfo>
+> = Effect.runSync(
+  SubscriptionRef.make<
+    ReadonlyMap<ProjectId, TrevizeCloudSession.TrevizeCloudProjectWorkspaceInfo>
+  >(new Map()),
+);
+
 const getTrevizeCloudServerUrl = (): string | null =>
   readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl();
 
@@ -68,6 +82,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       decorateDriver: (base) =>
         TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud(base, {
           getCloudServerUrl: getTrevizeCloudServerUrl,
+          projectWorkspacesRef: cloudProjectWorkspacesRef,
         }),
     }),
   ),

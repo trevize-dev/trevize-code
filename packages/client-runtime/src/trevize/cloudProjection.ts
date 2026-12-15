@@ -43,6 +43,7 @@ import type {
   TrevizeThreadEventFrame,
   TrevizeWorkspace,
 } from "./api.ts";
+import { TrevizeWorkspaceId } from "./refs.ts";
 
 export const TREVIZE_CLOUD_ENVIRONMENT_ID = EnvironmentId.make("trevize-cloud");
 export const TREVIZE_CLOUD_CONNECTION_ID = "trevize:cloud";
@@ -93,8 +94,23 @@ export class CloudThreadDecodeError extends Schema.TaggedError<CloudThreadDecode
   },
 ) {}
 
-function cloudProjectWorkspaceRoot(projectId: string): string {
+export function cloudProjectWorkspaceRoot(projectId: string): string {
   return `${TREVIZE_CLOUD_ROOT}/${projectId}`;
+}
+
+export function parseCloudProjectIdFromWorkspaceRoot(cwd: string): string | null {
+  const trimmed = cwd.trim();
+  const prefix = `${TREVIZE_CLOUD_ROOT}/`;
+  if (!trimmed.startsWith(prefix)) {
+    return null;
+  }
+  const rest = trimmed.slice(prefix.length);
+  const slashIndex = rest.indexOf("/");
+  const candidate = (slashIndex === -1 ? rest : rest.slice(0, slashIndex)).trim();
+  if (candidate.length === 0 || candidate === "." || candidate === "..") {
+    return null;
+  }
+  return candidate;
 }
 
 function nowIsoDateTime(): IsoDateTime {
@@ -208,69 +224,127 @@ function mapCloudProviderModels(
   return models;
 }
 
+function mapSingleCloudProviderToServerProvider(
+  provider: TrevizeCloudProvider,
+  nowIso: IsoDateTime,
+  options?: {
+    readonly workspaceId?: TrevizeWorkspaceId;
+    readonly workspaceSnapshotCwd?: string;
+  },
+): ServerProvider {
+  const driver = ProviderDriverKind.make(provider.driver.trim() || "codex");
+  const instanceId = ProviderInstanceId.make(provider.providerInstanceId.trim());
+  const displayName =
+    provider.displayName.trim() || PROVIDER_DISPLAY_NAMES[driver] || provider.providerInstanceId;
+  const reason = provider.reason?.trim() || undefined;
+  const models = mapCloudProviderModels(driver, provider);
+  const snapshotCwd =
+    options?.workspaceSnapshotCwd !== undefined && options.workspaceSnapshotCwd.trim().length > 0
+      ? TrimmedNonEmptyString.make(options.workspaceSnapshotCwd.trim())
+      : undefined;
+  return {
+    instanceId,
+    driver,
+    displayName: TrimmedNonEmptyString.make(displayName),
+    enabled: provider.available,
+    installed: provider.available,
+    version: null,
+    status: provider.available ? "ready" : "warning",
+    auth: {
+      status: provider.available ? "authenticated" : "unauthenticated",
+      ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+    },
+    checkedAt: nowIso,
+    ...(reason ? { message: TrimmedNonEmptyString.make(reason) } : {}),
+    availability: provider.available ? "available" : "unavailable",
+    ...(reason && !provider.available
+      ? { unavailableReason: TrimmedNonEmptyString.make(reason) }
+      : {}),
+    models,
+    slashCommands: [],
+    skills: [],
+    ...(snapshotCwd !== undefined
+      ? {
+          workspaceSnapshots: [
+            {
+              cwd: snapshotCwd,
+              checkedAt: nowIso,
+              slashCommands: [],
+              skills: [],
+              models,
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
 /**
- * Converts Trevize cloud providers into `ServerProvider` entries for the
- * synthesized `ServerConfig`. Deduplicates by `providerInstanceId`, preferring
- * an available entry when combining across multiple workspaces.
+ * Converts a single workspace/project's Trevize cloud providers into
+ * `ServerProvider` entries (aligned with the native cloud server's
+ * `server.refreshProviders({ cwd })` projection). Never merges across
+ * workspaces; if an ID repeats, fails closed (keeps unavailable over available).
  */
 export function mapCloudProvidersToServerProviders(
   providers: ReadonlyArray<TrevizeCloudProvider>,
   nowIso: IsoDateTime = nowIsoDateTime(),
+  options?: {
+    readonly workspaceId?: TrevizeWorkspaceId;
+    readonly workspaceSnapshotCwd?: string;
+  },
 ): ReadonlyArray<ServerProvider> {
   const deduped = new Map<string, TrevizeCloudProvider>();
   for (const provider of providers) {
     const id = provider.providerInstanceId.trim();
     if (id.length === 0) continue;
     const existing = deduped.get(id);
-    if (existing === undefined || (!existing.available && provider.available)) {
+    if (existing === undefined || (existing.available && !provider.available)) {
       deduped.set(id, provider);
     }
   }
 
   const mapped: Array<ServerProvider> = [];
   for (const provider of deduped.values()) {
-    const driver = ProviderDriverKind.make(provider.driver.trim() || "codex");
-    const instanceId = ProviderInstanceId.make(provider.providerInstanceId.trim());
-    const displayName =
-      provider.displayName.trim() || PROVIDER_DISPLAY_NAMES[driver] || provider.providerInstanceId;
-    const reason = provider.reason?.trim() || undefined;
-    mapped.push({
-      instanceId,
-      driver,
-      displayName: TrimmedNonEmptyString.make(displayName),
-      enabled: true,
-      installed: provider.available,
-      version: null,
-      status: provider.available ? "ready" : "warning",
-      auth: {
-        status: provider.available ? "authenticated" : "unauthenticated",
-      },
-      checkedAt: nowIso,
-      ...(reason ? { message: TrimmedNonEmptyString.make(reason) } : {}),
-      availability: provider.available ? "available" : "unavailable",
-      ...(reason && !provider.available
-        ? { unavailableReason: TrimmedNonEmptyString.make(reason) }
-        : {}),
-      models: mapCloudProviderModels(driver, provider),
-      slashCommands: [],
-      skills: [],
-    });
+    mapped.push(mapSingleCloudProviderToServerProvider(provider, nowIso, options));
   }
   return mapped;
 }
 
 /**
- * Synthesizes a `ServerConfig` for the virtual `trevize-cloud` environment.
- * Leaves terminal, filesystem, VCS, editor, and attachment upload capabilities
- * absent so those UI affordances stay hidden.
+ * Resolves the default available provider and model for a single workspace,
+ * never borrowing another workspace's available providers.
+ */
+export function resolveWorkspaceDefaultProvider(
+  providersByWorkspace: ReadonlyMap<TrevizeWorkspaceId, ReadonlyArray<TrevizeCloudProvider>>,
+  workspaceId: TrevizeWorkspaceId,
+): {
+  readonly defaultProviderInstanceId?: ProviderInstanceId;
+  readonly defaultModel?: string;
+} {
+  const providers = providersByWorkspace.get(workspaceId);
+  if (providers === undefined || providers.length === 0) return {};
+  const available = providers.find((provider) => provider.available);
+  if (available === undefined) return {};
+  const driver = ProviderDriverKind.make(available.driver.trim() || "codex");
+  const models = mapCloudProviderModels(driver, available);
+  const defaultModel = models.find((m) => m.isDefault)?.slug ?? models[0]?.slug;
+  return {
+    defaultProviderInstanceId: ProviderInstanceId.make(available.providerInstanceId.trim()),
+    ...(defaultModel !== undefined ? { defaultModel } : {}),
+  };
+}
+
+/**
+ * Synthesizes a connection-wide `ServerConfig` for the virtual `trevize-cloud`
+ * environment. `providers` is intentionally empty because one cloud connection
+ * spans multiple workspaces with different provider permissions; clients
+ * resolve per-project providers on demand via `server.refreshProviders({ cwd })`.
  */
 export function synthesizeCloudServerConfig(options?: {
-  readonly providers?: ReadonlyArray<TrevizeCloudProvider>;
   readonly nowIso?: IsoDateTime;
   readonly pullRequests?: boolean;
 }): ServerConfig {
   const nowIso = options?.nowIso ?? nowIsoDateTime();
-  const providers = mapCloudProvidersToServerProviders(options?.providers ?? [], nowIso);
   return {
     environment: {
       environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
@@ -289,6 +363,7 @@ export function synthesizeCloudServerConfig(options?: {
         // stream per row instead of a status stream).
         vcsBranchStatus: true,
         threadForceStop: true,
+        providerWorkspaceSnapshotsOnDemand: true,
         ...(options?.pullRequests === true ? { pullRequests: true, pullRequestChecks: true } : {}),
       },
     },
@@ -297,7 +372,7 @@ export function synthesizeCloudServerConfig(options?: {
     keybindingsConfigPath: TrimmedNonEmptyString.make(`${TREVIZE_CLOUD_ROOT}/keybindings.json`),
     keybindings: [],
     issues: [],
-    providers,
+    providers: [],
     availableEditors: [],
     observability: {
       logsDirectoryPath: TrimmedNonEmptyString.make(`${TREVIZE_CLOUD_ROOT}/logs`),

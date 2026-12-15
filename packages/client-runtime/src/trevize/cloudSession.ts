@@ -10,6 +10,8 @@ import {
   OrchestrationV2ThreadLaunchError,
   ProjectId,
   ProjectMutationError,
+  ProviderInstanceId,
+  ProviderSetupError,
   type PullRequestOperationError,
   type PullRequestUnavailableError,
   ThreadId,
@@ -34,6 +36,7 @@ import {
   type Project,
   type ProjectMutation,
   type ProviderRuntimeModeLimitsResult,
+  type ServerConfig,
   type ServerConfigStreamEvent,
   type VcsBranchStatus,
   type VcsStatusStreamEvent,
@@ -100,13 +103,37 @@ import {
   type TrevizeThreadTurnSettings,
   type TrevizeThreadUserState,
   type TrevizeThreadUserStatePatch,
+  type TrevizeWorkspace,
 } from "./api.ts";
 import {
+  TREVIZE_CLOUD_ENVIRONMENT_ID,
   decodeCloudThreadStreamItem,
+  mapCloudProvidersToServerProviders,
   mapTrevizeProjectsToProjectShells,
   mapTrevizeThreadToThreadShell,
+  parseCloudProjectIdFromWorkspaceRoot,
+  resolveWorkspaceDefaultProvider,
   synthesizeCloudServerConfig,
 } from "./cloudProjection.ts";
+import {
+  TrevizeCloudEnvironmentId,
+  TrevizeCloudProjectId,
+  TrevizeCloudThreadId,
+  TrevizeWorkspaceId,
+  makeCloudProjectRef,
+  makeCloudThreadRef,
+  principalIdForApiConfig,
+  type TrevizeCloudProjectRef,
+  type TrevizeCloudThreadRef,
+  type TrevizePrincipalId,
+} from "./refs.ts";
+import {
+  WORKSPACE_ACCESS_REMOVED_PREFIX,
+  WorkspaceScopedCache,
+  isWorkspaceAccessRevokedError,
+  makeWorkspaceAccessRemovedError,
+  makeWorkspaceSubscriptionRegistry,
+} from "./workspaceIsolation.ts";
 
 const DEFAULT_SHELL_POLL_INTERVAL = Duration.seconds(20);
 const DEFAULT_WAKE_MAX_WAIT_MS = 5 * 60_000;
@@ -125,10 +152,22 @@ function threadEventsBackoffMs(failures: number): number {
 }
 
 export interface TrevizeCloudThreadMapping {
-  readonly trevizeThreadId: string;
-  readonly environmentId: string;
+  readonly trevizeThreadId: TrevizeCloudThreadId;
+  readonly environmentId: TrevizeCloudEnvironmentId;
   readonly projectId: ProjectId;
-  readonly workspaceId: string;
+  readonly cloudProjectId: TrevizeCloudProjectId;
+  readonly workspaceId: TrevizeWorkspaceId;
+  readonly ref: TrevizeCloudThreadRef;
+}
+
+/** Owning workspace metadata for a Trevize Cloud project. */
+export interface TrevizeCloudProjectWorkspaceInfo {
+  readonly ref: TrevizeCloudProjectRef;
+  readonly workspaceId: TrevizeWorkspaceId;
+  readonly workspaceSlug: string;
+  readonly workspaceName: string;
+  readonly projectId: ProjectId;
+  readonly projectName: string;
 }
 
 /** Per-thread sandbox wake progress exposed while a command retries HTTP 409. */
@@ -180,11 +219,16 @@ export interface PullRequestRpcClientConnectInput {
 
 export interface TrevizeCloudSessionOptions {
   readonly config: TrevizeApiConfig;
+  /** Optional explicit principal id; defaults to a non-reversible fingerprint of `config`. */
+  readonly principalId?: TrevizePrincipalId;
   readonly wakeups?: Stream.Stream<unknown>;
   readonly pollInterval?: Duration.Input;
   readonly wakeMaxWaitMs?: number;
   readonly wakeProgressRef?: SubscriptionRef.SubscriptionRef<
     ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
+  >;
+  readonly projectWorkspacesRef?: SubscriptionRef.SubscriptionRef<
+    ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
   >;
   readonly cloudServerUrl?: string | null;
   readonly pullRequestConnectTimeout?: Duration.Input;
@@ -196,12 +240,30 @@ export interface TrevizeCloudSessionOptions {
 }
 
 export interface TrevizeCloudSession extends RpcSession {
+  readonly principalId: TrevizePrincipalId;
   readonly wakeProgress: SubscriptionRef.SubscriptionRef<
     ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>
+  >;
+  readonly projectWorkspaces: SubscriptionRef.SubscriptionRef<
+    ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>
+  >;
+  readonly revokedWorkspaces: SubscriptionRef.SubscriptionRef<
+    ReadonlyMap<TrevizeWorkspaceId, string>
   >;
   readonly threadMapping: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<TrevizeCloudThreadMapping>>;
+  readonly projectRef: (
+    projectId: ProjectId,
+  ) => Effect.Effect<Option.Option<TrevizeCloudProjectRef>>;
+  readonly threadRef: (threadId: ThreadId) => Effect.Effect<Option.Option<TrevizeCloudThreadRef>>;
+  readonly workspaceForProject: (
+    projectId: ProjectId,
+  ) => Effect.Effect<Option.Option<TrevizeWorkspaceId>>;
+  readonly activeWorkspaceSubscriptions: (workspaceId: TrevizeWorkspaceId) => Effect.Effect<number>;
+  readonly cachedWorkspaceResources: (
+    workspaceId: TrevizeWorkspaceId,
+  ) => Effect.Effect<ReadonlyArray<string>>;
 }
 
 /**
@@ -571,13 +633,43 @@ export const makeTrevizeCloudSession: (
   const pullRequestStreamBackoffMs = (failures: number): number =>
     Math.min(PULL_REQUEST_STREAM_MAX_BACKOFF_MS, pullRequestStreamBackoffBaseMs * 2 ** failures);
 
+  const principalId = options.principalId ?? principalIdForApiConfig(config);
   const wakeProgress =
     options.wakeProgressRef ??
     (yield* SubscriptionRef.make<ReadonlyMap<ThreadId, TrevizeCloudWakeProgress>>(new Map()));
+  const wakeProgressOwnershipRef = yield* Ref.make<ReadonlyMap<ThreadId, TrevizeWorkspaceId>>(
+    new Map(),
+  );
+  const projectWorkspaces =
+    options.projectWorkspacesRef ??
+    (yield* SubscriptionRef.make<ReadonlyMap<ProjectId, TrevizeCloudProjectWorkspaceInfo>>(
+      new Map(),
+    ));
+  const revokedWorkspaces = yield* SubscriptionRef.make<ReadonlyMap<TrevizeWorkspaceId, string>>(
+    new Map(),
+  );
+  const revokedThreadsRef = yield* Ref.make<
+    ReadonlyMap<
+      ThreadId,
+      {
+        readonly workspaceId: TrevizeWorkspaceId;
+        readonly workspaceName?: string;
+        readonly detail?: string;
+      }
+    >
+  >(new Map());
+  const workspaceMetadataCache = new WorkspaceScopedCache<TrevizeWorkspace>();
+  const workspaceProvidersCache = new WorkspaceScopedCache<ReadonlyArray<TrevizeCloudProvider>>();
+  const workspaceProjectsCache = new WorkspaceScopedCache<ReadonlyArray<TrevizeProject>>();
+  const workspaceRepositoriesCache = new WorkspaceScopedCache<ReadonlyArray<TrevizeRepository>>();
+  const workspaceThreadsCache = new WorkspaceScopedCache<ReadonlyArray<TrevizeThread>>();
+  const subscriptionRegistry = yield* makeWorkspaceSubscriptionRegistry;
   const threadIndexRef = yield* Ref.make<ReadonlyMap<ThreadId, TrevizeCloudThreadMapping>>(
     new Map(),
   );
-  const projectWorkspaceRef = yield* Ref.make<ReadonlyMap<ProjectId, string>>(new Map());
+  const projectWorkspaceRef = yield* Ref.make<ReadonlyMap<ProjectId, TrevizeWorkspaceId>>(
+    new Map(),
+  );
   /** The latest shell of every listed thread, active and archived. */
   const threadShellsRef = yield* Ref.make<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>(
     new Map(),
@@ -605,6 +697,7 @@ export const makeTrevizeCloudSession: (
   const closedDeferred = yield* Deferred.make<never, ConnectionAttemptError>();
   const shellRefreshPubSub = yield* PubSub.sliding<void>(16);
   const shellDirectItemsPubSub = yield* PubSub.unbounded<OrchestrationV2ShellStreamItem>();
+  const serverConfigPubSub = yield* PubSub.sliding<ServerConfigStreamEvent>(16);
 
   const bumpInboundFrames = Ref.update(inboundFramesRef, (n) => n + 1);
   const nextCommandSequence = Ref.updateAndGet(commandSequenceRef, (n) => n + 1);
@@ -613,7 +706,11 @@ export const makeTrevizeCloudSession: (
   const provideHttp = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) =>
     effect.pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
 
-  const setWakeProgress = (threadId: ThreadId, entry: TrevizeCloudWakeProgress | null) =>
+  const setWakeProgress = (
+    threadId: ThreadId,
+    entry: TrevizeCloudWakeProgress | null,
+    workspaceId?: TrevizeWorkspaceId,
+  ) =>
     SubscriptionRef.update(wakeProgress, (current) => {
       const next = new Map(current);
       if (entry === null) {
@@ -622,35 +719,21 @@ export const makeTrevizeCloudSession: (
         next.set(threadId, entry);
       }
       return next;
-    });
+    }).pipe(
+      Effect.andThen(
+        Ref.update(wakeProgressOwnershipRef, (current) => {
+          const next = new Map(current);
+          if (entry === null) {
+            next.delete(threadId);
+          } else if (workspaceId !== undefined) {
+            next.set(threadId, workspaceId);
+          }
+          return next;
+        }),
+      ),
+    );
 
-  const loadServerConfig = Effect.fn("clientRuntime.trevize.cloudSession.loadServerConfig")(
-    function* () {
-      const workspaces = yield* provideHttp(listWorkspaces(config));
-      const providerLists = yield* Effect.forEach(
-        workspaces,
-        (workspace) =>
-          provideHttp(listCloudProviders(config, workspace.id)).pipe(
-            Effect.orElseSucceed((): ReadonlyArray<TrevizeCloudProvider> => []),
-          ),
-        { concurrency: 4 },
-      );
-      const nowMs = yield* Clock.currentTimeMillis;
-      const nowIso = IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
-      return synthesizeCloudServerConfig({
-        providers: providerLists.flat(),
-        nowIso,
-        ...(cloudPrServer !== null ? { pullRequests: true } : {}),
-      });
-    },
-  );
-
-  const serverConfig = yield* loadServerConfig().pipe(
-    Effect.mapError(mapApiErrorToConnectionAttempt),
-  );
-  yield* bumpInboundFrames;
-
-  const listProjectsOrEmpty = (workspaceId: string) =>
+  const listProjectsOrEmpty = (workspaceId: TrevizeWorkspaceId) =>
     listProjects(config, workspaceId).pipe(
       Effect.catchIf(
         (error) => error.status === 404,
@@ -659,32 +742,312 @@ export const makeTrevizeCloudSession: (
       provideHttp,
     );
 
+  const buildCurrentProvidersByWorkspace = (): ReadonlyMap<
+    TrevizeWorkspaceId,
+    ReadonlyArray<TrevizeCloudProvider>
+  > =>
+    new Map(
+      workspaceProvidersCache
+        .entriesForPrincipal(principalId, "providers")
+        .map((entry) => [entry.workspaceId, entry.value] as const),
+    );
+
+  const synthesizeCurrentServerConfig = Effect.fn(
+    "clientRuntime.trevize.cloudSession.synthesizeCurrentServerConfig",
+  )(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowIso = IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
+    return synthesizeCloudServerConfig({
+      nowIso,
+      ...(cloudPrServer !== null ? { pullRequests: true } : {}),
+    });
+  });
+
+  const serverConfigRef = yield* Ref.make<ServerConfig>(
+    synthesizeCloudServerConfig(cloudPrServer !== null ? { pullRequests: true } : {}),
+  );
+
+  const publishProviderInvalidation = () =>
+    PubSub.publish(serverConfigPubSub, {
+      version: 1,
+      type: "providerStatuses",
+      payload: { providers: [] },
+    });
+
+  const refreshServerConfig = Effect.fn("clientRuntime.trevize.cloudSession.refreshServerConfig")(
+    function* (publish: boolean) {
+      const next = yield* synthesizeCurrentServerConfig();
+      yield* Ref.set(serverConfigRef, next);
+      if (publish) {
+        yield* publishProviderInvalidation();
+      }
+      return next;
+    },
+  );
+
+  const revokeWorkspace = Effect.fn("clientRuntime.trevize.cloudSession.revokeWorkspace")(
+    function* (workspaceId: TrevizeWorkspaceId, detail?: string) {
+      const workspaceName = workspaceMetadataCache.get(principalId, workspaceId, "workspace")?.name;
+      const authError = makeWorkspaceAccessRemovedError({
+        workspaceId,
+        ...(workspaceName ? { workspaceName } : {}),
+        ...(detail ? { detail } : {}),
+      });
+
+      workspaceMetadataCache.evictWorkspace(principalId, workspaceId);
+      workspaceProvidersCache.evictWorkspace(principalId, workspaceId);
+      workspaceProjectsCache.evictWorkspace(principalId, workspaceId);
+      workspaceRepositoriesCache.evictWorkspace(principalId, workspaceId);
+      workspaceThreadsCache.evictWorkspace(principalId, workspaceId);
+
+      const evictedProjectIds = yield* Ref.modify(projectWorkspaceRef, (existing) => {
+        const removed = new Set<ProjectId>();
+        const remaining = new Map<ProjectId, TrevizeWorkspaceId>();
+        for (const [projectId, owner] of existing) {
+          if (owner === workspaceId) removed.add(projectId);
+          else remaining.set(projectId, owner);
+        }
+        return [removed, remaining] as const;
+      });
+
+      if (evictedProjectIds.size > 0) {
+        yield* SubscriptionRef.update(projectWorkspaces, (existing) => {
+          const next = new Map(existing);
+          for (const projectId of evictedProjectIds) next.delete(projectId);
+          return next;
+        });
+        yield* Ref.update(projectTitlesRef, (existing) => {
+          const next = new Map(existing);
+          for (const projectId of evictedProjectIds) next.delete(projectId);
+          return next;
+        });
+        yield* Ref.update(pendingCreatesRef, (existing) => {
+          const next = new Map(existing);
+          for (const [threadId, pending] of existing) {
+            if (evictedProjectIds.has(pending.projectId)) next.delete(threadId);
+          }
+          return next;
+        });
+      }
+
+      const evictedThreadIds = yield* Ref.modify(threadIndexRef, (existing) => {
+        const removed: Array<ThreadId> = [];
+        const remaining = new Map<ThreadId, TrevizeCloudThreadMapping>();
+        for (const [threadId, mapping] of existing) {
+          if (mapping.workspaceId === workspaceId) removed.push(threadId);
+          else remaining.set(threadId, mapping);
+        }
+        return [removed, remaining] as const;
+      });
+
+      const removedShells: Array<OrchestrationV2ThreadShell> = [];
+      if (evictedThreadIds.length > 0) {
+        yield* Ref.update(revokedThreadsRef, (existing) => {
+          const next = new Map(existing);
+          for (const threadId of evictedThreadIds) {
+            next.set(threadId, {
+              workspaceId,
+              ...(workspaceName ? { workspaceName } : {}),
+              ...(detail ? { detail } : {}),
+            });
+          }
+          return next;
+        });
+        const shells = yield* Ref.modify(threadShellsRef, (existing) => {
+          const dropped: Array<OrchestrationV2ThreadShell> = [];
+          const remaining = new Map(existing);
+          for (const threadId of evictedThreadIds) {
+            const shell = remaining.get(threadId);
+            if (shell !== undefined) {
+              dropped.push(shell);
+              remaining.delete(threadId);
+            }
+          }
+          return [dropped, remaining] as const;
+        });
+        removedShells.push(...shells);
+        yield* Ref.update(chosenSettingsRef, (existing) => {
+          const next = new Map(existing);
+          for (const threadId of evictedThreadIds) next.delete(threadId);
+          return next;
+        });
+        yield* Ref.update(savedUserStatesRef, (existing) => {
+          const next = new Map(existing);
+          for (const threadId of evictedThreadIds) next.delete(threadId);
+          return next;
+        });
+      }
+
+      const evictedWakeThreadIds = yield* Ref.modify(wakeProgressOwnershipRef, (existing) => {
+        const dropped: Array<ThreadId> = [];
+        const remaining = new Map<ThreadId, TrevizeWorkspaceId>();
+        for (const [threadId, owner] of existing) {
+          if (owner === workspaceId) dropped.push(threadId);
+          else remaining.set(threadId, owner);
+        }
+        return [dropped, remaining] as const;
+      });
+      if (evictedWakeThreadIds.length > 0) {
+        yield* SubscriptionRef.update(wakeProgress, (existing) => {
+          const next = new Map(existing);
+          for (const threadId of evictedWakeThreadIds) next.delete(threadId);
+          return next;
+        });
+      }
+
+      yield* SubscriptionRef.update(revokedWorkspaces, (existing) =>
+        new Map(existing).set(workspaceId, authError.message),
+      );
+
+      yield* subscriptionRegistry.revokeWorkspace(principalId, workspaceId, authError);
+
+      for (const shell of removedShells) {
+        const sequence = yield* nextShellSequence;
+        yield* PubSub.publish(shellDirectItemsPubSub, {
+          kind: "thread.removed",
+          sequence,
+          location: shell.archivedAt !== null ? "archive" : "active",
+          threadId: shell.id,
+        });
+      }
+
+      yield* refreshServerConfig(true);
+      return authError;
+    },
+  );
+
+  const loadServerConfig = Effect.fn("clientRuntime.trevize.cloudSession.loadServerConfig")(
+    function* () {
+      // Verify the credential on connect and prime workspace metadata.
+      // Per-project providers are resolved on demand via `server.refreshProviders({ cwd })`,
+      // matching the native cloud server (`providers: []` on connection-wide config).
+      const workspaces = yield* provideHttp(listWorkspaces(config));
+      for (const workspace of workspaces) {
+        const workspaceId = TrevizeWorkspaceId.make(workspace.id);
+        workspaceMetadataCache.set(principalId, workspaceId, "workspace", workspace);
+      }
+      return yield* refreshServerConfig(false);
+    },
+  );
+
+  yield* loadServerConfig().pipe(Effect.mapError(mapApiErrorToConnectionAttempt));
+  yield* bumpInboundFrames;
+
   const pollShellSnapshot: () => Effect.Effect<OrchestrationV2ShellStreamItem, TrevizeApiError> =
     Effect.fn("clientRuntime.trevize.cloudSession.pollShellSnapshot")(function* () {
       const pollStartedAt = yield* Clock.currentTimeMillis;
       const workspaces = yield* provideHttp(listWorkspaces(config));
-      const workspaceData = yield* Effect.forEach(
+      const listedWorkspaceIds = new Set(
+        workspaces.map((workspace) => TrevizeWorkspaceId.make(workspace.id)),
+      );
+
+      // Any workspace previously cached for this principal that vanished from
+      // `/workspaces` had its membership revoked: evict its caches and stop its streams.
+      const previouslyCachedWorkspaceIds = new Set<TrevizeWorkspaceId>([
+        ...workspaceMetadataCache
+          .entriesForPrincipal(principalId, "workspace")
+          .map((entry) => entry.workspaceId),
+        ...workspaceProjectsCache
+          .entriesForPrincipal(principalId, "projects")
+          .map((entry) => entry.workspaceId),
+        ...workspaceProvidersCache
+          .entriesForPrincipal(principalId, "providers")
+          .map((entry) => entry.workspaceId),
+      ]);
+      for (const previousWorkspaceId of previouslyCachedWorkspaceIds) {
+        if (!listedWorkspaceIds.has(previousWorkspaceId)) {
+          yield* revokeWorkspace(previousWorkspaceId, "Workspace membership was revoked.");
+        }
+      }
+
+      const workspaceResults = yield* Effect.forEach(
         workspaces,
         (workspace) =>
-          Effect.all(
-            {
-              projects: listProjectsOrEmpty(workspace.id),
-              repositories: provideHttp(listRepositories(config, workspace.id)).pipe(
-                Effect.orElseSucceed((): ReadonlyArray<TrevizeRepository> => []),
-              ),
-              // Space orchestrators and workers belong to their space, not a project.
-              threads: provideHttp(listWorkspaceThreads(config, workspace.id, { spaceId: "none" })),
-            },
-            { concurrency: 3 },
-          ).pipe(Effect.map((data) => ({ workspace, ...data }))),
+          Effect.gen(function* () {
+            const workspaceId = TrevizeWorkspaceId.make(workspace.id);
+            workspaceMetadataCache.set(principalId, workspaceId, "workspace", workspace);
+            const loaded = yield* Effect.all(
+              {
+                projects: listProjectsOrEmpty(workspaceId),
+                repositories: listRepositories(config, workspaceId).pipe(
+                  Effect.catchIf(
+                    (error) => !isWorkspaceAccessRevokedError(error),
+                    () => Effect.succeed<ReadonlyArray<TrevizeRepository>>([]),
+                  ),
+                  provideHttp,
+                ),
+                // Space orchestrators and workers belong to their space, not a project.
+                threads: provideHttp(
+                  listWorkspaceThreads(config, workspaceId, { spaceId: "none" }),
+                ),
+                providers: listCloudProviders(config, workspaceId).pipe(
+                  Effect.catchIf(
+                    (error) => !isWorkspaceAccessRevokedError(error),
+                    () =>
+                      Effect.succeed<ReadonlyArray<TrevizeCloudProvider>>(
+                        workspaceProvidersCache.get(principalId, workspaceId, "providers") ?? [],
+                      ),
+                  ),
+                  provideHttp,
+                ),
+              },
+              { concurrency: 4 },
+            ).pipe(Effect.result);
+
+            if (loaded._tag === "Failure") {
+              if (isWorkspaceAccessRevokedError(loaded.failure)) {
+                yield* revokeWorkspace(workspaceId, loaded.failure.message);
+                return null;
+              }
+              return yield* loaded.failure;
+            }
+
+            workspaceProvidersCache.set(
+              principalId,
+              workspaceId,
+              "providers",
+              loaded.success.providers,
+            );
+            workspaceProjectsCache.set(
+              principalId,
+              workspaceId,
+              "projects",
+              loaded.success.projects,
+            );
+            workspaceRepositoriesCache.set(
+              principalId,
+              workspaceId,
+              "repositories",
+              loaded.success.repositories,
+            );
+            workspaceThreadsCache.set(principalId, workspaceId, "threads", loaded.success.threads);
+
+            yield* SubscriptionRef.update(revokedWorkspaces, (existing) => {
+              if (!existing.has(workspaceId)) return existing;
+              const next = new Map(existing);
+              next.delete(workspaceId);
+              return next;
+            });
+
+            return { workspace, workspaceId, ...loaded.success };
+          }),
         { concurrency: 4 },
       );
 
+      const workspaceData = workspaceResults.filter(
+        (entry): entry is NonNullable<typeof entry> => entry !== null,
+      );
+      const activeWorkspaceIds = new Set(workspaceData.map((entry) => entry.workspaceId));
+
       const allProjects: Array<TrevizeProject> = [];
       const repositoriesById = new Map<string, TrevizeRepository>();
-      const nextProjectWorkspace = new Map<ProjectId, string>();
+      const nextProjectWorkspace = new Map<ProjectId, TrevizeWorkspaceId>();
+      const nextProjectWorkspaces = new Map<ProjectId, TrevizeCloudProjectWorkspaceInfo>();
       const nextThreadIndex = new Map<ThreadId, TrevizeCloudThreadMapping>();
-      const allThreads: Array<TrevizeThread> = [];
+      const allThreads: Array<{
+        readonly thread: TrevizeThread;
+        readonly workspaceId: TrevizeWorkspaceId;
+      }> = [];
 
       for (const entry of workspaceData) {
         for (const repo of entry.repositories) {
@@ -693,42 +1056,82 @@ export const makeTrevizeCloudSession: (
         }
         for (const project of entry.projects) {
           allProjects.push(project);
-          nextProjectWorkspace.set(ProjectId.make(project.id), entry.workspace.id);
+          const projectId = ProjectId.make(project.id);
+          nextProjectWorkspace.set(projectId, entry.workspaceId);
+          nextProjectWorkspaces.set(projectId, {
+            ref: makeCloudProjectRef({
+              environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+              workspaceId: entry.workspaceId,
+              projectId: project.id,
+            }),
+            workspaceId: entry.workspaceId,
+            workspaceSlug: entry.workspace.slug,
+            workspaceName: entry.workspace.name,
+            projectId,
+            projectName: project.name,
+          });
         }
         for (const thread of entry.threads) {
-          allThreads.push(thread);
+          const threadWorkspaceId = TrevizeWorkspaceId.make(
+            thread.workspaceId ?? entry.workspaceId,
+          );
+          allThreads.push({ thread, workspaceId: threadWorkspaceId });
           const projectId = thread.projectId?.trim();
           if (projectId) {
             const runtimeId = ThreadId.make(thread.runtimeThreadId);
+            const cloudProjectId = TrevizeCloudProjectId.make(projectId);
+            const trevizeThreadId = TrevizeCloudThreadId.make(thread.id);
             nextThreadIndex.set(runtimeId, {
-              trevizeThreadId: thread.id,
-              environmentId: thread.environmentId,
+              trevizeThreadId,
+              environmentId: TrevizeCloudEnvironmentId.make(thread.environmentId),
               projectId: ProjectId.make(projectId),
-              workspaceId: thread.workspaceId ?? entry.workspace.id,
+              cloudProjectId,
+              workspaceId: threadWorkspaceId,
+              ref: makeCloudThreadRef({
+                environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+                workspaceId: threadWorkspaceId,
+                projectId,
+                trevizeThreadId: thread.id,
+                runtimeThreadId: thread.runtimeThreadId,
+              }),
             });
           }
         }
       }
 
       yield* Ref.set(projectWorkspaceRef, nextProjectWorkspace);
+      yield* SubscriptionRef.set(projectWorkspaces, nextProjectWorkspaces);
       yield* Ref.update(threadIndexRef, (existing) => {
-        const merged = new Map(existing);
+        const merged = new Map<ThreadId, TrevizeCloudThreadMapping>();
+        for (const [id, mapping] of existing) {
+          if (activeWorkspaceIds.has(mapping.workspaceId)) {
+            merged.set(id, mapping);
+          }
+        }
         for (const [id, mapping] of nextThreadIndex) {
           merged.set(id, mapping);
         }
         return merged;
       });
+      yield* Ref.update(revokedThreadsRef, (existing) => {
+        if (existing.size === 0) return existing;
+        const next = new Map(existing);
+        for (const id of nextThreadIndex.keys()) {
+          next.delete(id);
+        }
+        return next;
+      });
+
+      yield* refreshServerConfig(false);
 
       const nowMs = yield* Clock.currentTimeMillis;
       const nowUtc = DateTime.makeUnsafe(nowMs);
       const nowIso = IsoDateTime.make(DateTime.formatIso(nowUtc));
-      const defaultProvider = serverConfig.providers.find((p) => p.status === "ready");
-      const defaultModel =
-        defaultProvider?.models.find((m) => m.isDefault)?.slug ?? defaultProvider?.models[0]?.slug;
+      const providersByWorkspace = buildCurrentProvidersByWorkspace();
 
       const projectShells = mapTrevizeProjectsToProjectShells({
         projects: allProjects,
-        workspaces,
+        workspaces: workspaceData.map((entry) => entry.workspace),
         repositoriesById,
         nowIso,
       });
@@ -745,10 +1148,13 @@ export const makeTrevizeCloudSession: (
 
       const activeThreads = [];
       const archivedThreads = [];
-      for (const thread of allThreads) {
+      for (const { thread, workspaceId: threadWorkspaceId } of allThreads) {
+        const workspaceDefault = resolveWorkspaceDefaultProvider(
+          providersByWorkspace,
+          threadWorkspaceId,
+        );
         const mapped = mapTrevizeThreadToThreadShell(thread, {
-          ...(defaultProvider ? { defaultProviderInstanceId: defaultProvider.instanceId } : {}),
-          ...(defaultModel ? { defaultModel } : {}),
+          ...workspaceDefault,
           now: nowUtc,
         });
         if (mapped === null) continue;
@@ -794,25 +1200,46 @@ export const makeTrevizeCloudSession: (
 
   const registerStartedThread = Effect.fn(
     "clientRuntime.trevize.cloudSession.registerStartedThread",
-  )(function* (started: TrevizeThread, fallbackWorkspaceId: string, fallbackProjectId: ProjectId) {
+  )(function* (
+    started: TrevizeThread,
+    fallbackWorkspaceId: TrevizeWorkspaceId,
+    fallbackProjectId: ProjectId,
+  ) {
     const runtimeThreadId = ThreadId.make(started.runtimeThreadId);
     const projectId = started.projectId?.trim()
       ? ProjectId.make(started.projectId.trim())
       : fallbackProjectId;
+    const workspaceId = started.workspaceId
+      ? TrevizeWorkspaceId.make(started.workspaceId)
+      : fallbackWorkspaceId;
+    const cloudProjectId = TrevizeCloudProjectId.make(projectId);
+    const trevizeThreadId = TrevizeCloudThreadId.make(started.id);
     yield* Ref.update(threadIndexRef, (existing) => {
       const next = new Map(existing);
       next.set(runtimeThreadId, {
-        trevizeThreadId: started.id,
-        environmentId: started.environmentId,
+        trevizeThreadId,
+        environmentId: TrevizeCloudEnvironmentId.make(started.environmentId),
         projectId,
-        workspaceId: started.workspaceId ?? fallbackWorkspaceId,
+        cloudProjectId,
+        workspaceId,
+        ref: makeCloudThreadRef({
+          environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID,
+          workspaceId,
+          projectId,
+          trevizeThreadId: started.id,
+          runtimeThreadId: started.runtimeThreadId,
+        }),
       });
       return next;
     });
     const nowMs = yield* Clock.currentTimeMillis;
+    const workspaceDefault = resolveWorkspaceDefaultProvider(
+      buildCurrentProvidersByWorkspace(),
+      workspaceId,
+    );
     const shell = mapTrevizeThreadToThreadShell(
       { ...started, projectId },
-      { now: DateTime.makeUnsafe(nowMs) },
+      { ...workspaceDefault, now: DateTime.makeUnsafe(nowMs) },
     );
     if (shell !== null) {
       const sequence = yield* nextShellSequence;
@@ -831,6 +1258,7 @@ export const makeTrevizeCloudSession: (
     function* <A>(
       threadId: ThreadId,
       environmentId: string | null,
+      workspaceId: TrevizeWorkspaceId | undefined,
       call: () => Effect.Effect<A, TrevizeApiError, HttpClient.HttpClient>,
     ) {
       const startedAt = yield* Clock.currentTimeMillis;
@@ -843,18 +1271,25 @@ export const makeTrevizeCloudSession: (
         const error = result.failure;
         if (error.status !== 409) {
           yield* setWakeProgress(threadId, null);
+          if (workspaceId !== undefined && isWorkspaceAccessRevokedError(error)) {
+            yield* revokeWorkspace(workspaceId, error.message);
+          }
           return yield* error;
         }
         const delayMs = clampWakeRetryMs(error.retryAfterSeconds);
-        yield* setWakeProgress(threadId, {
+        yield* setWakeProgress(
           threadId,
-          environmentId,
-          status: "starting",
-          phase: error.phase ?? null,
-          recovering: error.recovering ?? false,
-          error: null,
-          retryAfterSeconds: error.retryAfterSeconds ?? DEFAULT_WAKE_RETRY_SECONDS,
-        });
+          {
+            threadId,
+            environmentId,
+            status: "starting",
+            phase: error.phase ?? null,
+            recovering: error.recovering ?? false,
+            error: null,
+            retryAfterSeconds: error.retryAfterSeconds ?? DEFAULT_WAKE_RETRY_SECONDS,
+          },
+          workspaceId,
+        );
         const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
         if (elapsedMs + delayMs > wakeMaxWaitMs) {
           const timeoutError = new TrevizeApiError({
@@ -862,15 +1297,19 @@ export const makeTrevizeCloudSession: (
             status: 409,
             message: "The Trevize sandbox is still waking up. Try sending again in a minute.",
           });
-          yield* setWakeProgress(threadId, {
+          yield* setWakeProgress(
             threadId,
-            environmentId,
-            status: "failed",
-            phase: error.phase ?? null,
-            recovering: error.recovering ?? false,
-            error: timeoutError.message,
-            retryAfterSeconds: null,
-          });
+            {
+              threadId,
+              environmentId,
+              status: "failed",
+              phase: error.phase ?? null,
+              recovering: error.recovering ?? false,
+              error: timeoutError.message,
+              retryAfterSeconds: null,
+            },
+            workspaceId,
+          );
           return yield* timeoutError;
         }
         yield* Effect.sleep(Duration.millis(delayMs));
@@ -885,17 +1324,22 @@ export const makeTrevizeCloudSession: (
     if (known !== undefined) return known;
     const workspaces = yield* provideHttp(listWorkspaces(config));
     for (const workspace of workspaces) {
-      const projects = yield* provideHttp(listProjects(config, workspace.id)).pipe(
-        Effect.orElseSucceed((): ReadonlyArray<TrevizeProject> => []),
-      );
-      for (const project of projects) {
+      const workspaceId = TrevizeWorkspaceId.make(workspace.id);
+      const loaded = yield* provideHttp(listProjects(config, workspaceId)).pipe(Effect.result);
+      if (loaded._tag === "Failure") {
+        if (isWorkspaceAccessRevokedError(loaded.failure)) {
+          yield* revokeWorkspace(workspaceId, loaded.failure.message);
+        }
+        continue;
+      }
+      for (const project of loaded.success) {
         if (project.id === projectId) {
           yield* Ref.update(projectWorkspaceRef, (existing) => {
             const next = new Map(existing);
-            next.set(projectId, workspace.id);
+            next.set(projectId, workspaceId);
             return next;
           });
-          return workspace.id;
+          return workspaceId;
         }
       }
     }
@@ -953,12 +1397,30 @@ export const makeTrevizeCloudSession: (
 
   const subscribeThread = (
     input: OrchestrationV2SubscribeThreadInput,
-  ): Stream.Stream<OrchestrationV2ThreadStreamItem, RpcClientError.RpcClientError> =>
+  ): Stream.Stream<
+    OrchestrationV2ThreadStreamItem,
+    EnvironmentAuthorizationError | RpcClientError.RpcClientError
+  > =>
     Stream.unwrap(
       Effect.gen(function* () {
         const mapping = (yield* Ref.get(threadIndexRef)).get(input.threadId);
+        if (mapping === undefined) {
+          const revoked = (yield* Ref.get(revokedThreadsRef)).get(input.threadId);
+          if (revoked !== undefined) {
+            return Stream.fail(makeWorkspaceAccessRemovedError(revoked));
+          }
+        }
         const apiThreadId = mapping?.trevizeThreadId ?? input.threadId;
         const fallbackProjectId = mapping?.projectId;
+        const workspaceId = mapping?.workspaceId;
+        const subscriptionHandle =
+          workspaceId !== undefined
+            ? yield* subscriptionRegistry.register(
+                principalId,
+                workspaceId,
+                `thread:${apiThreadId}`,
+              )
+            : null;
 
         // Trevize ends SSE responses (connection lifetime cap, deploys) and
         // networks drop them. Reopen and resume after the last frame seen, so
@@ -994,7 +1456,7 @@ export const makeTrevizeCloudSession: (
             ),
           );
 
-        return connect(0).pipe(
+        const sseStream = connect(0).pipe(
           Stream.provideService(HttpClient.HttpClient, httpClient),
           Stream.mapEffect((frame) =>
             Effect.gen(function* () {
@@ -1010,16 +1472,52 @@ export const makeTrevizeCloudSession: (
               return yield* decodeCloudThreadStreamItem({ ...frame, item }, projectId);
             }),
           ),
-          Stream.mapError((error) =>
-            error._tag === "TrevizeApiError"
-              ? mapApiErrorToRpcClientError(error)
-              : new RpcClientError.RpcClientError({
-                  reason: new RpcClientError.RpcClientDefect({
-                    message: error.message,
-                    cause: error,
-                  }),
-                }),
+          Stream.catch((error) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                if (error._tag === "TrevizeApiError" && isWorkspaceAccessRevokedError(error)) {
+                  const owningWorkspace =
+                    workspaceId ??
+                    (yield* Ref.get(threadIndexRef)).get(input.threadId)?.workspaceId;
+                  if (owningWorkspace !== undefined) {
+                    const authError = yield* revokeWorkspace(owningWorkspace, error.message);
+                    return Stream.fail<
+                      EnvironmentAuthorizationError | RpcClientError.RpcClientError
+                    >(authError);
+                  }
+                  return Stream.fail<EnvironmentAuthorizationError | RpcClientError.RpcClientError>(
+                    new EnvironmentAuthorizationError({
+                      message: `${WORKSPACE_ACCESS_REMOVED_PREFIX} ${error.message}`,
+                      requiredScope: AuthOrchestrationReadScope,
+                    }),
+                  );
+                }
+                return Stream.fail<EnvironmentAuthorizationError | RpcClientError.RpcClientError>(
+                  error._tag === "TrevizeApiError"
+                    ? mapApiErrorToRpcClientError(error)
+                    : new RpcClientError.RpcClientError({
+                        reason: new RpcClientError.RpcClientDefect({
+                          message: error.message,
+                          cause: error,
+                        }),
+                      }),
+                );
+              }),
+            ),
           ),
+        );
+
+        if (subscriptionHandle === null) {
+          return sseStream;
+        }
+
+        const revocationStream: Stream.Stream<
+          OrchestrationV2ThreadStreamItem,
+          EnvironmentAuthorizationError | RpcClientError.RpcClientError
+        > = Stream.fromEffect(Deferred.await(subscriptionHandle.revoked));
+
+        return Stream.merge(sseStream, revocationStream, { haltStrategy: "either" }).pipe(
+          Stream.ensuring(subscriptionHandle.unregister),
         );
       }),
     );
@@ -1057,8 +1555,13 @@ export const makeTrevizeCloudSession: (
     command: { readonly commandId: CommandId; readonly type: string; readonly threadId: ThreadId },
     patch: TrevizeThreadUserStatePatch,
   ) {
-    const { apiThreadId } = yield* apiThreadIdOf(command.threadId);
+    const { apiThreadId, mapping } = yield* apiThreadIdOf(command.threadId);
     const saved = yield* provideHttp(updateThreadUserState(config, apiThreadId, patch)).pipe(
+      Effect.tapError((error) =>
+        mapping !== undefined && isWorkspaceAccessRevokedError(error)
+          ? revokeWorkspace(mapping.workspaceId, error.message).pipe(Effect.asVoid)
+          : Effect.void,
+      ),
       Effect.mapError(
         (error) =>
           new OrchestrationV2DispatchCommandError({
@@ -1143,6 +1646,11 @@ export const makeTrevizeCloudSession: (
                 title: command.title,
               }),
             ).pipe(
+              Effect.tapError((error) =>
+                isWorkspaceAccessRevokedError(error)
+                  ? revokeWorkspace(workspaceId, error.message).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
               Effect.mapError(
                 (error) =>
                   new OrchestrationV2DispatchCommandError({
@@ -1206,6 +1714,11 @@ export const makeTrevizeCloudSession: (
                 title: pending.title,
               }),
             ).pipe(
+              Effect.tapError((error) =>
+                isWorkspaceAccessRevokedError(error)
+                  ? revokeWorkspace(workspaceId, error.message).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
               Effect.mapError(
                 (error) =>
                   new OrchestrationV2DispatchCommandError({
@@ -1221,6 +1734,16 @@ export const makeTrevizeCloudSession: (
           }
 
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
+          if (mapping === undefined) {
+            const revoked = (yield* Ref.get(revokedThreadsRef)).get(command.threadId);
+            if (revoked !== undefined) {
+              return yield* new OrchestrationV2DispatchCommandError({
+                commandId: command.commandId,
+                commandType: command.type,
+                message: makeWorkspaceAccessRemovedError(revoked).message,
+              });
+            }
+          }
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
           const mode = resolveDispatchSendMode(command);
           if (command.modelSelection !== undefined) {
@@ -1230,13 +1753,17 @@ export const makeTrevizeCloudSession: (
           yield* Ref.update(sentMessageIdsRef, (existing) =>
             new Map(existing).set(messageIdForCommand(command.commandId), command.messageId),
           );
-          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
-            sendThreadMessageOnce(config, apiThreadId, {
-              prompt: command.text,
-              ...(mode !== undefined ? { mode } : {}),
-              commandId: command.commandId,
-              ...settings,
-            }),
+          yield* retryOnWakeConflict(
+            command.threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () =>
+              sendThreadMessageOnce(config, apiThreadId, {
+                prompt: command.text,
+                ...(mode !== undefined ? { mode } : {}),
+                commandId: command.commandId,
+                ...settings,
+              }),
           ).pipe(
             // Not delivered: the next message carries the settings again.
             Effect.tapError(() =>
@@ -1282,13 +1809,17 @@ export const makeTrevizeCloudSession: (
               : command.answers !== undefined
                 ? extractStringAnswers(command.answers)
                 : undefined;
-          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
-            respondToThreadOnce(config, apiThreadId, {
-              interruptId: command.requestId,
-              status: "resolved",
-              ...(payload !== undefined ? { payload } : {}),
-              commandId: command.commandId,
-            }),
+          yield* retryOnWakeConflict(
+            command.threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () =>
+              respondToThreadOnce(config, apiThreadId, {
+                interruptId: command.requestId,
+                status: "resolved",
+                ...(payload !== undefined ? { payload } : {}),
+                commandId: command.commandId,
+              }),
           ).pipe(
             Effect.mapError(
               (error) =>
@@ -1307,12 +1838,16 @@ export const makeTrevizeCloudSession: (
         case "thread.user-input.dismiss": {
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
-          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
-            respondToThreadOnce(config, apiThreadId, {
-              interruptId: command.requestId,
-              status: "cancelled",
-              commandId: command.commandId,
-            }),
+          yield* retryOnWakeConflict(
+            command.threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () =>
+              respondToThreadOnce(config, apiThreadId, {
+                interruptId: command.requestId,
+                status: "cancelled",
+                commandId: command.commandId,
+              }),
           ).pipe(
             Effect.mapError(
               (error) =>
@@ -1333,6 +1868,11 @@ export const makeTrevizeCloudSession: (
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
           yield* provideHttp(stopThread(config, apiThreadId)).pipe(
+            Effect.tapError((error) =>
+              mapping !== undefined && isWorkspaceAccessRevokedError(error)
+                ? revokeWorkspace(mapping.workspaceId, error.message).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
             Effect.mapError(
               (error) =>
                 new OrchestrationV2DispatchCommandError({
@@ -1411,8 +1951,11 @@ export const makeTrevizeCloudSession: (
             });
           }
           const { apiThreadId, mapping } = yield* apiThreadIdOf(threadId);
-          const renamed = yield* retryOnWakeConflict(threadId, mapping?.environmentId ?? null, () =>
-            renameThreadOnce(config, apiThreadId, title),
+          const renamed = yield* retryOnWakeConflict(
+            threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () => renameThreadOnce(config, apiThreadId, title),
           ).pipe(
             Effect.mapError(
               (error) =>
@@ -1440,8 +1983,11 @@ export const makeTrevizeCloudSession: (
             return { sequence: yield* nextCommandSequence };
           }
           const { apiThreadId, mapping } = yield* apiThreadIdOf(command.threadId);
-          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
-            deleteThreadOnce(config, apiThreadId),
+          yield* retryOnWakeConflict(
+            command.threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () => deleteThreadOnce(config, apiThreadId),
           ).pipe(
             Effect.mapError(
               (error) =>
@@ -1483,8 +2029,11 @@ export const makeTrevizeCloudSession: (
         case "thread.unarchive": {
           const mapping = (yield* Ref.get(threadIndexRef)).get(command.threadId);
           const apiThreadId = mapping?.trevizeThreadId ?? command.threadId;
-          yield* retryOnWakeConflict(command.threadId, mapping?.environmentId ?? null, () =>
-            setThreadArchivedOnce(config, apiThreadId, command.type === "thread.archive"),
+          yield* retryOnWakeConflict(
+            command.threadId,
+            mapping?.environmentId ?? null,
+            mapping?.workspaceId,
+            () => setThreadArchivedOnce(config, apiThreadId, command.type === "thread.archive"),
           ).pipe(
             Effect.mapError(
               (error) =>
@@ -1560,17 +2109,40 @@ export const makeTrevizeCloudSession: (
             : "Nothing to change.",
         );
       }
+      const knownWorkspaceId = (yield* Ref.get(projectWorkspaceRef)).get(projectId);
+      if (knownWorkspaceId !== undefined) {
+        const revokedReason = (yield* SubscriptionRef.get(revokedWorkspaces)).get(knownWorkspaceId);
+        if (revokedReason !== undefined) {
+          return yield* fail(revokedReason);
+        }
+      }
       const known = (yield* Ref.get(projectTitlesRef)).get(projectId);
       const name = known ? trevizeProjectName(title, known) : title;
       const updated = yield* provideHttp(updateProject(config, projectId, { name })).pipe(
+        Effect.tapError((error) =>
+          knownWorkspaceId !== undefined && isWorkspaceAccessRevokedError(error)
+            ? revokeWorkspace(knownWorkspaceId, error.message).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
         Effect.mapError((error) => fail(error.message, error)),
       );
+      const owningWorkspaceId = TrevizeWorkspaceId.make(updated.workspaceId);
+      yield* Ref.update(projectWorkspaceRef, (existing) => {
+        const next = new Map(existing);
+        next.set(projectId, owningWorkspaceId);
+        return next;
+      });
       yield* PubSub.publish(shellRefreshPubSub, undefined);
       const nowMs = yield* Clock.currentTimeMillis;
       const nowIso = IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
+      const owningWorkspace = workspaceMetadataCache.get(
+        principalId,
+        owningWorkspaceId,
+        "workspace",
+      );
       const [shell] = mapTrevizeProjectsToProjectShells({
         projects: [updated],
-        workspaces: [],
+        workspaces: owningWorkspace !== undefined ? [owningWorkspace] : [],
         repositoriesById: new Map(),
         nowIso,
       });
@@ -1613,6 +2185,11 @@ export const makeTrevizeCloudSession: (
           title: input.title,
         }),
       ).pipe(
+        Effect.tapError((error) =>
+          isWorkspaceAccessRevokedError(error)
+            ? revokeWorkspace(workspaceId, error.message).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
         Effect.mapError(
           (error) =>
             new OrchestrationV2ThreadLaunchError({
@@ -1653,6 +2230,11 @@ export const makeTrevizeCloudSession: (
       const mapping = (yield* Ref.get(threadIndexRef)).get(input.threadId);
       const apiThreadId = mapping?.trevizeThreadId ?? input.threadId;
       yield* provideHttp(stopThread(config, apiThreadId)).pipe(
+        Effect.tapError((error) =>
+          mapping !== undefined && isWorkspaceAccessRevokedError(error)
+            ? revokeWorkspace(mapping.workspaceId, error.message).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
         Effect.mapError(
           (cause) =>
             new OrchestrationV2ForceStopThreadError({
@@ -1672,23 +2254,31 @@ export const makeTrevizeCloudSession: (
     ServerConfigStreamEvent,
     RpcClientError.RpcClientError
   > =>
-    Stream.concat(
-      Stream.succeed<ServerConfigStreamEvent>({
-        version: 1,
-        type: "snapshot",
-        config: serverConfig,
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const sub = yield* PubSub.subscribe(serverConfigPubSub);
+        const currentConfig = yield* Ref.get(serverConfigRef);
+        const closedStream: Stream.Stream<ServerConfigStreamEvent, RpcClientError.RpcClientError> =
+          Stream.fromEffect(Deferred.await(closedDeferred)).pipe(
+            Stream.mapError(
+              (cause) =>
+                new RpcClientError.RpcClientError({
+                  reason: new RpcClientError.RpcClientDefect({
+                    message: cause.detail,
+                    cause,
+                  }),
+                }),
+            ),
+          );
+        return Stream.concat(
+          Stream.succeed<ServerConfigStreamEvent>({
+            version: 1,
+            type: "snapshot",
+            config: currentConfig,
+          }),
+          Stream.merge(Stream.fromSubscription(sub), closedStream, { haltStrategy: "either" }),
+        );
       }),
-      Stream.fromEffect(Deferred.await(closedDeferred)).pipe(
-        Stream.mapError(
-          (cause) =>
-            new RpcClientError.RpcClientError({
-              reason: new RpcClientError.RpcClientDefect({
-                message: cause.detail,
-                cause,
-              }),
-            }),
-        ),
-      ),
     );
 
   const probe = provideHttp(listWorkspaces(config)).pipe(
@@ -1706,9 +2296,93 @@ export const makeTrevizeCloudSession: (
       Effect.mapError(mapApiErrorToRpcClientError),
     );
 
+  const refreshProviders = Effect.fn("clientRuntime.trevize.cloudSession.refreshProviders")(
+    function* (input?: {
+      readonly cwd?: string | undefined;
+      readonly instanceId?: ProviderInstanceId | undefined;
+      readonly fresh?: boolean | undefined;
+    }) {
+      if (input?.cwd === undefined) {
+        // Connection-wide refresh never merges providers across workspaces.
+        return { providers: [] };
+      }
+      const rawProjectId = parseCloudProjectIdFromWorkspaceRoot(input.cwd);
+      if (rawProjectId === null) {
+        return yield* new ProviderSetupError({
+          instanceId: input.instanceId ?? ProviderInstanceId.make("cloud"),
+          operation: WS_METHODS.serverRefreshProviders,
+          detail: `Unrecognized cloud workspace path "${input.cwd}".`,
+        });
+      }
+      const projectId = ProjectId.make(rawProjectId);
+      const workspaceResult = yield* resolveWorkspaceForProject(projectId).pipe(Effect.result);
+      if (workspaceResult._tag === "Failure") {
+        if (isWorkspaceAccessRevokedError(workspaceResult.failure)) {
+          return yield* new EnvironmentAuthorizationError({
+            message: `${WORKSPACE_ACCESS_REMOVED_PREFIX} ${workspaceResult.failure.message}`,
+            requiredScope: AuthOrchestrationReadScope,
+          });
+        }
+        return yield* new ProviderSetupError({
+          instanceId: input.instanceId ?? ProviderInstanceId.make("cloud"),
+          operation: WS_METHODS.serverRefreshProviders,
+          detail: workspaceResult.failure.message,
+          cause: workspaceResult.failure,
+        });
+      }
+      const workspaceId = workspaceResult.success;
+      const revokedMessage = (yield* SubscriptionRef.get(revokedWorkspaces)).get(workspaceId);
+      if (revokedMessage !== undefined) {
+        return yield* new EnvironmentAuthorizationError({
+          message: revokedMessage,
+          requiredScope: AuthOrchestrationReadScope,
+        });
+      }
+
+      let rawProviders =
+        input.fresh === true
+          ? undefined
+          : workspaceProvidersCache.get(principalId, workspaceId, "providers");
+      if (rawProviders === undefined) {
+        const fetched = yield* provideHttp(listCloudProviders(config, workspaceId)).pipe(
+          Effect.result,
+        );
+        if (fetched._tag === "Failure") {
+          if (isWorkspaceAccessRevokedError(fetched.failure)) {
+            const authError = yield* revokeWorkspace(workspaceId, fetched.failure.message);
+            return yield* authError;
+          }
+          return yield* new ProviderSetupError({
+            instanceId: input.instanceId ?? ProviderInstanceId.make("cloud"),
+            operation: WS_METHODS.serverRefreshProviders,
+            detail: fetched.failure.message,
+            cause: fetched.failure,
+          });
+        }
+        rawProviders = fetched.success;
+        workspaceProvidersCache.set(principalId, workspaceId, "providers", rawProviders);
+      }
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      const nowIso = IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(nowMs)));
+      const mapped = mapCloudProvidersToServerProviders(rawProviders, nowIso, {
+        workspaceId,
+        workspaceSnapshotCwd: input.cwd,
+      });
+      const providers =
+        input.instanceId !== undefined
+          ? mapped.filter((provider) => provider.instanceId === input.instanceId)
+          : mapped;
+      return { providers };
+    },
+  );
+
   const handlers: Record<string, (...args: ReadonlyArray<never>) => unknown> = {
-    [WS_METHODS.serverGetConfig]: () => Effect.succeed(serverConfig),
+    [WS_METHODS.serverGetConfig]: () => Ref.get(serverConfigRef),
     [WS_METHODS.serverProbe]: serverProbe,
+    [WS_METHODS.serverRefreshProviders]: refreshProviders as (
+      ...args: ReadonlyArray<never>
+    ) => unknown,
     [WS_METHODS.subscribeServerConfig]: subscribeServerConfig,
     [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: subscribeShell,
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: subscribeThread as (
@@ -1941,9 +2615,33 @@ export const makeTrevizeCloudSession: (
     ),
   );
 
+  const cachedWorkspaceResources = (
+    workspaceId: TrevizeWorkspaceId,
+  ): Effect.Effect<ReadonlyArray<string>> =>
+    Effect.sync(() => {
+      const resources: Array<string> = [];
+      if (workspaceMetadataCache.has(principalId, workspaceId, "workspace")) {
+        resources.push("workspace");
+      }
+      if (workspaceProvidersCache.has(principalId, workspaceId, "providers")) {
+        resources.push("providers");
+      }
+      if (workspaceProjectsCache.has(principalId, workspaceId, "projects")) {
+        resources.push("projects");
+      }
+      if (workspaceRepositoriesCache.has(principalId, workspaceId, "repositories")) {
+        resources.push("repositories");
+      }
+      if (workspaceThreadsCache.has(principalId, workspaceId, "threads")) {
+        resources.push("threads");
+      }
+      return resources;
+    });
+
   return {
+    principalId,
     client,
-    initialConfig: Effect.succeed(serverConfig),
+    initialConfig: Ref.get(serverConfigRef),
     subscribeServerConfig,
     ready: Effect.void,
     probe,
@@ -1951,8 +2649,25 @@ export const makeTrevizeCloudSession: (
     awaitingReply: Effect.succeed(false),
     closed: Deferred.await(closedDeferred),
     wakeProgress,
+    projectWorkspaces,
+    revokedWorkspaces,
     threadMapping: (threadId: ThreadId) =>
       Ref.get(threadIndexRef).pipe(Effect.map((map) => Option.fromNullishOr(map.get(threadId)))),
+    projectRef: (projectId: ProjectId) =>
+      SubscriptionRef.get(projectWorkspaces).pipe(
+        Effect.map((map) => Option.fromNullishOr(map.get(projectId)?.ref)),
+      ),
+    threadRef: (threadId: ThreadId) =>
+      Ref.get(threadIndexRef).pipe(
+        Effect.map((map) => Option.fromNullishOr(map.get(threadId)?.ref)),
+      ),
+    workspaceForProject: (projectId: ProjectId) =>
+      Ref.get(projectWorkspaceRef).pipe(
+        Effect.map((map) => Option.fromNullishOr(map.get(projectId))),
+      ),
+    activeWorkspaceSubscriptions: (workspaceId: TrevizeWorkspaceId) =>
+      subscriptionRegistry.activeCount(principalId, workspaceId),
+    cachedWorkspaceResources,
   } satisfies TrevizeCloudSession;
 });
 

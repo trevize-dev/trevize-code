@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
   ServerSelfUpdateError,
   ProviderInstanceId,
   UsageDay,
@@ -56,7 +57,10 @@ import {
   makeEnvironmentServerConfigState,
   mergeIncrementalDiagnosticsBuckets,
   isLegacyUpdateHandoffLoss,
+  recordFetchedProjectProviders,
   recordFetchedWorkspaceSnapshot,
+  resolveEffectiveProvidersForCwd,
+  usesProjectScopedProvidersOnDemand,
   withFetchedWorkspaceSnapshots,
   matchesServerUpdateReadyEvent,
   nudgeReconnectDuringUpdateRestart,
@@ -2277,4 +2281,107 @@ describe("derived server query triggers", () => {
       }),
     ),
   );
+
+  it("resolves on-demand project-scoped providers per cwd and evicts revoked projects cleanly", () => {
+    const cloudConfig: ServerConfig = {
+      ...CONFIG,
+      providers: [],
+      environment: {
+        ...CONFIG.environment,
+        capabilities: {
+          ...CONFIG.environment.capabilities,
+          providerWorkspaceSnapshotsOnDemand: true,
+        },
+      },
+    };
+    const localConfig: ServerConfig = {
+      ...CONFIG,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          availability: "available",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-01T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        },
+      ],
+    };
+
+    expect(usesProjectScopedProvidersOnDemand(cloudConfig)).toBe(true);
+    expect(usesProjectScopedProvidersOnDemand(localConfig)).toBe(false);
+    expect(usesProjectScopedProvidersOnDemand(null)).toBe(false);
+
+    // Local servers continue returning config.providers unchanged.
+    const localResolved = resolveEffectiveProvidersForCwd(localConfig, new Map(), "/local/repo");
+    expect(localResolved.known).toBe(true);
+    expect(localResolved.revokedError).toBeNull();
+    expect(localResolved.providers).toHaveLength(1);
+
+    // Cloud project starts unknown before server.refreshProviders({ cwd }) settles.
+    let cache = new Map();
+    expect(resolveEffectiveProvidersForCwd(cloudConfig, cache, "/trevize/proj_acme")).toEqual({
+      providers: [],
+      known: false,
+      revokedError: null,
+    });
+
+    const acmeClaude = {
+      ...localConfig.providers[0]!,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated" as const, workspaceId: "ws_acme" },
+    };
+    const beaconCodex = {
+      ...localConfig.providers[0]!,
+      auth: { status: "authenticated" as const, workspaceId: "ws_beacon" },
+    };
+
+    cache = new Map(
+      recordFetchedProjectProviders(cache, "/trevize/proj_acme", {
+        status: "ready",
+        providers: [acmeClaude],
+      }),
+    );
+    cache = new Map(
+      recordFetchedProjectProviders(cache, "/trevize/proj_beacon", {
+        status: "ready",
+        providers: [beaconCodex],
+      }),
+    );
+
+    const acmeResolved = resolveEffectiveProvidersForCwd(cloudConfig, cache, "/trevize/proj_acme");
+    const beaconResolved = resolveEffectiveProvidersForCwd(
+      cloudConfig,
+      cache,
+      "/trevize/proj_beacon",
+    );
+    expect(acmeResolved.providers.map((p) => p.instanceId)).toEqual(["claudeAgent"]);
+    expect(beaconResolved.providers.map((p) => p.instanceId)).toEqual(["codex"]);
+
+    // Revoking Beacon clears Beacon's providers without affecting Acme.
+    cache = new Map(
+      recordFetchedProjectProviders(cache, "/trevize/proj_beacon", {
+        status: "revoked",
+        providers: [],
+        errorMessage: "Workspace access removed (ws_beacon): membership_revoked",
+      }),
+    );
+    expect(resolveEffectiveProvidersForCwd(cloudConfig, cache, "/trevize/proj_beacon")).toEqual({
+      providers: [],
+      known: true,
+      revokedError: "Workspace access removed (ws_beacon): membership_revoked",
+    });
+    expect(
+      resolveEffectiveProvidersForCwd(cloudConfig, cache, "/trevize/proj_acme").providers.map(
+        (p) => p.instanceId,
+      ),
+    ).toEqual(["claudeAgent"]);
+  });
 });
