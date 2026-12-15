@@ -279,6 +279,8 @@ const makeHarness = Effect.fn(function* (input: {
   readonly failMessage?: string;
   /** Optional queued responses for `POST /environments/{id}/wake`. */
   readonly wakeResponses?: Array<() => Response>;
+  /** Optional custom handler for `POST /environments`. */
+  readonly createEnvironmentResponse?: (body: unknown) => Response;
 }) {
   const requests: Array<string> = [];
   const createdSpaces: Array<unknown> = [];
@@ -359,8 +361,13 @@ const makeHarness = Effect.fn(function* (input: {
       );
     }
     if (url.pathname === "/api/v1/environments" && init.method === "POST") {
-      createdEnvironments.push(JSON.parse(String(init.body)));
-      return Promise.resolve(Response.json(trevizeEnvironment("env_new", "provisioning")));
+      const body = JSON.parse(String(init.body));
+      createdEnvironments.push(body);
+      return Promise.resolve(
+        input.createEnvironmentResponse
+          ? input.createEnvironmentResponse(body)
+          : Response.json(trevizeEnvironment("env_new", "provisioning")),
+      );
     }
     if (url.pathname === "/api/v1/environments") {
       return Promise.resolve(Response.json({ environments: input.environments }));
@@ -1153,5 +1160,140 @@ describe("TrevizeCloudSync", () => {
         ]);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "forwards explicit workspaceId and projectId on prepareHandoff without defaulting",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          saved: [],
+          environments: [],
+          managedOrigins: [],
+          spaces: [],
+          threads: [],
+          workspaces: ["ws_1", "ws_2"],
+          repositories: { ws_1: ["acme/web"], ws_2: ["acme/web"] },
+          createEnvironmentResponse: () =>
+            Response.json({
+              ...trevizeEnvironment("env_handoff", "provisioning", "ws_2"),
+              projectId: "proj_beacon_web",
+              cloudEnvironmentVersionId: "cev_9",
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaceWorkspaceIds.length === 2);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+          const phases: Array<Exclude<TrevizeSync.CloudLaunchPhase, "starting-agent">> = [];
+          const target = yield* sync.prepareHandoff({
+            repository: "acme/web",
+            title: "Continue checkout fix",
+            workspaceId: "  ws_2  ",
+            projectId: "  proj_beacon_web  ",
+            onPhase: (phase) => phases.push(phase),
+          });
+
+          expect(phases).toEqual(["creating", "starting"]);
+          expect(harness.createdEnvironments).toEqual([
+            {
+              workspaceId: "ws_2",
+              repositoryIds: ["acme/web"],
+              title: "Continue checkout fix",
+              projectId: "proj_beacon_web",
+            },
+          ]);
+          expect(target.url).toBe(origin("env_handoff"));
+          expect(target.pairingCode).toBe("pairing-env_handoff");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "surfaces 400 project_repository_mismatch and 403 from POST /environments without pairing",
+    () =>
+      Effect.gen(function* () {
+        const mismatchHarness = yield* makeHarness({
+          saved: [],
+          environments: [],
+          managedOrigins: [],
+          spaces: [],
+          threads: [],
+          createEnvironmentResponse: () =>
+            Response.json(
+              {
+                error: {
+                  code: "project_repository_mismatch",
+                  message: "Repository acme/web is not linked to project proj_wrong.",
+                },
+              },
+              { status: 400 },
+            ),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaceWorkspaceIds.length > 0);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+          const phases: Array<Exclude<TrevizeSync.CloudLaunchPhase, "starting-agent">> = [];
+          const error = yield* sync
+            .prepareHandoff({
+              repository: "acme/web",
+              title: "Move thread",
+              workspaceId: "ws_1",
+              projectId: "proj_wrong",
+              onPhase: (phase) => phases.push(phase),
+            })
+            .pipe(Effect.flip);
+
+          expect(phases).toEqual(["creating"]);
+          expect(error).toMatchObject({
+            _tag: "TrevizeApiError",
+            status: 400,
+            code: "project_repository_mismatch",
+            message: "Repository acme/web is not linked to project proj_wrong.",
+          });
+          expect(mismatchHarness.pairings).toEqual([]);
+        }).pipe(Effect.provide(mismatchHarness.layer));
+
+        const forbiddenHarness = yield* makeHarness({
+          saved: [],
+          environments: [],
+          managedOrigins: [],
+          spaces: [],
+          threads: [],
+          createEnvironmentResponse: () =>
+            Response.json(
+              {
+                error: {
+                  code: "forbidden",
+                  message: "Access to destination project denied.",
+                },
+              },
+              { status: 403 },
+            ),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaceWorkspaceIds.length > 0);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+          const error = yield* sync
+            .prepareHandoff({
+              repository: "acme/web",
+              title: "Move thread",
+              workspaceId: "ws_1",
+              projectId: "proj_private",
+            })
+            .pipe(Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "TrevizeApiError",
+            reason: "unauthorized",
+            status: 403,
+            code: "forbidden",
+            message: "Access to destination project denied.",
+          });
+          expect(forbiddenHarness.pairings).toEqual([]);
+        }).pipe(Effect.provide(forbiddenHarness.layer));
+      }),
   );
 });

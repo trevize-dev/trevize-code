@@ -7,7 +7,7 @@ import {
 import { TrevizeCloudHandoff, TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentMachines } from "~/state/environments";
@@ -59,6 +59,7 @@ function ThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
@@ -72,6 +73,11 @@ function ThreadHandoffDialog({
   );
   const [cloudWorkspaceId, setCloudWorkspaceId] = useState<string | null>(null);
   const [cloudProjectId, setCloudProjectId] = useState<string | null>(null);
+  const [cloudDialogState, setCloudDialogState] =
+    useState<TrevizeCloudHandoff.CloudHandoffDialogState>(
+      TrevizeCloudHandoff.INITIAL_CLOUD_HANDOFF_DIALOG_STATE,
+    );
+  const cloudCreating = cloudDialogState.status === "creating";
   const cloud = useCloudHandoffOption(threadRef, { includeUnavailableReason: preferCloud });
   const options = [...(cloud === null ? [] : [cloud.option]), ...(targets.data?.options ?? [])];
   const chosen = defaultHandoffTarget(options, picked);
@@ -102,15 +108,45 @@ function ThreadHandoffDialog({
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
     if (toCloud) {
-      if (cloud?.move === null || cloud?.move === undefined || !cloudDestination?.valid) {
+      if (
+        cloudCreating ||
+        cloud?.move === null ||
+        cloud?.move === undefined ||
+        !cloudDestination?.valid
+      ) {
         return;
       }
-      onClose();
-      void continueThreadInCloud({
-        ...cloud.move,
-        workspaceId: cloudDestination.workspace.id,
-        projectId: cloudDestination.project.id,
-      });
+      setCloudDialogState((current) =>
+        TrevizeCloudHandoff.reduceCloudHandoffDialogState(current, { type: "submit" }, m),
+      );
+      void continueThreadInCloud(
+        {
+          ...cloud.move,
+          workspaceId: cloudDestination.workspace.id,
+          projectId: cloudDestination.project.id,
+        },
+        {
+          onAccepted: () => {
+            setCloudDialogState((current) =>
+              TrevizeCloudHandoff.reduceCloudHandoffDialogState(
+                current,
+                { type: "stage", stage: "starting" },
+                m,
+              ),
+            );
+            onClose();
+          },
+          onRejected: (error) => {
+            setCloudDialogState((current) =>
+              TrevizeCloudHandoff.reduceCloudHandoffDialogState(
+                current,
+                { type: "failed", error },
+                m,
+              ),
+            );
+          },
+        },
+      );
       return;
     }
     onClose();
@@ -174,7 +210,16 @@ function ThreadHandoffDialog({
             <RadioGroup
               aria-label={gt`Machine to continue on`}
               value={chosen?.environmentId ?? ""}
-              onValueChange={(value) => setPicked(value as EnvironmentId)}
+              onValueChange={(value) => {
+                setPicked(value as EnvironmentId);
+                setCloudDialogState((current) =>
+                  TrevizeCloudHandoff.reduceCloudHandoffDialogState(
+                    current,
+                    { type: "destinationChanged" },
+                    m,
+                  ),
+                );
+              }}
             >
               {options.map((option) => (
                 <label
@@ -243,11 +288,19 @@ function ThreadHandoffDialog({
                   aria-label={gt`Destination workspace`}
                   data-testid="cloud-handoff-workspace-select"
                   className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                  disabled={cloudCreating}
                   value={cloudWorkspaceId ?? ""}
                   onChange={(event) => {
                     const nextWorkspaceId = event.target.value || null;
                     setCloudWorkspaceId(nextWorkspaceId);
                     setCloudProjectId(null);
+                    setCloudDialogState((current) =>
+                      TrevizeCloudHandoff.reduceCloudHandoffDialogState(
+                        current,
+                        { type: "destinationChanged" },
+                        m,
+                      ),
+                    );
                   }}
                 >
                   <option value="">{gt`Select a workspace…`}</option>
@@ -266,10 +319,21 @@ function ThreadHandoffDialog({
                   aria-label={gt`Destination project`}
                   data-testid="cloud-handoff-project-select"
                   className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-                  disabled={cloudWorkspaceId === null || cloudWorkspaceProjects.length === 0}
+                  disabled={
+                    cloudCreating ||
+                    cloudWorkspaceId === null ||
+                    cloudWorkspaceProjects.length === 0
+                  }
                   value={cloudProjectId ?? ""}
                   onChange={(event) => {
                     setCloudProjectId(event.target.value || null);
+                    setCloudDialogState((current) =>
+                      TrevizeCloudHandoff.reduceCloudHandoffDialogState(
+                        current,
+                        { type: "destinationChanged" },
+                        m,
+                      ),
+                    );
                   }}
                 >
                   <option value="">
@@ -286,6 +350,16 @@ function ThreadHandoffDialog({
                   ))}
                 </select>
               </label>
+              {cloudDialogState.error !== null ? (
+                <p
+                  role="alert"
+                  data-testid="cloud-handoff-error"
+                  data-error-kind={cloudDialogState.error.kind}
+                  className="text-xs text-destructive"
+                >
+                  {cloudDialogState.error.message}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {project.picker}
@@ -301,11 +375,13 @@ function ThreadHandoffDialog({
               else move(project.projectId);
             }}
             disabled={
+              cloudCreating ||
               chosen === undefined ||
               (toCloud && (cloud?.move === null || !cloudDestination?.valid)) ||
               (needsProject && !project.projectId && !project.clone)
             }
           >
+            {cloudCreating ? <Spinner size="xs" /> : null}
             {project.clone
               ? gt`Add project and move`
               : chosen === undefined

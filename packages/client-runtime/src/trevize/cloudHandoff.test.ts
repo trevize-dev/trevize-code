@@ -13,10 +13,14 @@ import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentProject } from "../state/models.ts";
+import { TrevizeApiError } from "./api.ts";
 import {
   CloudHandoffSandboxError,
+  INITIAL_CLOUD_HANDOFF_DIALOG_STATE,
   createContinueInCloudCommand,
   projectsForCloudHandoffWorkspace,
+  reduceCloudHandoffDialogState,
+  resolveCloudHandoffError,
   validateCloudHandoffDestination,
 } from "./cloudHandoff.ts";
 import { TrevizeCloudSync } from "./sync.ts";
@@ -38,6 +42,7 @@ const project = (id: string, canonicalKey: string) =>
 
 function setup(options: {
   readonly threadImport: boolean;
+  readonly prepare?: Effect.Effect<never, TrevizeApiError>;
   readonly link?: Effect.Effect<void, Refused>;
   readonly start?: Effect.Effect<void, Refused>;
 }) {
@@ -50,13 +55,17 @@ function setup(options: {
       prepareHandoff: (input: unknown) =>
         Effect.sync(() => {
           prepared.push(input);
-          return {
-            environmentId: SANDBOX,
-            label: "Sandbox",
-            url: "https://sandbox.example.test",
-            pairingCode: "code",
-          };
-        }),
+        }).pipe(
+          Effect.andThen(
+            options.prepare ??
+              Effect.succeed({
+                environmentId: SANDBOX,
+                label: "Sandbox",
+                url: "https://sandbox.example.test",
+                pairingCode: "code",
+              }),
+          ),
+        ),
       archiveSession: (environmentId: EnvironmentId) =>
         Effect.sync(() => void archived.push(environmentId)),
     } as unknown as TrevizeCloudSync["Service"]),
@@ -157,6 +166,42 @@ describe("createContinueInCloudCommand", () => {
       expect(unmoved.archived).toEqual([]);
     }),
   );
+
+  it.effect(
+    "stops before linking or transferring when prepareHandoff fails with 400 project_repository_mismatch or 403",
+    () =>
+      Effect.gen(function* () {
+        const mismatchError = new TrevizeApiError({
+          reason: "request",
+          status: 400,
+          code: "project_repository_mismatch",
+          message: "Repository acme/app does not belong to project proj_acme_app.",
+        });
+        const mismatch = setup({
+          threadImport: true,
+          prepare: Effect.fail(mismatchError),
+        });
+        expect(yield* Effect.flip(mismatch.run)).toEqual(mismatchError);
+        expect(mismatch.linked).toEqual([]);
+        expect(mismatch.started).toEqual([]);
+        expect(mismatch.archived).toEqual([]);
+
+        const forbiddenError = new TrevizeApiError({
+          reason: "unauthorized",
+          status: 403,
+          code: "forbidden",
+          message: "You do not have access to this project.",
+        });
+        const forbidden = setup({
+          threadImport: true,
+          prepare: Effect.fail(forbiddenError),
+        });
+        expect(yield* Effect.flip(forbidden.run)).toEqual(forbiddenError);
+        expect(forbidden.linked).toEqual([]);
+        expect(forbidden.started).toEqual([]);
+        expect(forbidden.archived).toEqual([]);
+      }),
+  );
 });
 
 describe("validateCloudHandoffDestination", () => {
@@ -225,5 +270,71 @@ describe("validateCloudHandoffDestination", () => {
       workspace: { id: "ws_beacon", slug: "beacon", name: "Beacon" },
       project: { id: "proj_beacon", workspaceId: "ws_beacon", name: "Beacon Core" },
     });
+  });
+});
+
+describe("cloud handoff dialog error state", () => {
+  it("surfaces 400 project_repository_mismatch as a clear dialog error without accepting", () => {
+    const submitting = reduceCloudHandoffDialogState(INITIAL_CLOUD_HANDOFF_DIALOG_STATE, {
+      type: "submit",
+    });
+    expect(submitting).toEqual({ status: "creating", error: null });
+
+    const withServerMessage = reduceCloudHandoffDialogState(submitting, {
+      type: "failed",
+      error: new TrevizeApiError({
+        reason: "request",
+        status: 400,
+        code: "project_repository_mismatch",
+        message: "Repository acme/app is not part of the chosen project.",
+      }),
+    });
+    expect(withServerMessage).toEqual({
+      status: "error",
+      error: {
+        kind: "project_repository_mismatch",
+        message: "Repository acme/app is not part of the chosen project.",
+      },
+    });
+
+    const withBareCode = resolveCloudHandoffError(
+      new TrevizeApiError({
+        reason: "request",
+        status: 400,
+        code: "project_repository_mismatch",
+        message: "project_repository_mismatch",
+      }),
+    );
+    expect(withBareCode.kind).toBe("project_repository_mismatch");
+    expect(withBareCode.message).toContain("does not match this thread's repository");
+
+    const reset = reduceCloudHandoffDialogState(withServerMessage, {
+      type: "destinationChanged",
+    });
+    expect(reset).toEqual(INITIAL_CLOUD_HANDOFF_DIALOG_STATE);
+  });
+
+  it("surfaces 403 rejections as a clear dialog error and advances only once starting", () => {
+    const submitting = reduceCloudHandoffDialogState(INITIAL_CLOUD_HANDOFF_DIALOG_STATE, {
+      type: "submit",
+    });
+
+    const forbidden = reduceCloudHandoffDialogState(submitting, {
+      type: "failed",
+      error: new TrevizeApiError({
+        reason: "unauthorized",
+        status: 403,
+        message: "Trevize answered with HTTP 403.",
+      }),
+    });
+    expect(forbidden.status).toBe("error");
+    expect(forbidden.error?.kind).toBe("forbidden");
+    expect(forbidden.error?.message).toContain("permission");
+
+    const accepted = reduceCloudHandoffDialogState(submitting, {
+      type: "stage",
+      stage: "starting",
+    });
+    expect(accepted).toEqual({ status: "accepted", error: null });
   });
 });

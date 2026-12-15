@@ -24,17 +24,18 @@ An `#app-extension` module may export either:
 - **`createAppExtension(host: AppHostServices): AppExtension`** (recommended): factory invoked once during `startAppServices()` before atoms subscribe to `connectionAtomRuntime`. When both `createAppExtension` and `appExtension` are exported, `createAppExtension` takes precedence.
 - **`appExtension: AppExtension`**: static extension object for modules that do not need host services (used by the public default `{}`).
 
-Because `connection/runtime.ts`, `rpc/atomRegistry.ts`, `trevize/settingsStore.ts`, and `trevize/cloudEnvironment.ts` never import `#app-extension` or `appExtension/*`, passing `AppHostServices` into `createAppExtension(host)` from `activeExtension.ts` avoids chunk/module cycles while letting `appInit.tsx` register `extension.servicesLayer` before `connectionAtomRuntime` initializes its `layerForPage`.
+Because `connection/runtime.ts`, `rpc/atomRegistry.ts`, `cloud/trevizeAccount.ts`, `trevize/settingsStore.ts`, and `trevize/cloudEnvironment.ts` never import `#app-extension` or `appExtension/*`, passing `AppHostServices` into `createAppExtension(host)` from `activeExtension.ts` avoids chunk/module cycles while letting `appInit.tsx` register `extension.servicesLayer` before `connectionAtomRuntime` initializes its `layerForPage`.
 
 ### Host Services (`AppHostServices`)
 
-`createAppExtension(host)` receives a read-only bundle of host services so extensions never import internal web app paths (`~/connection/runtime`, `~/trevize/settingsStore`, `~/rpc/atomRegistry`, `~/trevize/cloudEnvironment`):
+`createAppExtension(host)` receives a read-only bundle of host services so extensions never import internal web app paths (`~/connection/runtime`, `~/cloud/trevizeAccount`, `~/trevize/settingsStore`, `~/rpc/atomRegistry`, `~/trevize/cloudEnvironment`):
 
 1. `connectionAtomRuntime`: shared Effect `Atom.AtomRuntime<ConnectionRuntimeServices, ConnectionRuntimeError>` backed by the host connection layer.
 2. `atomRegistry`: shared `AtomRegistry` mounted at the app root.
 3. `getCloudConnectionSettings()`: read-only accessor returning `{ cloudServerUrl: string | null }` (stored setting falling back to the build default).
-4. `cloudProjectWorkspaces`: read-only lookup from a Trevize Cloud `ProjectId` to its owning workspace `{ id, slug, name }`, offering both a reactive `.atom` and synchronous `.get(projectId)`.
-5. `cloudThreads`: read-only reactive lookup over the host runtime's existing T3 environment subscriptions for Trevize Cloud threads (`threadAtom(threadId)` and `listAtom`), avoiding duplicate transports.
+4. `getAuthenticatedUserId()` / `authenticatedUserIdAtom`: read-only synchronous accessor and reactive atom for the signed-in Trevize Cloud user's stable id, sourced from the host's existing Trevize account state (`cloud/trevizeAccount.ts`) with no separate auth flow. Returns `null` when signed out or when running public Code without a Trevize account.
+5. `cloudProjectWorkspaces`: read-only lookup from a Trevize Cloud `ProjectId` to its owning workspace `{ id, slug, name }`, offering both a reactive `.atom` and synchronous `.get(projectId)`.
+6. `cloudThreads`: read-only reactive lookup over the host runtime's existing T3 environment subscriptions for Trevize Cloud threads (`threadAtom(threadId)` and `listAtom`), avoiding duplicate transports.
 
 `AppHostContext` (passed as `host` to `Shell` and `WorkspaceRoute`) also exposes `host.getCloudProjectWorkspace(projectId)` for resolving a cloud project's owning workspace directly from React components.
 

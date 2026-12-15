@@ -36,6 +36,7 @@ export const createAppExtension: AppExtensionFactory = (
 
   function TestExtensionShell({ host, children }: AppExtensionShellProps) {
     const cloudSettings = hostServices.getCloudConnectionSettings();
+    const authenticatedUserId = hostServices.getAuthenticatedUserId();
     return (
       <div
         data-testid="test-extension-shell"
@@ -43,6 +44,7 @@ export const createAppExtension: AppExtensionFactory = (
         data-pathname={host.pathname}
         data-workspace={host.workspace ?? ""}
         data-cloud-server-url={cloudSettings.cloudServerUrl ?? ""}
+        data-authenticated-user-id={authenticatedUserId ?? ""}
         data-has-runtime-atom={String(Boolean(fixtureRuntimeProbeAtom))}
         data-has-atom-registry={String(Boolean(hostServices.atomRegistry))}
       >
@@ -67,6 +69,7 @@ export const createAppExtension: AppExtensionFactory = (
     splat,
   }: AppExtensionWorkspaceRouteProps) {
     const cloudSettings = hostServices.getCloudConnectionSettings();
+    const authenticatedUserId = useAtomValue(hostServices.authenticatedUserIdAtom);
     const serviceProjectWorkspaces = useAtomValue(hostServices.cloudProjectWorkspaces.atom);
     const serviceOwner = serviceProjectWorkspaces.get(TEST_EXTENSION_PROJECT_ID) ?? null;
     const contextOwner = host.getCloudProjectWorkspace(TEST_EXTENSION_PROJECT_ID);
@@ -94,6 +97,7 @@ export const createAppExtension: AppExtensionFactory = (
         <p data-testid="test-extension-cloud-server-url">
           {cloudSettings.cloudServerUrl ?? "none"}
         </p>
+        <p data-testid="test-extension-authenticated-user-id">{authenticatedUserId ?? "none"}</p>
         <p data-testid="test-extension-project-owner-context">
           {contextOwner ? `${contextOwner.id}:${contextOwner.slug}:${contextOwner.name}` : "none"}
         </p>

@@ -1,11 +1,16 @@
 import * as rawAppExtensionModule from "#app-extension";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { TrevizeCloudProjection, type TrevizeCloudSession } from "@t3tools/client-runtime/trevize";
+import {
+  TrevizeCloudProjection,
+  type TrevizeAccount,
+  type TrevizeCloudSession,
+} from "@t3tools/client-runtime/trevize";
 import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom } from "effect/reactivity";
 
+import { trevizeAccountSource } from "../cloud/trevizeAccount";
 import { cloudProjectWorkspacesRef, connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "../state/projects";
@@ -49,6 +54,31 @@ function readHostCloudConnectionSettings(): AppHostCloudConnectionSettings {
   return {
     cloudServerUrl: readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl(),
   };
+}
+
+/**
+ * Builds a reactive read-only atom over a Trevize account source's signed-in user id.
+ * Returns `null` when signed out or when no Trevize account exists (public Code).
+ */
+export function createAuthenticatedUserIdAtom(
+  source: Pick<TrevizeAccount, "getSnapshot" | "subscribe">,
+): Atom.Atom<string | null> {
+  return Atom.make((get): string | null => {
+    get.addFinalizer(
+      source.subscribe(() => {
+        get.setSelf(source.getSnapshot().userId);
+      }),
+    );
+    return source.getSnapshot().userId;
+  }).pipe(Atom.withLabel("app-extension-authenticated-user-id"));
+}
+
+/** Reactive read-only atom of the host's signed-in Trevize Cloud user id, or `null`. */
+export const hostAuthenticatedUserIdAtom: Atom.Atom<string | null> =
+  createAuthenticatedUserIdAtom(trevizeAccountSource);
+
+function readHostAuthenticatedUserId(): string | null {
+  return trevizeAccountSource.getSnapshot().userId;
 }
 
 const cloudThreadSummaryAtomFamily = Atom.family((threadId: ThreadId) =>
@@ -126,6 +156,8 @@ export function createAppHostServices(): AppHostServices {
     connectionAtomRuntime,
     atomRegistry: appAtomRegistry,
     getCloudConnectionSettings: readHostCloudConnectionSettings,
+    getAuthenticatedUserId: readHostAuthenticatedUserId,
+    authenticatedUserIdAtom: hostAuthenticatedUserIdAtom,
     cloudProjectWorkspaces: hostCloudProjectWorkspaces,
     cloudThreads: hostCloudThreads,
   };

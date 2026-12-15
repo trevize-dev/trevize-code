@@ -1213,6 +1213,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       readonly repository: string;
       readonly title: string;
       readonly workspaceId?: string;
+      readonly projectId?: string;
       readonly onPhase?: ((phase: Exclude<CloudLaunchPhase, "starting-agent">) => void) | undefined;
     },
   ) {
@@ -1222,10 +1223,12 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       input.workspaceId !== undefined && input.workspaceId.trim().length > 0
         ? input.workspaceId.trim()
         : yield* workspaceForRepositories(config, settings.workspaceId, [input.repository]);
+    const projectId = input.projectId?.trim();
     const environment = yield* createTrevizeEnvironment(config, {
       workspaceId,
       repositoryIds: [input.repository],
       title: input.title,
+      ...(projectId ? { projectId } : {}),
     }).pipe(Effect.provideContext(context));
     input.onPhase?.("starting");
     const environmentId = yield* connect(config, environment);

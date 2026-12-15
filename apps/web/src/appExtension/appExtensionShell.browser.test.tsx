@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { TrevizeCloudProjection, TrevizeRefs } from "@t3tools/client-runtime/trevize";
+import {
+  TrevizeCloudProjection,
+  TrevizeRefs,
+  createTrevizeAccount,
+  type TrevizeRelayTokenLookup,
+} from "@t3tools/client-runtime/trevize";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -21,7 +26,11 @@ import { cloudProjectWorkspacesRef } from "../connection/runtime";
 import * as testAppExtensionModule from "../../test/fixtures/testAppExtension";
 import { TEST_EXTENSION_PROJECT_ID } from "../../test/fixtures/testAppExtension";
 import { act, render } from "../../test/render";
-import { createAppHostServices, resolveAppExtensionModule } from "./activeExtension";
+import {
+  createAppHostServices,
+  createAuthenticatedUserIdAtom,
+  resolveAppExtensionModule,
+} from "./activeExtension";
 import { appExtension as publicDefaultExtension } from "./defaultExtension";
 import {
   AppExtensionShellSwitch,
@@ -324,13 +333,28 @@ describe("AppExtension shell selection and mode switching", () => {
   });
 
   it.live(
-    "receives host runtime, cloud settings, and reactive cloud project workspace ownership through the extension interface",
+    "receives host runtime, cloud settings, authenticated user id, and reactive cloud project workspace ownership through the extension interface",
     () =>
       Effect.gen(function* () {
+        const relayJwt = (sub: string) =>
+          [
+            btoa(JSON.stringify({ alg: "EdDSA" })).replace(/=+$/, ""),
+            btoa(JSON.stringify({ sub })).replace(/=+$/, ""),
+            "c2lnbmF0dXJl",
+          ].join(".");
+        const lookups: Array<TrevizeRelayTokenLookup> = [
+          { _tag: "Known", token: relayJwt("usr_fixture_42") },
+          { _tag: "Known", token: null },
+        ];
+        const account = createTrevizeAccount(async () => lookups.shift() ?? { _tag: "Unknown" });
+        const authenticatedUserIdAtom = createAuthenticatedUserIdAtom(account);
+
         const extension = createTestFixtureExtension({
           getCloudConnectionSettings: () => ({
             cloudServerUrl: "https://cloud.trevize.test",
           }),
+          getAuthenticatedUserId: () => account.getSnapshot().userId,
+          authenticatedUserIdAtom,
         });
         const { router, stopTracking } = createShellTestRouter(
           extension,
@@ -350,6 +374,9 @@ describe("AppExtension shell selection and mode switching", () => {
               .toHaveAttribute("data-cloud-server-url", "https://cloud.trevize.test");
             await expect
               .element(screen.getByTestId("test-extension-shell"))
+              .toHaveAttribute("data-authenticated-user-id", "");
+            await expect
+              .element(screen.getByTestId("test-extension-shell"))
               .toHaveAttribute("data-has-runtime-atom", "true");
             await expect
               .element(screen.getByTestId("test-extension-shell"))
@@ -358,10 +385,27 @@ describe("AppExtension shell selection and mode switching", () => {
               .element(screen.getByTestId("test-extension-cloud-server-url"))
               .toHaveTextContent("https://cloud.trevize.test");
             await expect
+              .element(screen.getByTestId("test-extension-authenticated-user-id"))
+              .toHaveTextContent("none");
+            await expect
               .element(screen.getByTestId("test-extension-project-owner-context"))
               .toHaveTextContent("none");
             await expect
               .element(screen.getByTestId("test-extension-project-owner-service"))
+              .toHaveTextContent("none");
+
+            await act(async () => {
+              await account.readRelayToken();
+            });
+            await expect
+              .element(screen.getByTestId("test-extension-authenticated-user-id"))
+              .toHaveTextContent("usr_fixture_42");
+
+            await act(async () => {
+              await account.readRelayToken();
+            });
+            await expect
+              .element(screen.getByTestId("test-extension-authenticated-user-id"))
               .toHaveTextContent("none");
           });
 

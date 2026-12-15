@@ -184,8 +184,8 @@ export interface CloudThreadSubscriptionLookup {
 /**
  * Host-owned runtime services supplied to an extension factory (`createAppExtension`).
  * Lets extensions share the host's Effect atom runtime, atom registry, Trevize Cloud
- * connection settings, cloud project workspace lookup, and existing cloud thread subscriptions
- * without importing web app internals.
+ * connection settings, authenticated user identity, cloud project workspace lookup,
+ * and existing cloud thread subscriptions without importing web app internals.
  */
 export interface AppHostServices {
   /** Shared Effect atom runtime backed by the host connection layer. */
@@ -194,6 +194,10 @@ export interface AppHostServices {
   readonly atomRegistry: AtomRegistry.AtomRegistry;
   /** Read-only accessor for the current Trevize Cloud connection settings. */
   readonly getCloudConnectionSettings: () => AppHostCloudConnectionSettings;
+  /** Read-only accessor for the signed-in Trevize Cloud user's stable id, or `null` when signed out. */
+  readonly getAuthenticatedUserId: () => string | null;
+  /** Reactive read-only atom of the signed-in Trevize Cloud user's stable id, or `null` when signed out. */
+  readonly authenticatedUserIdAtom: Atom.Atom<string | null>;
   /** Read-only lookup from a Trevize Cloud project to its owning workspace. */
   readonly cloudProjectWorkspaces: CloudProjectWorkspaceLookup;
   /** Read-only lookup over existing host T3 environment subscriptions for Trevize Cloud threads. */

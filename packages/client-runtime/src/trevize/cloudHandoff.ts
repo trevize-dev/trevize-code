@@ -10,10 +10,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentRpcInput, EnvironmentRpcTag } from "../rpc/client.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { type AtomCommand, createRuntimeCommand } from "../state/runtime.ts";
+import { TrevizeApiError } from "./api.ts";
 import { TrevizeCloudSync } from "./sync.ts";
 
 /** A new sandbox shows its project and config once connected, a moment after pairing. */
@@ -108,6 +111,142 @@ export function validateCloudHandoffDestination(
     return { valid: false, reason: "project_workspace_mismatch" };
   }
   return { valid: true, workspace, project };
+}
+
+export type CloudHandoffErrorKind =
+  | "project_repository_mismatch"
+  | "forbidden"
+  | "unauthorized"
+  | "sandbox_outdated"
+  | "sandbox_not_ready"
+  | "unknown";
+
+export interface CloudHandoffErrorDetails {
+  readonly kind: CloudHandoffErrorKind;
+  readonly message: string;
+}
+
+const isTrevizeApiError = Schema.is(TrevizeApiError);
+const isSandboxError = Schema.is(CloudHandoffSandboxError);
+
+/**
+ * Classifies a cloud handoff failure into a user-facing dialog error state.
+ * Distinguishes server 400 `project_repository_mismatch` and 403 authorization rejections
+ * so the handoff dialog surfaces a clear error instead of silently transferring.
+ */
+export function resolveCloudHandoffError(
+  error: unknown,
+  m: M = mFallback,
+): CloudHandoffErrorDetails {
+  if (isSandboxError(error)) {
+    return error.reason === "outdated"
+      ? {
+          kind: "sandbox_outdated",
+          message: m(
+            msg("This sandbox runs a Trevize Code version that cannot take a moved thread."),
+          ),
+        }
+      : {
+          kind: "sandbox_not_ready",
+          message: m(msg("The sandbox did not show its project in time. Try again.")),
+        };
+  }
+  if (isTrevizeApiError(error)) {
+    const normalizedCode = error.code?.trim().toLowerCase() ?? "";
+    const normalizedMessage = error.message.trim();
+    const mentionsMismatch =
+      normalizedCode === "project_repository_mismatch" ||
+      normalizedMessage.toLowerCase().includes("project_repository_mismatch");
+    if (error.status === 400 && mentionsMismatch) {
+      const detail =
+        normalizedMessage.length > 0 &&
+        normalizedMessage.toLowerCase() !== "project_repository_mismatch" &&
+        !/^Trevize answered with HTTP 400\.?$/i.test(normalizedMessage)
+          ? normalizedMessage
+          : m(
+              msg(
+                "The selected project does not match this thread's repository. Choose another project.",
+              ),
+            );
+      return { kind: "project_repository_mismatch", message: detail };
+    }
+    if (error.status === 403) {
+      const detail =
+        normalizedMessage.length > 0 &&
+        !/^Trevize answered with HTTP 403\.?$/i.test(normalizedMessage)
+          ? normalizedMessage
+          : m(
+              msg(
+                "You do not have permission to move this thread to the selected workspace or project.",
+              ),
+            );
+      return { kind: "forbidden", message: detail };
+    }
+    if (error.status === 401 || error.reason === "unauthorized") {
+      return {
+        kind: "unauthorized",
+        message:
+          normalizedMessage.length > 0
+            ? normalizedMessage
+            : m(msg("Sign in to Trevize Cloud to continue this thread.")),
+      };
+    }
+    return {
+      kind: "unknown",
+      message:
+        normalizedMessage.length > 0
+          ? normalizedMessage
+          : m(msg("Could not move the thread to Trevize Cloud.")),
+    };
+  }
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return { kind: "unknown", message: error.message.trim() };
+  }
+  return {
+    kind: "unknown",
+    message: m(msg("Could not move the thread to Trevize Cloud.")),
+  };
+}
+
+export interface CloudHandoffDialogState {
+  readonly status: "idle" | "creating" | "accepted" | "error";
+  readonly error: CloudHandoffErrorDetails | null;
+}
+
+export const INITIAL_CLOUD_HANDOFF_DIALOG_STATE: CloudHandoffDialogState = {
+  status: "idle",
+  error: null,
+};
+
+export type CloudHandoffDialogEvent =
+  | { readonly type: "destinationChanged" }
+  | { readonly type: "submit" }
+  | { readonly type: "stage"; readonly stage: CloudHandoffStage }
+  | { readonly type: "failed"; readonly error: unknown };
+
+/**
+ * Pure state transition for the cloud handoff dialog while validating destination creation.
+ * A rejection during creation (such as HTTP 400 `project_repository_mismatch` or 403) keeps
+ * the dialog in `"error"` state rather than advancing to `"accepted"`.
+ */
+export function reduceCloudHandoffDialogState(
+  state: CloudHandoffDialogState,
+  event: CloudHandoffDialogEvent,
+  m: M = mFallback,
+): CloudHandoffDialogState {
+  switch (event.type) {
+    case "destinationChanged":
+      return state.status === "creating" ? state : INITIAL_CLOUD_HANDOFF_DIALOG_STATE;
+    case "submit":
+      return { status: "creating", error: null };
+    case "stage":
+      return event.stage === "creating" ? state : { status: "accepted", error: null };
+    case "failed":
+      return {
+        status: "error",
+        error: resolveCloudHandoffError(event.error, m),
+      };
+  }
 }
 
 export interface ContinueInCloudInput {

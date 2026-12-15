@@ -5,13 +5,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  CloudHandoffSandboxError,
   TrevizeCloudHandoff,
   TrevizeCloudProjection,
   TrevizeSpaces,
 } from "@t3tools/client-runtime/trevize";
 import type { ScopedThreadRef, ThreadHandoffOption, TurnItemId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { msg, useGT } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -35,16 +33,8 @@ const continueInCloud = TrevizeCloudHandoff.createContinueInCloudCommand(connect
   projectsAtom: environmentProjects.projectsAtom,
 });
 
-const isSandboxError = Schema.is(CloudHandoffSandboxError);
-
-const failureMessage = (error: unknown) => {
-  if (isSandboxError(error)) {
-    return error.reason === "outdated"
-      ? m(msg("This sandbox runs a Trevize Code version that cannot take a moved thread."))
-      : m(msg("The sandbox did not show its project in time. Try again."));
-  }
-  return error instanceof Error ? error.message : undefined;
-};
+const failureMessage = (error: unknown) =>
+  TrevizeCloudHandoff.resolveCloudHandoffError(error, m).message;
 
 export type CloudHandoffMove = Omit<TrevizeCloudHandoff.ContinueInCloudInput, "onStage">;
 
@@ -90,7 +80,7 @@ export function useCloudHandoffOption(
       });
     }
     cloudProjects.push({
-      id: info.projectId,
+      id: info.ref.projectId,
       workspaceId: info.workspaceId,
       name: info.projectName,
     });
@@ -154,24 +144,48 @@ export function useCloudHandoffOption(
   };
 }
 
+export interface ContinueThreadInCloudOptions {
+  /** Called once Trevize accepts the destination environment and starts booting it. */
+  readonly onAccepted?: () => void;
+  /** Called when destination creation fails before booting (e.g. HTTP 400 mismatch or 403). */
+  readonly onRejected?: (error: unknown) => void;
+}
+
 /**
  * Moves a thread to a new Trevize Cloud sandbox, with a toast while the sandbox starts. Once
  * the move itself starts, the thread's own notice shows it, as for any machine.
  */
 export async function continueThreadInCloud(
   move: CloudHandoffMove & { readonly turnItemId?: TurnItemId },
+  options?: ContinueThreadInCloudOptions,
 ): Promise<void> {
-  let toastId: string | null = toastManager.add(
-    stackedThreadToast({
-      type: "loading",
-      title: m(msg("Moving the thread to Trevize Cloud")),
-      description: m(msg("Creating a sandbox…")),
-      timeout: 0,
-      data: { hideCopyButton: true },
-    }),
-  );
+  const showCreatingToast = options?.onRejected === undefined;
+  let accepted = false;
+  let toastId: string | null = showCreatingToast
+    ? toastManager.add(
+        stackedThreadToast({
+          type: "loading",
+          title: m(msg("Moving the thread to Trevize Cloud")),
+          description: m(msg("Creating a sandbox…")),
+          timeout: 0,
+          data: { hideCopyButton: true },
+        }),
+      )
+    : null;
   const describe = (description: string) => {
-    if (toastId !== null) toastManager.update(toastId, { description });
+    if (toastId !== null) {
+      toastManager.update(toastId, { description });
+      return;
+    }
+    toastId = toastManager.add(
+      stackedThreadToast({
+        type: "loading",
+        title: m(msg("Moving the thread to Trevize Cloud")),
+        description,
+        timeout: 0,
+        data: { hideCopyButton: true },
+      }),
+    );
   };
 
   const result = await runAtomCommand(
@@ -181,12 +195,26 @@ export async function continueThreadInCloud(
       ...move,
       onStage: (stage) => {
         if (stage === "starting") {
+          if (!accepted) {
+            accepted = true;
+            options?.onAccepted?.();
+          }
           describe(m(msg("Starting the sandbox. This can take a few minutes.")));
         } else if (stage === "linking") {
+          if (!accepted) {
+            accepted = true;
+            options?.onAccepted?.();
+          }
           describe(m(msg("Linking the sandbox…")));
-        } else if (stage === "moving" && toastId !== null) {
-          toastManager.close(toastId);
-          toastId = null;
+        } else if (stage === "moving") {
+          if (!accepted) {
+            accepted = true;
+            options?.onAccepted?.();
+          }
+          if (toastId !== null) {
+            toastManager.close(toastId);
+            toastId = null;
+          }
         }
       },
     },
@@ -194,13 +222,23 @@ export async function continueThreadInCloud(
   );
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) {
     if (toastId !== null) toastManager.close(toastId);
+    if (!accepted && result._tag === "Success") {
+      accepted = true;
+      options?.onAccepted?.();
+    }
     return;
   }
-  const description = failureMessage(squashAtomCommandFailure(result));
+  const failure = squashAtomCommandFailure(result);
+  if (!accepted && options?.onRejected !== undefined) {
+    if (toastId !== null) toastManager.close(toastId);
+    options.onRejected(failure);
+    return;
+  }
+  const description = failureMessage(failure);
   const failed = stackedThreadToast({
     type: "error",
     title: m(msg("Could not move the thread to Trevize Cloud")),
-    ...(description === undefined ? {} : { description }),
+    description,
     timeout: 10_000,
   });
   if (toastId === null) toastManager.add(failed);
