@@ -1204,6 +1204,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (viewProjectKeys === null ||
         workView.owners.has(`${candidate.environmentId}:${candidate.projectId}`)),
   );
+  const isOutsideView =
+    revealableThread !== undefined &&
+    viewProjectKeys?.has(`${revealableThread.environmentId}:${revealableThread.projectId}`) ===
+      false;
   // History, the palette and links can open a thread the scope hides or the list
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
@@ -1216,13 +1220,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
-    findThread: (key) => (key === routeRowThreadKey ? revealableThread : undefined),
+    findThread: (key) =>
+      key !== routeRowThreadKey || (isOutsideView && routeReveal.pendingAtLaunch)
+        ? undefined
+        : revealableThread,
   });
-  const revealLeavesView =
-    revealWidensScope &&
-    revealableThread !== undefined &&
-    viewProjectKeys?.has(`${revealableThread.environmentId}:${revealableThread.projectId}`) ===
-      false;
+  const revealLeavesView = revealWidensScope && isOutsideView;
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = [workView.view, ...projectScopeKeys].join("\n");
   const toggleProjectScopeKey = (key: string) =>

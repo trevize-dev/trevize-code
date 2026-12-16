@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { LayersIcon, UserIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { ScrollArea } from "~/components/ui/scroll-area";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { WorkspaceMark } from "./WorkspaceMark";
@@ -18,7 +19,7 @@ function RailItem({
 }) {
   return (
     <SharedTooltipTrigger
-      render={<Toggle value={value} aria-label={label} />}
+      render={<Toggle value={value} aria-label={label} className="size-9 sm:size-9" />}
       label={label}
       side="right"
     >
@@ -43,33 +44,35 @@ export function WorkRail({
 }) {
   const gt = useGT();
   return (
-    <div className="w-12 shrink-0 overflow-y-auto border-e border-sidebar-border px-1.5 py-2">
-      <ToggleGroup
-        aria-label={label}
-        orientation="vertical"
-        variant="ghost"
-        size="lg"
-        className="flex-col"
-        value={[value]}
-        onValueChange={([next]) => {
-          // Pressing the view already on screen leaves it there.
-          if (next !== undefined) onValueChange(parseWorkView(next));
-        }}
-      >
-        {includeAllWork ? (
-          <RailItem value="all" label={gt`All work`}>
-            <LayersIcon />
+    <div className="w-12 shrink-0 border-e border-sidebar-border">
+      <ScrollArea hideScrollbars focusRing={false}>
+        <ToggleGroup
+          aria-label={label}
+          orientation="vertical"
+          variant="default"
+          size="sm"
+          className="mx-auto my-2 flex-col"
+          value={[value]}
+          onValueChange={([next]) => {
+            // Pressing the view already on screen leaves it there.
+            if (next !== undefined) onValueChange(parseWorkView(next));
+          }}
+        >
+          {includeAllWork ? (
+            <RailItem value="all" label={gt`All work`}>
+              <LayersIcon />
+            </RailItem>
+          ) : null}
+          <RailItem value="personal" label={gt`Personal`}>
+            <UserIcon />
           </RailItem>
-        ) : null}
-        <RailItem value="personal" label={gt`Personal`}>
-          <UserIcon />
-        </RailItem>
-        {workspaces.map((workspace) => (
-          <RailItem key={workspace.id} value={workspaceView(workspace.id)} label={workspace.name}>
-            <WorkspaceMark workspace={workspace} size="lg" />
-          </RailItem>
-        ))}
-      </ToggleGroup>
+          {workspaces.map((workspace) => (
+            <RailItem key={workspace.id} value={workspaceView(workspace.id)} label={workspace.name}>
+              <WorkspaceMark workspace={workspace} size="lg" />
+            </RailItem>
+          ))}
+        </ToggleGroup>
+      </ScrollArea>
     </div>
   );
 }

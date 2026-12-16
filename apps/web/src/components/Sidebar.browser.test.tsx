@@ -200,20 +200,28 @@ describe("sidebar work view", () => {
         kind: "server",
         threadRef: scopeThreadRef(thread.environmentId, thread.id),
       });
-    open(acmeThread);
-    const sidebar = (
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>
-    );
-    {
-      await using screen = await render(sidebar);
+    const routeReveal = { observedKey: null, pendingKey: null };
+    const listsOnlyAcme = async () => {
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={routeReveal} />
+        </SidebarProvider>,
+      );
       await expect.element(screen.getByText("Acme thread").first()).toBeInTheDocument();
       expect(screen.getByText("My thread").query()).toBeNull();
       expect(setWorkView).not.toHaveBeenCalled();
-    }
+    };
+    // Relaunching on a thread outside the remembered view keeps the view.
     open(myThread);
-    await using screen = await render(sidebar);
+    await listsOnlyAcme();
+    open(acmeThread);
+    await listsOnlyAcme();
+    open(myThread);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={routeReveal} />
+      </SidebarProvider>,
+    );
     await expect.element(screen.getByText("My thread").first()).toBeInTheDocument();
     expect(setWorkView).toHaveBeenCalledWith("all");
   });

@@ -16,6 +16,8 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  // The route the app opened on. Nobody navigated to it, so it keeps the remembered work view.
+  pendingAtLaunch?: boolean;
 }
 
 function pendingSidebarRouteReveal(
@@ -25,6 +27,7 @@ function pendingSidebarRouteReveal(
 ): string | null {
   if (routeKey === null) return null;
   if (reveal.observedKey !== routeKey) {
+    reveal.pendingAtLaunch = reveal.observedKey === null;
     reveal.observedKey = routeKey;
     reveal.pendingKey = routeKey;
     reveal.pendingInPlace = inPlace;
