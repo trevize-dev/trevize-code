@@ -59,6 +59,7 @@ function makeShell(
     updatedAt: overrides.updatedAt ?? "2026-12-16T11:00:00.000Z",
     archivedAt: overrides.archivedAt ?? null,
     deletedAt: overrides.deletedAt ?? null,
+    settledAt: overrides.settledAt ?? null,
     settledOverride: overrides.settledOverride ?? null,
     snoozedAt: overrides.snoozedAt ?? null,
     snoozedUntil: overrides.snoozedUntil ?? null,
@@ -72,6 +73,36 @@ const projectOwners: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 ]);
 
 describe("deriveThreadInboxItems", () => {
+  it("leaves out shared cloud threads that wait on someone else", () => {
+    const failed = (id: string, waitingOnUserId?: string | null) =>
+      makeShell({
+        id,
+        environmentId: CLOUD_ENV,
+        source: {
+          status: "failed",
+          pendingRuntimeRequest: null,
+          ...(waitingOnUserId === undefined ? {} : { waitingOnUserId }),
+        },
+      });
+    const idsFor = (viewerUserId: string | null) =>
+      deriveThreadInboxItems({
+        threads: [
+          failed("mine", "usr_ada"),
+          failed("bens", "usr_ben"),
+          failed("nobodys", null),
+          failed("older-server"),
+        ],
+        spaceEnvironmentIds: new Set(),
+        delegatedUnderParent: new Set(),
+        projectOwners,
+        viewerUserId,
+        now: NOW,
+      }).map((item) => item.threadRef.threadId);
+
+    expect(idsFor("usr_ada")).toEqual(["mine", "older-server"]);
+    expect(idsFor(null)).toEqual(["older-server"]);
+  });
+
   it("surfaces pending questions, approvals, subagent requests and failed runs, and clears them when resolved or restarted", () => {
     const questionThread = makeShell({
       id: "t-question",
@@ -176,6 +207,7 @@ describe("deriveThreadInboxItems", () => {
       spaceEnvironmentIds: new Set([SPACE_ENV]),
       delegatedUnderParent: new Set(),
       projectOwners,
+      viewerUserId: "usr_ada",
       now: NOW,
     });
 
@@ -253,6 +285,7 @@ describe("deriveThreadInboxItems", () => {
       spaceEnvironmentIds: new Set(),
       delegatedUnderParent: new Set(),
       projectOwners,
+      viewerUserId: "usr_ada",
       now: NOW,
     });
     expect(cleared).toEqual([]);
@@ -287,6 +320,7 @@ describe("deriveThreadInboxItems", () => {
       spaceEnvironmentIds: new Set([SPACE_ENV]),
       delegatedUnderParent: new Set(),
       projectOwners,
+      viewerUserId: "usr_ada",
       now: NOW,
     });
     expect(items).toEqual([]);
@@ -327,6 +361,7 @@ describe("mark as done, revisioning, and pruning", () => {
         spaceEnvironmentIds: new Set(),
         delegatedUnderParent: new Set(),
         projectOwners,
+        viewerUserId: "usr_ada",
         now: NOW,
       });
 
@@ -358,6 +393,7 @@ describe("mark as done, revisioning, and pruning", () => {
         spaceEnvironmentIds: new Set(),
         delegatedUnderParent: new Set(),
         projectOwners,
+        viewerUserId: "usr_ada",
         now: NOW,
       });
       const returned = mergeInboxItems({
@@ -398,6 +434,7 @@ describe("extension inbox source merging", () => {
       spaceEnvironmentIds: new Set(),
       delegatedUnderParent: new Set(),
       projectOwners,
+      viewerUserId: "usr_ada",
       now: NOW,
     });
     const reviewItem: AppInboxItem = {

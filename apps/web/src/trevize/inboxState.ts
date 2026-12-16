@@ -3,7 +3,10 @@ import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
-import { getActiveAppExtension } from "../appExtension/activeExtension";
+import {
+  getActiveAppExtension,
+  hostAuthenticatedUserIdAtom,
+} from "../appExtension/activeExtension";
 import type { AppExtension, AppInboxSource, AppInboxSourceSnapshot } from "../appExtension/types";
 import { isGuestPage } from "~/guestPage";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -75,6 +78,7 @@ export function useInboxItems(options?: {
   const delegatedUnderParent = useDelegatedUnderParent();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const { owners } = useWorkView();
+  const viewerUserId = useAtomValue(hostAuthenticatedUserIdAtom);
   const nowMinute = useNowMinute();
   const doneRevisions = useAtomValue(doneStore.doneRevisionsAtom);
   const extensionSnapshot = useExtensionInboxSnapshot(extension);
@@ -84,6 +88,7 @@ export function useInboxItems(options?: {
     spaceEnvironmentIds,
     delegatedUnderParent,
     projectOwners: owners,
+    viewerUserId,
     now: `${nowMinute}:00.000Z`,
   });
   const merged = mergeInboxItems({
@@ -137,7 +142,10 @@ export function startInboxDonePruning(
   const pruneIfReady = () => {
     const done = registry.get(doneStore.doneRevisionsAtom);
     if (done.size === 0) return;
-    const threadsReady = registry.get(allEnvironmentProjectSnapshotsReadyAtom);
+    const viewerUserId = registry.get(hostAuthenticatedUserIdAtom);
+    // Until the account is known, cloud threads look like someone else's.
+    const threadsReady =
+      viewerUserId !== null && registry.get(allEnvironmentProjectSnapshotsReadyAtom);
     const extensionSnapshot = registry.get(extensionAtom);
     const extensionReady = extensionSnapshot === null || extensionSnapshot.status === "ready";
     if (!threadsReady && !extensionReady) return;
@@ -147,6 +155,7 @@ export function startInboxDonePruning(
           spaceEnvironmentIds: registry.get(spaceEnvironmentIdsAtom),
           delegatedUnderParent: registry.get(environmentThreadShells.delegatedUnderParentAtom),
           projectOwners: registry.get(workViewAtom).owners,
+          viewerUserId,
           now: new Date().toISOString(),
         })
       : [];

@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -19,6 +20,8 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -29,7 +32,9 @@ import { useAppHost } from "../appExtension/host";
 import type { AppExtension, AppInboxItemReason } from "../appExtension/types";
 import { openNewAppTab } from "~/appTabNavigation";
 import { buildThreadTabUrl } from "~/appTabsStore";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
+import { resolveAdjacentThreadId, threadShortcutContext } from "~/components/Sidebar.logic";
 import { SidebarChromeFooter } from "~/components/sidebar/SidebarChrome";
 import {
   observeSidebarRouteReveal,
@@ -46,8 +51,16 @@ import {
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import type { MessageResolver } from "~/i18n/messages";
+import {
+  resolveShortcutCommand,
+  threadJumpIndexFromCommand,
+  threadTraversalDirectionFromCommand,
+} from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { isModelPickerOpen } from "~/modelPickerVisibility";
+import { blockConfirmationShortcut, isInsideKeybindingCapture } from "~/shortcuts/dispatcher";
 import { useProjects } from "~/state/entities";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { formatRelativeTime } from "~/timestampFormat";
 import { filterInboxItemsByQuery, type InboxListItem } from "./inbox";
@@ -295,6 +308,55 @@ export function InboxSidebar({
     if (isMobile) setOpenMobile(false);
     void item.open(host);
   };
+
+  // The thread list owns these shortcuts, and Inbox takes its place.
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const handleThreadShortcut = useEffectEvent((event: KeyboardEvent, capture: boolean) => {
+    if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
+      return;
+    }
+    if (isInsideKeybindingCapture(event.target)) return;
+    const command = resolveShortcutCommand(event, keybindings, {
+      platform: navigator.platform,
+      matchCommand: (candidate) =>
+        capture
+          ? threadTraversalDirectionFromCommand(candidate) !== null
+          : threadJumpIndexFromCommand(candidate) !== null,
+      readContext: () =>
+        threadShortcutContext(routeTarget?.kind === "server" ? routeTarget.threadRef : null),
+    });
+    const direction = capture ? threadTraversalDirectionFromCommand(command) : null;
+    const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
+    if (direction === null && jumpIndex === null) return;
+    if (blockConfirmationShortcut(event)) return;
+    const openItem = visibleItems.find(
+      ({ threadRef }) => threadRef !== null && scopedThreadKey(threadRef) === activeThreadKey,
+    );
+    const target =
+      direction === null
+        ? visibleItems[jumpIndex ?? 0]
+        : resolveAdjacentThreadId({
+            threadIds: visibleItems,
+            currentThreadId: openItem ?? null,
+            direction,
+          });
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handleOpenItem(null, target);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts while Inbox is the list on screen
+  useEffect(() => {
+    // Traversal runs before a focused editor can take the key; jumps wait for it.
+    const onCapture = (event: KeyboardEvent) => handleThreadShortcut(event, true);
+    const onBubble = (event: KeyboardEvent) => handleThreadShortcut(event, false);
+    window.addEventListener("keydown", onCapture, true);
+    window.addEventListener("keydown", onBubble);
+    return () => {
+      window.removeEventListener("keydown", onCapture, true);
+      window.removeEventListener("keydown", onBubble);
+    };
+  }, []);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

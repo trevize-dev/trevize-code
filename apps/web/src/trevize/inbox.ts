@@ -44,11 +44,15 @@ export type InboxThreadShell = Pick<
   | "updatedAt"
   | "archivedAt"
   | "deletedAt"
+  | "settledAt"
   | "settledOverride"
   | "snoozedAt"
   | "snoozedUntil"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest" | "status">;
+  readonly source?: Pick<
+    EnvironmentThreadShell["source"],
+    "pendingRuntimeRequest" | "status" | "waitingOnUserId"
+  >;
 };
 
 export interface InboxDoneRecord {
@@ -253,6 +257,8 @@ export function deriveThreadInboxItems(input: {
   readonly spaceEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly projectOwners: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The signed-in account; null leaves out threads that wait on a named person. */
+  readonly viewerUserId: string | null;
   readonly now: string;
 }): ReadonlyArray<DerivedThreadInboxItem> {
   const nonSpaceActive = input.threads.filter(
@@ -268,6 +274,15 @@ export function deriveThreadInboxItems(input: {
   const items: DerivedThreadInboxItem[] = [];
   for (const thread of visible) {
     if (thread.settledOverride === "settled") continue;
+    // Trevize Cloud settles quiet threads on its own, without an override.
+    if (thread.settledAt !== null && thread.settledOverride !== "active") continue;
+    const waitingOnUserId = thread.source?.waitingOnUserId;
+    if (
+      waitingOnUserId !== undefined &&
+      (waitingOnUserId === null || waitingOnUserId !== input.viewerUserId)
+    ) {
+      continue;
+    }
     if (effectiveSnoozed(thread, { now: input.now })) continue;
     const threadRef = scopeThreadRef(thread.environmentId, thread.id);
     const threadKey = scopedThreadKey(threadRef);

@@ -29,6 +29,13 @@ import { WorkRail } from "./WorkRail";
 import { resolveWorkView, setWorkView, useWorkView } from "./workView";
 
 vi.mock("./workView", { spy: true });
+vi.mock("../appExtension/activeExtension", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    getActiveAppExtension: () => ({}),
+    hostAuthenticatedUserIdAtom: Atom.make<string | null>("usr_ada"),
+  };
+});
 vi.mock("./Spaces", () => ({
   useSpaceEnvironmentIds: () => new Set(),
 }));

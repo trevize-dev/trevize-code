@@ -91,6 +91,8 @@ export const THREAD_SHELL_WIRE_POLICY = {
   lastErrorCode: "null",
   usageLimitResetAt: "null",
   pendingRuntimeRequest: "null",
+  // "null" would drop nobody, which reads back as the viewer.
+  waitingOnUserId: "keep",
   pendingGuestMessageCount: { default: 0 },
   latestVisibleMessage: "null",
   latestUserMessageAt: "null",
