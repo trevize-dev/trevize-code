@@ -14,6 +14,13 @@ cherry-pick that commit instead of moving to `main`.
 Sync every stable tag. Skipping releases makes the merge grow faster than linearly,
 mostly in the connection layer and `ChatView`.
 
+**Keep Trevize UI out of upstream components.** New Trevize UI or logic in an upstream web
+component goes in `apps/web/src/trevize/`, reached from the upstream file through one
+`// Trevize:` hook call or call site, never inline. `ChatViewTrevize.tsx`,
+`CommandPaletteTrevizeItems.tsx` and `RightPanelTrevizeSurfaces.tsx` show the pattern: the
+hook returns ready-made values, items or elements, and the upstream file only places them.
+Extend those hooks before adding code to `ChatView`, `CommandPalette` or the right panel.
+
 ## 1. Pick the tag and dry-run
 
 The `upstream` remote points at `https://github.com/pingdotgg/t3code.git`. Fetching takes
@@ -76,9 +83,10 @@ Pattern by pattern, the conflicts we have seen:
   Keep both. Watch the closing lines (`});`, `}).pipe(...)`) that git leaves outside the hunk;
   ours usually needs them repeated before theirs starts.
 - **Our feature in upstream-owned code** (`Sidebar.tsx` hides space environments,
-  `ChatView.tsx` `titleRow` and the Trevize wake hook, `connection/routes.ts` route-learning
-  opt-out). Keep our behavior and adopt upstream's new names and props around it
-  (e.g. `ChatHeader` callbacks became `...Stable`). Drop variables upstream stopped using.
+  `ChatView.tsx` `useTrevizeChatView` and `TrevizeChatHeader`, `connection/routes.ts`
+  route-learning opt-out). Keep the `// Trevize:` lines and adopt upstream's new names and
+  props around them (e.g. `ChatHeader` callbacks became `...Stable`). Drop variables upstream
+  stopped using.
 - **Upstream moved or deleted the file our change lived in.** Big hunks where one side is
   a whole block and the other is empty usually mean upstream split, moved, or deleted the
   code. Take theirs, then re-apply the fork's delta (`git diff <previous tag> main -- <file>`)

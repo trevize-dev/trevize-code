@@ -1,24 +1,20 @@
-import { lazy, Suspense, type ReactNode } from "react";
-
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type EditorId,
-  type EnvironmentId,
-  type IssueTrackerKind,
-  type PreviewAnnotationPayload,
-  type ProjectId,
-  type ProjectScript,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  type ThreadLinkedPullRequest,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { FolderLockIcon, MonitorIcon, SquareTerminalIcon } from "lucide-react";
-
+import type {
+  EditorId,
+  EnvironmentId,
+  IssueTrackerKind,
+  PreviewAnnotationPayload,
+  ProjectId,
+  ProjectScript,
+  ResolvedKeybindingsConfig,
+  ScopedThreadRef,
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { lazy, Suspense } from "react";
+import { LinkedThreadPane } from "./LinkedThreadPane";
+import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -28,8 +24,6 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { useEnvironmentScopeDenied } from "../../state/session";
-import { SpacePanel } from "../../trevize/SpacePanel";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -38,9 +32,10 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { LinkedThreadPane } from "./LinkedThreadPane";
-import SideThreadPane from "./SideThreadPane";
+import {
+  isTrevizeSurface,
+  useTrevizeSurfaceContent,
+} from "../../trevize/RightPanelTrevizeSurfaces"; // Trevize:
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -48,20 +43,11 @@ import {
 } from "./rightPanelSurfacePreload";
 
 const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({
-    default: module.PreviewPanel,
-  })),
+  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({
-    default: module.DevicePanel,
-  })),
-);
-const DesktopPanel = lazy(() =>
-  import("../desktop/DesktopPanel").then((module) => ({
-    default: module.DesktopPanel,
-  })),
+  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
@@ -115,45 +101,15 @@ export function RightPanelSurfaceContent(props: {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
-  readonly remoteDesktopSupported?: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
-  // Read-only pairings (e.g. a Trevize space viewer) may not read files, which diffs need too,
-  // nor terminals; persisted or linked surfaces then explain that instead of failing.
-  const filesDenied = useEnvironmentScopeDenied(props.environmentId, AuthFilesystemReadScope);
-  const terminalReadDenied = useEnvironmentScopeDenied(props.environmentId, AuthTerminalReadScope);
-  const terminalOperateDenied = useEnvironmentScopeDenied(
-    props.environmentId,
-    AuthTerminalOperateScope,
-  );
-  const terminalDenied = terminalReadDenied && terminalOperateDenied;
+  const trevizeContent = useTrevizeSurfaceContent(props); // Trevize:
   if (surface === null) return null;
-  if (
-    filesDenied &&
-    (surface.kind === "diff" ||
-      surface.kind === "files" ||
-      (surface.kind === "file" && !surface.attachment))
-  ) {
-    return (
-      <SurfaceUnavailable
-        icon={<FolderLockIcon />}
-        title={gt`Files aren't available`}
-        description={gt`This connection can't read files or diffs in this environment.`}
-      />
-    );
-  }
-  if (terminalDenied && surface.kind === "terminal") {
-    return (
-      <SurfaceUnavailable
-        icon={<SquareTerminalIcon />}
-        title={gt`Terminals aren't available`}
-        description={gt`This connection can't open or watch terminals in this environment.`}
-      />
-    );
-  }
+  // Trevize: our own surfaces, and access explanations for read-only pairings.
+  if (trevizeContent !== null || isTrevizeSurface(surface)) return trevizeContent;
   switch (surface.kind) {
     case "preview":
       return (
@@ -306,14 +262,6 @@ export function RightPanelSurfaceContent(props: {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
-    case "space":
-      return (
-        <SpacePanel
-          spaceId={surface.spaceId}
-          fallbackEnvironmentId={props.environmentId}
-          onOpenFile={(path) => useRightPanelStore.getState().openFile(threadRef, path)}
-        />
-      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -333,34 +281,6 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
         />
-      );
-    case "desktop":
-      if (terminalOperateDenied) {
-        return (
-          <SurfaceUnavailable
-            icon={<MonitorIcon />}
-            title={gt`Desktop isn't available`}
-            description={gt`This connection can't open the remote desktop in this environment.`}
-          />
-        );
-      }
-      if (props.remoteDesktopSupported === false) {
-        return (
-          <SurfaceUnavailable
-            icon={<MonitorIcon />}
-            title={gt`Desktop isn't available`}
-            description={gt`Remote desktop isn't configured on this environment.`}
-          />
-        );
-      }
-      return (
-        <Suspense fallback={null}>
-          <DesktopPanel
-            key={props.environmentId}
-            environmentId={props.environmentId}
-            visible={visible}
-          />
-        </Suspense>
       );
     case "device":
       return (
@@ -418,20 +338,4 @@ export function RightPanelSurfaceContent(props: {
       );
     }
   }
-}
-
-function SurfaceUnavailable(props: {
-  readonly icon: ReactNode;
-  readonly title: string;
-  readonly description: string;
-}) {
-  return (
-    <Empty>
-      <EmptyMedia variant="icon">{props.icon}</EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle>{props.title}</EmptyTitle>
-        <EmptyDescription>{props.description}</EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-  );
 }
