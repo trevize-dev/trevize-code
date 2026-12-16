@@ -9,7 +9,15 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
+import {
+  awaitCliNotarization,
+  cliArchiveFileName,
+  cliArchiveStem,
+  packCliArchives,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -216,5 +224,88 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.equal(error._tag, "CliArchiveNotarizationRejectedError");
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
+  );
+});
+
+it.layer(NodeServices.layer)("build-cli-archive naming and dual emission", (it) => {
+  it.effect("uses trevize- by default and supports legacy t3- names", () =>
+    Effect.sync(() => {
+      assert.equal(cliArchiveStem("1.2.3", "linux", "x64"), "trevize-1.2.3-linux-x64");
+      assert.equal(cliArchiveStem("1.2.3", "linux", "x64", "t3"), "t3-1.2.3-linux-x64");
+      assert.equal(
+        cliArchiveFileName("1.2.3", "mac", "arm64"),
+        "trevize-1.2.3-darwin-arm64.tar.gz",
+      );
+      assert.equal(cliArchiveFileName("1.2.3", "win", "x64"), "trevize-1.2.3-win32-x64.zip");
+      assert.equal(cliArchiveFileName("1.2.3", "win", "x64", "t3"), "t3-1.2.3-win32-x64.zip");
+    }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "emits both trevize- and legacy t3- archives with matching top-level stems, or only trevize- when disabled",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+        const listTarEntries = (archivePath: string) =>
+          spawner.string(ChildProcess.make("tar", ["-tzf", archivePath])).pipe(
+            Effect.map((out) =>
+              out
+                .split(/\r?\n/)
+                .map((line) => line.replace(/\/$/, ""))
+                .filter((line) => line.length > 0),
+            ),
+          );
+
+        const dualRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-dual-" });
+        const dualStage = path.join(dualRoot, "stage");
+        const dualOut = path.join(dualRoot, "out");
+        const preferredStem = cliArchiveStem("1.2.3", "mac", "arm64");
+        yield* fs.makeDirectory(path.join(dualStage, preferredStem), { recursive: true });
+        yield* fs.writeFileString(path.join(dualStage, preferredStem, "t3"), "#!/bin/sh\n");
+
+        const emitted = yield* packCliArchives({
+          platform: "mac",
+          arch: "arm64",
+          version: "1.2.3",
+          stageRoot: dualStage,
+          currentStem: preferredStem,
+          outputDir: dualOut,
+          legacyAlias: true,
+        });
+        assert.deepEqual(
+          emitted.map((file) => path.basename(file)),
+          ["trevize-1.2.3-darwin-arm64.tar.gz", "t3-1.2.3-darwin-arm64.tar.gz"],
+        );
+        const trevizeMembers = yield* listTarEntries(emitted[0]!);
+        const legacyMembers = yield* listTarEntries(emitted[1]!);
+        assert.include(trevizeMembers, "trevize-1.2.3-darwin-arm64/t3");
+        assert.include(legacyMembers, "t3-1.2.3-darwin-arm64/t3");
+        assert.isFalse(trevizeMembers.some((member) => member.startsWith("t3-")));
+        assert.isFalse(legacyMembers.some((member) => member.startsWith("trevize-")));
+
+        const singleRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-single-" });
+        const singleStage = path.join(singleRoot, "stage");
+        const singleOut = path.join(singleRoot, "out");
+        yield* fs.makeDirectory(path.join(singleStage, preferredStem), { recursive: true });
+        yield* fs.writeFileString(path.join(singleStage, preferredStem, "t3"), "#!/bin/sh\n");
+
+        const singleEmitted = yield* packCliArchives({
+          platform: "mac",
+          arch: "arm64",
+          version: "1.2.3",
+          stageRoot: singleStage,
+          currentStem: preferredStem,
+          outputDir: singleOut,
+          legacyAlias: false,
+        });
+        assert.deepEqual(
+          singleEmitted.map((file) => path.basename(file)),
+          ["trevize-1.2.3-darwin-arm64.tar.gz"],
+        );
+        assert.deepEqual(yield* fs.readDirectory(singleOut), ["trevize-1.2.3-darwin-arm64.tar.gz"]);
+      }).pipe(Effect.scoped),
   );
 });

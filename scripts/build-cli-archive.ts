@@ -15,9 +15,11 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { CLI_ARCHIVE_PREFIXES, type CliArchivePrefix } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { TREVIZE_CLI_ARCHIVE_PREFIX } from "@t3tools/shared/trevizeDistribution";
 import rootPackageJson from "../package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
@@ -95,13 +97,23 @@ export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch):
   return `${nodePlatform}-${arch}`;
 }
 
-export function cliArchiveStem(version: string, platform: BuildPlatform, arch: BuildArch): string {
-  return `t3-${version}-${cliArchivePlatformKey(platform, arch)}`;
+export function cliArchiveStem(
+  version: string,
+  platform: BuildPlatform,
+  arch: BuildArch,
+  prefix: CliArchivePrefix = TREVIZE_CLI_ARCHIVE_PREFIX,
+): string {
+  return `${prefix}-${version}-${cliArchivePlatformKey(platform, arch)}`;
 }
 
-export function cliArchiveFileName(version: string, platform: BuildPlatform, arch: BuildArch) {
+export function cliArchiveFileName(
+  version: string,
+  platform: BuildPlatform,
+  arch: BuildArch,
+  prefix: CliArchivePrefix = TREVIZE_CLI_ARCHIVE_PREFIX,
+) {
   // Minimal hosts may lack xz, but tar and Node zlib handle gzip without it.
-  return `${cliArchiveStem(version, platform, arch)}.${platform === "win" ? "zip" : "tar.gz"}`;
+  return `${cliArchiveStem(version, platform, arch, prefix)}.${platform === "win" ? "zip" : "tar.gz"}`;
 }
 
 const runCommand = Effect.fn("runCommand")(function* (
@@ -584,6 +596,86 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
   yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing).");
 });
 
+/**
+ * Pack the staged CLI tree into `trevize-<version>-<platform>-<arch>.{tar.gz,zip}` and,
+ * while `legacyAlias` is enabled for the transition window, also rename the staged top-level
+ * directory and pack the legacy `t3-<version>-...` archive from the exact same signed files.
+ */
+export const packCliArchives = Effect.fn("build-cli-archive.packCliArchives")(function* (input: {
+  readonly platform: BuildPlatform;
+  readonly arch: BuildArch;
+  readonly version: string;
+  readonly stageRoot: string;
+  readonly currentStem: string;
+  readonly outputDir: string;
+  readonly legacyAlias: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hostPlatform = yield* HostProcess.Platform;
+  const prefixes: ReadonlyArray<CliArchivePrefix> = input.legacyAlias
+    ? CLI_ARCHIVE_PREFIXES
+    : [TREVIZE_CLI_ARCHIVE_PREFIX];
+
+  yield* fs.makeDirectory(input.outputDir, { recursive: true });
+  let activeStem = input.currentStem;
+  const archivePaths: Array<string> = [];
+
+  for (const prefix of prefixes) {
+    const stem = cliArchiveStem(input.version, input.platform, input.arch, prefix);
+    if (stem !== activeStem) {
+      yield* fs.rename(path.join(input.stageRoot, activeStem), path.join(input.stageRoot, stem));
+      activeStem = stem;
+    }
+    const archivePath = path.join(
+      input.outputDir,
+      cliArchiveFileName(input.version, input.platform, input.arch, prefix),
+    );
+    yield* fs.remove(archivePath, { force: true });
+    if (input.platform === "win" && hostPlatform !== "win32") {
+      yield* runCommand(
+        ChildProcess.make("zip", ["-q", "-r", "-X", path.resolve(archivePath), stem], {
+          cwd: input.stageRoot,
+        }),
+        "zip",
+      );
+    } else if (input.platform === "win") {
+      // Windows ships bsdtar, which writes zip natively. Name it by path: under
+      // the Git Bash shell CI uses, a bare `tar` is GNU tar, which neither
+      // writes zip nor accepts a drive-letter path.
+      yield* runCommand(
+        ChildProcess.make(windowsSystemTar(), [
+          "-a",
+          "-c",
+          "-f",
+          archivePath,
+          "-C",
+          input.stageRoot,
+          stem,
+        ]),
+        "tar (zip)",
+      );
+    } else {
+      // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
+      yield* runCommand(
+        ChildProcess.make("tar", [
+          ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+          "-czf",
+          archivePath,
+          "-C",
+          input.stageRoot,
+          stem,
+        ]),
+        "tar (gzip)",
+      );
+    }
+    const stat = yield* fs.stat(archivePath);
+    yield* Effect.log(`[cli-archive] Wrote ${archivePath} (${String(stat.size)} bytes).`);
+    archivePaths.push(archivePath);
+  }
+  return archivePaths;
+});
+
 const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly platform: BuildPlatform;
   readonly arch: BuildArch;
@@ -591,6 +683,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  readonly legacyAlias: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -669,44 +762,15 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* fs.chmod(executablePath, 0o755);
   }
 
-  yield* fs.makeDirectory(input.outputDir, { recursive: true });
-  const archivePath = path.join(
-    input.outputDir,
-    cliArchiveFileName(input.version, input.platform, input.arch),
-  );
-  yield* fs.remove(archivePath, { force: true });
-  if (input.platform === "win" && hostPlatform !== "win32") {
-    yield* runCommand(
-      ChildProcess.make("zip", ["-q", "-r", "-X", path.resolve(archivePath), stem], {
-        cwd: stageRoot,
-      }),
-      "zip",
-    );
-  } else if (input.platform === "win") {
-    // Windows ships bsdtar, which writes zip natively. Name it by path: under
-    // the Git Bash shell CI uses, a bare `tar` is GNU tar, which neither
-    // writes zip nor accepts a drive-letter path.
-    yield* runCommand(
-      ChildProcess.make(windowsSystemTar(), ["-a", "-c", "-f", archivePath, "-C", stageRoot, stem]),
-      "tar (zip)",
-    );
-  } else {
-    // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
-    yield* runCommand(
-      ChildProcess.make("tar", [
-        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
-        "-czf",
-        archivePath,
-        "-C",
-        stageRoot,
-        stem,
-      ]),
-      "tar (gzip)",
-    );
-  }
-  const stat = yield* fs.stat(archivePath);
-  yield* Effect.log(`[cli-archive] Wrote ${archivePath} (${String(stat.size)} bytes).`);
-  return archivePath;
+  return yield* packCliArchives({
+    platform: input.platform,
+    arch: input.arch,
+    version: input.version,
+    stageRoot,
+    currentStem: stem,
+    outputDir: input.outputDir,
+    legacyAlias: input.legacyAlias,
+  });
 });
 
 const command = Command.make(
@@ -729,6 +793,12 @@ const command = Command.make(
         "macOS: submit for notarization without waiting and write the submission id here. Publish only after await-notarization succeeds.",
       ),
       Flag.optional,
+    ),
+    legacyAlias: Flag.Boolean("legacy-alias").pipe(
+      Flag.withDefault(true),
+      Flag.withDescription(
+        "Also emit the legacy t3-<version>-<platform>-<arch> transition archive alongside trevize-<version>-... (pass --no-legacy-alias to emit only trevize-).",
+      ),
     ),
   },
   (input) => buildCliArchive(input).pipe(Effect.scoped),

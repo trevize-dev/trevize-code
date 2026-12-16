@@ -49,30 +49,53 @@ const run = Effect.fn("test.run")(function* (
 
 const serveFakeRelease = Effect.fn("test.serveFakeRelease")(function* (
   root: string,
-  executable = `#!/bin/sh
+  options: {
+    readonly executable?: string;
+    readonly mode?: "trevize-only" | "legacy-only" | "dual" | "trevize-404-fallback";
+  } = {},
+) {
+  const executable =
+    options.executable ??
+    `#!/bin/sh
 if [ -n "$T3CODE_TEST_CALLS" ]; then echo "$*|$T3CODE_NPM_LAUNCHER_PATH" >> "$T3CODE_TEST_CALLS"; fi
 if [ "$1" = "--version" ]; then echo "${VERSION}"; exit 0; fi
 echo "stub $* launcher=$T3CODE_NPM_LAUNCHER_PATH"
 exit 7
-`,
-) {
+`;
+  const mode = options.mode ?? "trevize-only";
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const key = `${yield* HostProcess.Platform}-${yield* HostProcess.Architecture}`;
-  const stem = `t3-${VERSION}-${key}`;
-  const archiveName = `${stem}.tar.gz`;
-  yield* fs.makeDirectory(path.join(root, "release", stem, "node_modules/native"), {
-    recursive: true,
-  });
-  yield* fs.writeFileString(path.join(root, "release", stem, "t3"), executable);
-  yield* fs.chmod(path.join(root, "release", stem, "t3"), 0o755);
-  const tar = yield* run("tar", ["-czf", archiveName, stem], {
-    cwd: path.join(root, "release"),
-    env: { PATH: (yield* HostProcess.Environment).PATH },
-  });
-  assert.equal(tar.exitCode, 0, tar.stderr);
-  const archive = yield* fs.readFile(path.join(root, "release", archiveName));
-  let checksum = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+  const buildArchive = (prefix: "trevize" | "t3") =>
+    Effect.gen(function* () {
+      const stem = `${prefix}-${VERSION}-${key}`;
+      const archiveName = `${stem}.tar.gz`;
+      const releaseDir = path.join(root, `release-${prefix}`);
+      yield* fs.makeDirectory(path.join(releaseDir, stem, "node_modules/native"), {
+        recursive: true,
+      });
+      yield* fs.writeFileString(path.join(releaseDir, stem, "t3"), executable);
+      yield* fs.chmod(path.join(releaseDir, stem, "t3"), 0o755);
+      const tar = yield* run("tar", ["-czf", archiveName, stem], {
+        cwd: releaseDir,
+        env: { PATH: (yield* HostProcess.Environment).PATH },
+      });
+      assert.equal(tar.exitCode, 0, tar.stderr);
+      const bytes = yield* fs.readFile(path.join(releaseDir, archiveName));
+      const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+      return { archiveName, bytes, digest };
+    });
+
+  const preferred = yield* buildArchive("trevize");
+  const legacy = yield* buildArchive("t3");
+  let checksumCorrupt = false;
+  const checksumLines = () => {
+    const preferredHash = checksumCorrupt ? "0".repeat(64) : preferred.digest;
+    const legacyHash = checksumCorrupt ? "0".repeat(64) : legacy.digest;
+    if (mode === "legacy-only") return `${legacyHash}  ${legacy.archiveName}\n`;
+    if (mode === "trevize-only") return `${preferredHash}  ${preferred.archiveName}\n`;
+    return `${legacyHash}  ${legacy.archiveName}\n${preferredHash}  ${preferred.archiveName}\n`;
+  };
   const requests: Array<string> = [];
   const failures: Array<number> = [];
   const server = NodeHttp.createServer((request, response) => {
@@ -81,9 +104,18 @@ exit 7
     if (failure !== undefined) {
       response.writeHead(failure).end("upstream timed out");
     } else if (request.url === `/trevize-v${VERSION}/SHA256SUMS`) {
-      response.end(`${checksum}  ${archiveName}\n`);
-    } else if (request.url === `/trevize-v${VERSION}/${archiveName}`) {
-      response.writeHead(200, { "Content-Length": archive.length }).end(archive);
+      response.end(checksumLines());
+    } else if (
+      request.url === `/trevize-v${VERSION}/${preferred.archiveName}` &&
+      mode !== "legacy-only" &&
+      mode !== "trevize-404-fallback"
+    ) {
+      response.writeHead(200, { "Content-Length": preferred.bytes.length }).end(preferred.bytes);
+    } else if (
+      request.url === `/trevize-v${VERSION}/${legacy.archiveName}` &&
+      mode !== "trevize-only"
+    ) {
+      response.writeHead(200, { "Content-Length": legacy.bytes.length }).end(legacy.bytes);
     } else {
       response.writeHead(404).end();
     }
@@ -101,9 +133,11 @@ exit 7
   if (address === null || typeof address === "string") return yield* Effect.die("no TCP address");
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
+    preferredArchiveName: preferred.archiveName,
+    legacyArchiveName: legacy.archiveName,
     requests,
     corruptChecksum: () => {
-      checksum = "0".repeat(64);
+      checksumCorrupt = true;
     },
     failNextRequests: (...statuses: Array<number>) => {
       failures.push(...statuses);
@@ -353,6 +387,75 @@ fs.readFileSync = (file, ...rest) => {
           yield* fs.readDirectory(path.join(root, "other-home/runtime/versions")),
           [],
         );
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "prefers trevize- archives and falls back to legacy t3- archives for older releases",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-transition-" }),
+        );
+        const output = yield* buildNpmLauncher({
+          version: VERSION,
+          outputDir: path.join(root, "out"),
+        });
+        const launcher = path.join(output.packageDir, "bin/t3.mjs");
+        const basePath = (yield* HostProcess.Environment).PATH;
+
+        // Dual-asset release prefers trevize-.
+        const dual = yield* serveFakeRelease(path.join(root, "dual"), { mode: "dual" });
+        const dualResult = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: {
+            PATH: basePath,
+            T3CODE_HOME: path.join(root, "home-dual"),
+            T3CODE_RELEASE_BASE_URL: dual.baseUrl,
+          },
+        });
+        assert.equal(dualResult.exitCode, 0, dualResult.stderr);
+        assert.deepStrictEqual(dual.requests, [
+          `/trevize-v${VERSION}/SHA256SUMS`,
+          `/trevize-v${VERSION}/${dual.preferredArchiveName}`,
+        ]);
+
+        // Legacy-only release falls back to t3- directly without a wasted 404.
+        const legacy = yield* serveFakeRelease(path.join(root, "legacy"), { mode: "legacy-only" });
+        const legacyResult = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: {
+            PATH: basePath,
+            T3CODE_HOME: path.join(root, "home-legacy"),
+            T3CODE_RELEASE_BASE_URL: legacy.baseUrl,
+          },
+        });
+        assert.equal(legacyResult.exitCode, 0, legacyResult.stderr);
+        assert.deepStrictEqual(legacy.requests, [
+          `/trevize-v${VERSION}/SHA256SUMS`,
+          `/trevize-v${VERSION}/${legacy.legacyArchiveName}`,
+        ]);
+
+        // Dual SHA256SUMS where trevize- 404s falls back to t3-.
+        const fallback404 = yield* serveFakeRelease(path.join(root, "fallback-404"), {
+          mode: "trevize-404-fallback",
+        });
+        const fallbackResult = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: {
+            PATH: basePath,
+            T3CODE_HOME: path.join(root, "home-fallback"),
+            T3CODE_RELEASE_BASE_URL: fallback404.baseUrl,
+          },
+        });
+        assert.equal(fallbackResult.exitCode, 0, fallbackResult.stderr);
+        assert.deepStrictEqual(fallback404.requests, [
+          `/trevize-v${VERSION}/SHA256SUMS`,
+          `/trevize-v${VERSION}/${fallback404.preferredArchiveName}`,
+          `/trevize-v${VERSION}/${fallback404.legacyArchiveName}`,
+        ]);
       }),
   );
 });

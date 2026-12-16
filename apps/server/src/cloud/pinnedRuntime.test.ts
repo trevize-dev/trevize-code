@@ -26,7 +26,8 @@ import {
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 const version = "1.2.3";
-const archiveName = `t3-${version}-linux-x64.tar.gz`;
+const archiveName = `trevize-${version}-linux-x64.tar.gz`;
+const legacyArchiveName = `t3-${version}-linux-x64.tar.gz`;
 const archiveBytes = new TextEncoder().encode("not really a tarball");
 const archiveHex = (bytes: Uint8Array) =>
   Effect.promise(() => crypto.subtle.digest("SHA-256", bytes)).pipe(
@@ -100,6 +101,131 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
       assert.isFalse(yield* fs.exists(path.join(paths.versionDir, "t3-runtime-archive")));
+    }),
+  );
+
+  it.effect("prefers trevize- over legacy t3- when both appear in SHA256SUMS", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-dual-" });
+      const requests: string[] = [];
+      const hex = yield* archiveHex(archiveBytes);
+      const checksums = `${hex}  ${legacyArchiveName}\n${hex}  ${archiveName}\n`;
+      yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(checksums, requests),
+        releaseBaseUrl: "https://releases.example/download",
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      });
+      assert.deepEqual(requests, [
+        `https://releases.example/download/trevize-v${version}/SHA256SUMS`,
+        `https://releases.example/download/trevize-v${version}/${archiveName}`,
+      ]);
+    }),
+  );
+
+  it.effect("falls back to legacy t3- archive when SHA256SUMS lists only t3-", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-legacy-" });
+      const requests: string[] = [];
+      const hex = yield* archiveHex(archiveBytes);
+      const checksums = `${hex}  ${legacyArchiveName}\n`;
+      yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(checksums, requests),
+        releaseBaseUrl: "https://releases.example/download",
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      });
+      assert.deepEqual(requests, [
+        `https://releases.example/download/trevize-v${version}/SHA256SUMS`,
+        `https://releases.example/download/trevize-v${version}/${legacyArchiveName}`,
+      ]);
+    }),
+  );
+
+  it.effect("falls back to legacy t3- archive when trevize- returns 404 in a dual release", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-404-fallback-" });
+      const requests: string[] = [];
+      const legacyBytes = new TextEncoder().encode("legacy archive bytes");
+      const preferredHex = yield* archiveHex(archiveBytes);
+      const legacyHex = yield* archiveHex(legacyBytes);
+      const checksums = `${preferredHex}  ${archiveName}\n${legacyHex}  ${legacyArchiveName}\n`;
+      yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: HttpClient.make((request) => {
+          requests.push(request.url);
+          const pathname = new URL(request.url).pathname;
+          if (pathname.endsWith("/SHA256SUMS")) {
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
+          }
+          if (pathname.endsWith(`/${archiveName}`)) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 })),
+            );
+          }
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(legacyBytes)));
+        }),
+        releaseBaseUrl: "https://releases.example/download",
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      });
+      assert.deepEqual(requests, [
+        `https://releases.example/download/trevize-v${version}/SHA256SUMS`,
+        `https://releases.example/download/trevize-v${version}/${archiveName}`,
+        `https://releases.example/download/trevize-v${version}/${legacyArchiveName}`,
+      ]);
+    }),
+  );
+
+  it.effect("does not fall back to legacy t3- when trevize- fails checksum verification", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-bad-trevize-" });
+      const requests: string[] = [];
+      const validHex = yield* archiveHex(archiveBytes);
+      const checksums = `${"0".repeat(64)}  ${archiveName}\n${validHex}  ${legacyArchiveName}\n`;
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(checksums, requests),
+        releaseBaseUrl: "https://releases.example/download",
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.die("must not validate an unverified archive"),
+      }).pipe(Effect.flip);
+      assert.instanceOf(error, PinnedRuntimeInstallError);
+      assert.equal(error.step, "verifying the t3 release archive checksum");
+      assert.deepEqual(requests, [
+        `https://releases.example/download/trevize-v${version}/SHA256SUMS`,
+        `https://releases.example/download/trevize-v${version}/${archiveName}`,
+      ]);
     }),
   );
 

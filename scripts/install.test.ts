@@ -333,7 +333,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-checksum-"));
         const home = NodePath.join(root, homeName);
         const version = "1.2.3";
-        const stem = `t3-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
+        const stem = `trevize-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
         const archiveName = `${stem}.tar.gz`;
         const server = NodeHttp.createServer();
         try {
@@ -433,3 +433,102 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
     },
   );
 });
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "install.sh archive prefix transition",
+  () => {
+    it.each([
+      { mode: "dual" as const, expectedDownloads: ["trevize"] },
+      { mode: "legacy-only" as const, expectedDownloads: ["t3"] },
+      { mode: "trevize-404-fallback" as const, expectedDownloads: ["trevize", "t3"] },
+    ])("resolves archives for $mode releases", async ({ mode, expectedDownloads }) => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-prefix-"));
+      const version = "1.2.3";
+      const platform = HostProcess.Platform.defaultValue();
+      const arch = HostProcess.Architecture.defaultValue();
+      const makeArchive = async (prefix: "trevize" | "t3") => {
+        const stem = `${prefix}-${version}-${platform}-${arch}`;
+        const archiveName = `${stem}.tar.gz`;
+        const stageRoot = NodePath.join(root, `stage-${prefix}`);
+        await NodeFSP.mkdir(NodePath.join(stageRoot, stem), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(stageRoot, stem, "t3"),
+          `#!/bin/sh\necho '${prefix} v${version}'\n`,
+          { mode: 0o755 },
+        );
+        const archivePath = NodePath.join(stageRoot, archiveName);
+        NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", stageRoot, stem]);
+        const bytes = await NodeFSP.readFile(archivePath);
+        const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+        return { archiveName, bytes, digest };
+      };
+      const preferred = await makeArchive("trevize");
+      const legacy = await makeArchive("t3");
+      const requests: Array<string> = [];
+      const server = NodeHttp.createServer((request, response) => {
+        requests.push(request.url ?? "");
+        if (request.url === `/v${version}/SHA256SUMS`) {
+          response.end(
+            mode === "legacy-only"
+              ? `${legacy.digest}  ${legacy.archiveName}\n`
+              : `${legacy.digest}  ${legacy.archiveName}\n${preferred.digest}  ${preferred.archiveName}\n`,
+          );
+        } else if (request.url === `/v${version}/${preferred.archiveName}` && mode === "dual") {
+          response.end(preferred.bytes);
+        } else if (request.url === `/v${version}/${legacy.archiveName}` && mode !== "dual") {
+          response.end(legacy.bytes);
+        } else {
+          response.writeHead(404).end();
+        }
+      });
+      try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        const home = NodePath.join(root, "home");
+        const binDir = NodePath.join(root, "bin");
+        const { code, output } = await new Promise<{ code: number | null; output: string }>(
+          (resolve, reject) => {
+            const child = NodeChildProcess.spawn(
+              "sh",
+              [NodePath.resolve(import.meta.dirname, "install.sh")],
+              {
+                env: {
+                  ...process.env,
+                  T3CODE_VERSION: version,
+                  T3CODE_HOME: home,
+                  T3CODE_INSTALL_BIN_DIR: binDir,
+                  T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code, output }));
+          },
+        );
+        expect(code, output).toBe(0);
+        expect(requests).toEqual([
+          `/v${version}/SHA256SUMS`,
+          ...expectedDownloads.map(
+            (prefix) =>
+              `/v${version}/${prefix === "trevize" ? preferred.archiveName : legacy.archiveName}`,
+          ),
+        ]);
+        const expectedWinner = expectedDownloads.at(-1);
+        expect(
+          NodeChildProcess.execFileSync(NodePath.join(binDir, "t3"), ["--version"], {
+            encoding: "utf8",
+          }).trim(),
+        ).toBe(`${expectedWinner} v${version}`);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    });
+  },
+);

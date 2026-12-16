@@ -15,10 +15,12 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { CLI_ARCHIVE_PREFIXES, type CliArchivePrefix } from "@t3tools/shared/cliRelease";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { TREVIZE_CLI_ARCHIVE_PREFIX } from "@t3tools/shared/trevizeDistribution";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -3146,8 +3148,11 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
 });
 
 // Match cliArchiveStem without its circular import. WSL uses the Windows host's architecture.
-export const wslRuntimeArchiveStem = (version: string, arch: typeof BuildArch.Type): string =>
-  `t3-${version}-linux-${arch}`;
+export const wslRuntimeArchiveStem = (
+  version: string,
+  arch: typeof BuildArch.Type,
+  prefix: CliArchivePrefix = TREVIZE_CLI_ARCHIVE_PREFIX,
+): string => `${prefix}-${version}-linux-${arch}`;
 
 export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<string> =>
   listing
@@ -3598,13 +3603,18 @@ export const validateWindowsPackagedPayload = Effect.fn(
       );
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
-    // The WSL installer finds t3 under the archive's single stem-named directory.
-    const stem = wslRuntimeArchiveStem(input.appVersion, input.targetArch);
+    // The WSL installer strips the archive's single stem-named top-level directory; accept both
+    // `trevize-` and legacy `t3-` stems during the release archive rename transition.
+    const allowedStems = CLI_ARCHIVE_PREFIXES.map((prefix) =>
+      wslRuntimeArchiveStem(input.appVersion, input.targetArch, prefix),
+    );
     const topLevel = new Set(members.map((member) => member.split("/")[0]));
-    if (topLevel.size !== 1 || !topLevel.has(stem)) {
+    const stem =
+      topLevel.size === 1 ? allowedStems.find((candidate) => topLevel.has(candidate)) : undefined;
+    if (stem === undefined) {
       return yield* invalidWslRuntime(
         new Error(
-          `WSL runtime archive must contain a single top-level directory ${stem}, found ${[...topLevel].join(", ") || "nothing"}`,
+          `WSL runtime archive must contain a single top-level directory ${allowedStems.join(" or ")}, found ${[...topLevel].join(", ") || "nothing"}`,
         ),
       );
     }
@@ -4464,7 +4474,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
-      "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: T3CODE_DESKTOP_WSL_RUNTIME).",
+      "Path to the Linux CLI release archive (trevize-<version>-linux-x64.tar.gz or legacy t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: T3CODE_DESKTOP_WSL_RUNTIME).",
     ),
     Flag.optional,
   ),

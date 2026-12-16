@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@t3tools/shared/Net";
@@ -211,9 +211,17 @@ const command = Command.make(
   {
     archive: Flag.String("archive"),
     expectVersion: Flag.String("expect-version"),
+    // Transition callers expanding `release-cli/*` pass the second archive positionally.
+    extraArchives: Argument.String("extra-archive").pipe(Argument.variadic()),
   },
-  (input) => smokeCliArchive(input).pipe(Effect.scoped),
-).pipe(Command.withDescription("Extract a CLI archive and run its executable."));
+  (input) =>
+    Effect.forEach(
+      [input.archive, ...input.extraArchives],
+      (archive) =>
+        smokeCliArchive({ archive, expectVersion: input.expectVersion }).pipe(Effect.scoped),
+      { discard: true },
+    ),
+).pipe(Command.withDescription("Extract one or more CLI archives and run their executables."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

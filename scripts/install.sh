@@ -151,8 +151,14 @@ download() {
     sleep 0.1
   done
   if [ "$result" -ne 0 ]; then
+    if { [ -f "$2.status" ] && [ "$(cat "$2.status")" = "404" ]; } ||
+      { [ -f "$2.headers" ] && grep -q ' 404 ' "$2.headers" 2>/dev/null; }; then
+      rm -f "$2.headers" "$2.errors" "$2.status"
+      return 44
+    fi
     printf '\n' >&2
     if [ -f "$2.errors" ]; then cat "$2.errors" >&2; else cat "$2.headers" >&2; fi
+    rm -f "$2.headers" "$2.errors" "$2.status"
     return "$result"
   fi
   size="$(mb "$(wc -c < "$2")")"
@@ -221,8 +227,8 @@ case "$version" in
     ;;
 esac
 
-stem="t3-${version}-${platform}-${arch}"
-archive="${stem}.tar.gz"
+preferred_archive="trevize-${version}-${platform}-${arch}.tar.gz"
+legacy_archive="t3-${version}-${platform}-${arch}.tar.gz"
 versions_dir="${t3_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
@@ -246,9 +252,30 @@ else
   elif [ "$fetch_status" -ne 0 ]; then
     fail "could not download the release checksums"
   fi
-  expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "t3 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+  lookup_checksum() {
+    grep " \*\{0,1\}$1\$" "${staging}/SHA256SUMS" | cut -d' ' -f1 | sed -n '1p'
+  }
+  preferred_expected="$(lookup_checksum "$preferred_archive")"
+  legacy_expected="$(lookup_checksum "$legacy_archive")"
+  if [ -n "$preferred_expected" ]; then
+    archive="$preferred_archive"
+    expected="$preferred_expected"
+  elif [ -n "$legacy_expected" ]; then
+    archive="$legacy_archive"
+    expected="$legacy_expected"
+  else
+    fail "t3 ${version} has no release archive for ${platform}-${arch}"
+  fi
+  download_status=0
+  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || download_status=$?
+  if [ "$download_status" -eq 44 ] && [ "$archive" = "$preferred_archive" ] && [ -n "$legacy_expected" ]; then
+    rm -f "${staging}/${archive}"
+    archive="$legacy_archive"
+    expected="$legacy_expected"
+    download_status=0
+    download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || download_status=$?
+  fi
+  [ "$download_status" -eq 0 ] || fail "could not download ${archive}"
 
   step "Verifying the download..."
   actual="$(checksum "${staging}/${archive}")"

@@ -498,7 +498,11 @@ jobs:
       - name: Smoke-test CLI archive
         if: inputs.cli_archive && inputs.verify_runner == ''
         shell: bash
-        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ inputs.version }}"
+        run: |
+          set -euo pipefail
+          for archive in release-cli/*; do
+            node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "${{ inputs.version }}"
+          done
 
       # macOS uploads its archive after "Await CLI notarization" instead.
       - name: Upload CLI archive
@@ -664,7 +668,16 @@ jobs:
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
             # Embed the Linux CLI archive built by the same-arch Linux job as
             # the WSL runtime. Required for a working WSL backend on Windows.
-            args+=(--wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
+            shopt -s nullglob
+            wsl_archives=("$GITHUB_WORKSPACE"/wsl-runtime/trevize-*-linux-${{ inputs.arch }}.tar.gz)
+            if [[ ${#wsl_archives[@]} -eq 0 ]]; then
+              wsl_archives=("$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
+            fi
+            if [[ ${#wsl_archives[@]} -ne 1 ]]; then
+              echo "Expected 1 WSL runtime archive for linux-${{ inputs.arch }}, found ${#wsl_archives[@]}." >&2
+              exit 1
+            fi
+            args+=(--wsl-runtime "${wsl_archives[0]}")
             if has_all \
               "$AZURE_TENANT_ID" \
               "$AZURE_CLIENT_ID" \
@@ -902,7 +915,11 @@ jobs:
       - name: Smoke-test CLI archive
         if: inputs.cli_archive
         shell: bash
-        run: node verify/smoke-cli-archive.mjs --archive release-cli/* --expect-version "${{ inputs.version }}"
+        run: |
+          set -euo pipefail
+          for archive in release-cli/*; do
+            node verify/smoke-cli-archive.mjs --archive "$archive" --expect-version "${{ inputs.version }}"
+          done
 
       # cargo-xwin links this binary on Linux, and nothing else runs it before users do.
       # Node rather than pwsh: PowerShell on Windows ARM crashes intermittently
