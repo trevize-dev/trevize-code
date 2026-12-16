@@ -14,6 +14,7 @@ import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProjectWorkspaceMark } from "../../trevize/WorkspaceMark";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -96,6 +97,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
           className="size-4 shrink-0"
         />
+        <ProjectWorkspaceMark environmentId={group.environmentId} projectId={group.id} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
         </span>

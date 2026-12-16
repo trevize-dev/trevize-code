@@ -6301,6 +6301,7 @@
   "9cf217639b7829ef": "Toggle main sidebar",
   "5a5871ff4f304d82": ["Toggle main sidebar (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
+  "8a3b77f5ea3eb3f7": "Views",
   "cdb305d7c5065a39": "Thread",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Workflows",
@@ -7832,6 +7833,7 @@
   "90ed733a01d81862": ["No active threads in ", ["project"]],
   "88ebc386a522f422": "No threads in these projects yet",
   "cbe7b2d6bc34a814": ["No threads in ", ["project"], " yet"],
+  "0815f753944f82d3": ["No projects in ", ["workspace"], " yet"],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -7854,6 +7856,7 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",
+  "be46d664f0462054": "No personal projects yet",
   "57f6a7a84e965183": [
     [
       "count",
@@ -8995,7 +8998,6 @@
   "a1c2e064ead9e88d": "Couldn’t start a new thread",
   "c9f0735ef91f895b": "The project is still available. Try opening the draft again.",
   "b3036052b23a9f21": "Could not open the link",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Reconnect ", ["label"], " to set up its providers."],
   "e005ab50ede7a5e6": "Connect an environment to set up its providers.",
   "a960069362011d15": [["title"], " requires a supporting environment. Choose one to continue."],
@@ -9017,6 +9019,8 @@
     },
     " to change its settings."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "You can't open this workspace's settings. Sign in with an account that has access.",
   "886648d451e3a22e": "Preview is desktop-only",
   "5941315e5a7107f4": "Open T3 Code in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
@@ -9317,6 +9321,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "All work",
+  "bb3d45845cb2f870": "Personal",
   "feadb465411082d5": "Moving the thread to Trevize Cloud",
   "e6829abee2825636": "Creating a sandbox…",
   "5d9177cedcb62beb": "Starting the sandbox. This can take a few minutes.",
@@ -19239,7 +19245,6 @@
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "a6163bffd6001d73": "Add a 1Password provider",
-  "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Save changes",
   "8fce5b783b71ed3f": [
     "Provider variables on ",
@@ -21263,6 +21268,7 @@
   "1119a2b45988a069": "On this Mac",
   "625f25278bc683ba": "Chosen environment (unavailable)",
   "e69e34d4f44d4136": "Built-in",
+  "b2a24def14191ed9": "Whose settings",
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "16c4d5f3c37666d0": "Reset new worktrees start from remote to default",
   "d013fecdabd3c75f": "Start new worktrees from remote by default",

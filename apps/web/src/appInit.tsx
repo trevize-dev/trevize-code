@@ -60,6 +60,7 @@ import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { registerAppExtensionServicesLayer } from "./connection/runtime";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { startWorkOwnershipSync } from "./trevize/workView";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
@@ -297,6 +298,7 @@ export function startAppServices(): AppRouter {
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
+  startWorkOwnershipSync(appAtomRegistry);
   installChatRouteCommands(router);
   installCommandPaletteCommands(router);
   registerOpenFavoriteEditorCommand();

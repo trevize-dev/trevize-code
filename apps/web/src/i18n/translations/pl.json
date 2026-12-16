@@ -7159,6 +7159,7 @@
   "9cf217639b7829ef": "Przełącz główny pasek boczny",
   "5a5871ff4f304d82": ["Przełącz główny pasek boczny (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Wątki",
+  "8a3b77f5ea3eb3f7": "Widoki",
   "cdb305d7c5065a39": "Wątek",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Przepływy pracy",
@@ -8743,6 +8744,7 @@
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
   "cbe7b2d6bc34a814": ["Nie ma jeszcze wątków w ", ["project"]],
+  "0815f753944f82d3": ["Brak projektów w ", ["workspace"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -8767,6 +8769,7 @@
   "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
   "84fa7d3765db7e84": "Nie ma jeszcze wątków",
+  "be46d664f0462054": "Brak projektów osobistych",
   "57f6a7a84e965183": [
     [
       "count",
@@ -10091,7 +10094,6 @@
   "a1c2e064ead9e88d": "Nie udało się rozpocząć nowego wątku",
   "c9f0735ef91f895b": "Projekt jest nadal dostępny. Spróbuj otworzyć szkic ponownie.",
   "b3036052b23a9f21": "Nie udało się otworzyć linku",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Połącz ponownie ", ["label"], ", aby skonfigurować jego dostawców."],
   "e005ab50ede7a5e6": "Połącz środowisko, aby skonfigurować jego dostawców.",
   "a960069362011d15": [["title"], " wymaga środowiska obsługującego. Wybierz je, aby kontynuować."],
@@ -10113,6 +10115,8 @@
     },
     " aby zmienić jego ustawienia."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "Nie możesz otworzyć ustawień tego obszaru roboczego. Zaloguj się na konto, które ma dostęp.",
   "886648d451e3a22e": "Podgląd tylko na desktopie",
   "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
@@ -10417,6 +10421,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Cała praca",
+  "bb3d45845cb2f870": "Osobiste",
   "feadb465411082d5": "Przenoszenie wątku do Trevize Cloud",
   "e6829abee2825636": "Tworzenie piaskownicy…",
   "5d9177cedcb62beb": "Uruchamianie piaskownicy. Może to potrwać kilka minut.",
@@ -20896,7 +20902,6 @@
   "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
   "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
   "a6163bffd6001d73": "Dodaj dostawcę 1Password",
-  "bb3d45845cb2f870": "Osobiste",
   "bfea440b9c1f4c9d": "Zapisz zmiany",
   "8fce5b783b71ed3f": [
     "Zmienne dostawcy w ",
@@ -23005,6 +23010,7 @@
   "1119a2b45988a069": "Na tym Macu",
   "625f25278bc683ba": "Wybrane środowisko (niedostępne)",
   "e69e34d4f44d4136": "Wbudowane",
+  "b2a24def14191ed9": "Czyje ustawienia",
   "cddc988a3dec56bf": "Używa najnowszego commita gałęzi zdalnej śledzonej przez gałąź bazową, nawet gdy jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie na origin. Jeśli takiej gałęzi zdalnej nie ma, używa Twojej gałęzi lokalnej.",
   "16c4d5f3c37666d0": "Zresetuj początek nowych worktree od zdalnego repo do domyślnego",
   "d013fecdabd3c75f": "Domyślnie zaczynaj nowe worktree od zdalnego repo",

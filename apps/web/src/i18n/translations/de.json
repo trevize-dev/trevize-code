@@ -6499,6 +6499,7 @@
   "9cf217639b7829ef": "Hauptseitenleiste umschalten",
   "5a5871ff4f304d82": ["Hauptseitenleiste umschalten (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
+  "8a3b77f5ea3eb3f7": "Ansichten",
   "cdb305d7c5065a39": "Thread",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Workflows",
@@ -8033,6 +8034,7 @@
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
   "cbe7b2d6bc34a814": ["Noch keine Threads in ", ["project"]],
+  "0815f753944f82d3": ["Noch keine Projekte in ", ["workspace"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -8055,6 +8057,7 @@
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",
+  "be46d664f0462054": "Noch keine persönlichen Projekte",
   "57f6a7a84e965183": [
     [
       "count",
@@ -9228,7 +9231,6 @@
   "a1c2e064ead9e88d": "Neuer Thread konnte nicht gestartet werden",
   "c9f0735ef91f895b": "Das Projekt ist noch verfügbar. Versuche, den Entwurf erneut zu öffnen.",
   "b3036052b23a9f21": "Der Link konnte nicht geöffnet werden",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Verbinde ", ["label"], " neu, um die Anbieter einzurichten."],
   "e005ab50ede7a5e6": "Verbinde eine Umgebung, um ihre Anbieter einzurichten.",
   "a960069362011d15": [["title"], " braucht eine passende Umgebung. Wähle eine, um fortzufahren."],
@@ -9250,6 +9252,8 @@
     },
     " neu, um die Einstellungen zu ändern."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "Du kannst die Einstellungen dieses Arbeitsbereichs nicht öffnen. Melde dich mit einem Konto an, das Zugriff hat.",
   "886648d451e3a22e": "Vorschau nur auf dem Desktop",
   "5941315e5a7107f4": "Öffne T3 Code in der Desktop-App, um die App-Vorschau zu nutzen.",
   "ea57f4b5a0a6b25f": [
@@ -9550,6 +9554,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Gesamte Arbeit",
+  "bb3d45845cb2f870": "Persönlich",
   "feadb465411082d5": "Thread wird in die Trevize Cloud verschoben",
   "e6829abee2825636": "Sandbox wird erstellt…",
   "5d9177cedcb62beb": "Sandbox wird gestartet. Das kann einige Minuten dauern.",
@@ -19525,7 +19531,6 @@
   "75302d75e5939d6a": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
   "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
   "a6163bffd6001d73": "1Password-Anbieter hinzufügen",
-  "bb3d45845cb2f870": "Persönlich",
   "bfea440b9c1f4c9d": "Änderungen speichern",
   "8fce5b783b71ed3f": [
     "Anbietervariablen auf ",
@@ -21586,6 +21591,7 @@
   "1119a2b45988a069": "Auf diesem Mac",
   "625f25278bc683ba": "Gewählte Umgebung (nicht verfügbar)",
   "e69e34d4f44d4136": "Integriert",
+  "b2a24def14191ed9": "Wessen Einstellungen",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
   "16c4d5f3c37666d0": "Neue Worktrees starten vom Remote auf Standard zurücksetzen",
   "d013fecdabd3c75f": "Neue Worktrees standardmäßig vom Remote starten",

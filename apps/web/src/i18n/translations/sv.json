@@ -6374,6 +6374,7 @@
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Trådar",
+  "8a3b77f5ea3eb3f7": "Vyer",
   "cdb305d7c5065a39": "Tråd",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Arbetsflöden",
@@ -7909,6 +7910,7 @@
   "90ed733a01d81862": ["Inga aktiva trådar i ", ["project"]],
   "88ebc386a522f422": "Inga trådar i de här projekten än",
   "cbe7b2d6bc34a814": ["Inga trådar i ", ["project"], " än"],
+  "0815f753944f82d3": ["Inga projekt i ", ["workspace"], " än"],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -7931,6 +7933,7 @@
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
   "84fa7d3765db7e84": "Inga trådar än",
+  "be46d664f0462054": "Inga personliga projekt än",
   "57f6a7a84e965183": [
     [
       "count",
@@ -9094,7 +9097,6 @@
   "a1c2e064ead9e88d": "Kunde inte starta en ny tråd",
   "c9f0735ef91f895b": "Projektet är fortfarande tillgängligt. Försök öppna utkastet igen.",
   "b3036052b23a9f21": "Kunde inte öppna länken",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Återanslut ", ["label"], " för att konfigurera dess leverantörer."],
   "e005ab50ede7a5e6": "Anslut en miljö för att konfigurera dess leverantörer.",
   "a960069362011d15": [["title"], " kräver en miljö som stöder det. Välj en för att fortsätta."],
@@ -9116,6 +9118,8 @@
     },
     " för att ändra dess inställningar."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "Du kan inte öppna den här arbetsytans inställningar. Logga in med ett konto som har åtkomst.",
   "886648d451e3a22e": "Förhandsvisning finns bara i skrivbordsappen",
   "5941315e5a7107f4": "Öppna T3 Code i skrivbordsappen för att använda förhandsvisningen i appen.",
   "ea57f4b5a0a6b25f": [
@@ -9416,6 +9420,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Allt arbete",
+  "bb3d45845cb2f870": "Personlig",
   "feadb465411082d5": "Flyttar tråden till Trevize Cloud",
   "e6829abee2825636": "Skapar en sandlåda…",
   "5d9177cedcb62beb": "Startar sandlådan. Det kan ta några minuter.",
@@ -19348,7 +19354,6 @@
   "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
   "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
   "a6163bffd6001d73": "Lägg till en 1Password-leverantör",
-  "bb3d45845cb2f870": "Personlig",
   "bfea440b9c1f4c9d": "Spara ändringar",
   "8fce5b783b71ed3f": [
     "Leverantörsvariabler på ",
@@ -21402,6 +21407,7 @@
   "1119a2b45988a069": "På den här Macen",
   "625f25278bc683ba": "Vald miljö (inte tillgänglig)",
   "e69e34d4f44d4136": "Inbyggd",
+  "b2a24def14191ed9": "Vems inställningar",
   "cddc988a3dec56bf": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
   "16c4d5f3c37666d0": "Återställ nya worktrees startar från fjärr till standard",
   "d013fecdabd3c75f": "Starta nya worktrees från fjärrgrenen som standard",

@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -53,6 +54,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { resolveWorkView, setWorkView, useWorkView } from "../trevize/workView";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -65,6 +67,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../trevize/workView", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -153,6 +156,66 @@ describe("sidebar header new thread", () => {
       expect(openCommandPalette).not.toHaveBeenCalled();
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
+  });
+});
+
+describe("sidebar work view", () => {
+  it("lists only the view's threads, and gives way only to a thread opened outside it", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const remote = (canonicalKey: string) => ({
+      canonicalKey,
+      locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl: canonicalKey },
+    });
+    const acme = { ...project("acme"), repositoryIdentity: remote("github.com/acme/shop") };
+    const mine = project("mine");
+    const workView = resolveWorkView({
+      stored: "workspace:acme-id",
+      ownership: {
+        workspaces: [{ id: "acme-id", name: "Acme", slug: "acme" }],
+        cloudProjects: { cloud: "acme-id" },
+        sandboxes: {},
+      },
+      projects: [
+        acme,
+        mine,
+        {
+          environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+          id: ProjectId.make("cloud"),
+          repositoryIdentity: acme.repositoryIdentity,
+        },
+      ],
+    });
+    vi.mocked(useWorkView).mockReturnValue(workView);
+    stack.defer(() => vi.mocked(useWorkView).mockReset());
+    vi.mocked(setWorkView).mockClear();
+    vi.mocked(useProjects).mockReturnValue([acme, mine]);
+    const acmeThread = { ...threadShell(acme.id, 0), title: "Acme thread" };
+    const myThread = { ...threadShell(mine.id, 1), title: "My thread" };
+    vi.mocked(useQuietThreadShells).mockReturnValue([acmeThread, myThread]);
+    const open = (thread: EnvironmentThreadShell) =>
+      vi.mocked(useThreadRouteTarget).mockReturnValue({
+        kind: "server",
+        threadRef: scopeThreadRef(thread.environmentId, thread.id),
+      });
+    open(acmeThread);
+    const sidebar = (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    {
+      await using screen = await render(sidebar);
+      await expect.element(screen.getByText("Acme thread").first()).toBeInTheDocument();
+      expect(screen.getByText("My thread").query()).toBeNull();
+      expect(setWorkView).not.toHaveBeenCalled();
+    }
+    open(myThread);
+    await using screen = await render(sidebar);
+    await expect.element(screen.getByText("My thread").first()).toBeInTheDocument();
+    expect(setWorkView).toHaveBeenCalledWith("all");
   });
 });
 

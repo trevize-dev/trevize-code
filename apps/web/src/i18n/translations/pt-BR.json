@@ -6431,6 +6431,7 @@
   "9cf217639b7829ef": "Alternar barra lateral principal",
   "5a5871ff4f304d82": ["Alternar barra lateral principal (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
+  "8a3b77f5ea3eb3f7": "Visualizações",
   "cdb305d7c5065a39": "Thread",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Workflows",
@@ -7971,6 +7972,7 @@
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
   "88ebc386a522f422": "Ainda não há threads nestes projetos",
   "cbe7b2d6bc34a814": ["Ainda não há threads em ", ["project"]],
+  "0815f753944f82d3": ["Ainda não há projetos em ", ["workspace"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -7993,6 +7995,7 @@
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
+  "be46d664f0462054": "Ainda não há projetos pessoais",
   "57f6a7a84e965183": [
     [
       "count",
@@ -9178,7 +9181,6 @@
   "a1c2e064ead9e88d": "Não foi possível iniciar uma nova thread",
   "c9f0735ef91f895b": "O projeto continua disponível. Tente abrir o rascunho novamente.",
   "b3036052b23a9f21": "Não foi possível abrir o link",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Reconecte ", ["label"], " para configurar os provedores."],
   "e005ab50ede7a5e6": "Conecte um ambiente para configurar os provedores.",
   "a960069362011d15": [["title"], " exige um ambiente compatível. Escolha um para continuar."],
@@ -9200,6 +9202,8 @@
     },
     " para alterar as configurações."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "Você não pode abrir as configurações deste workspace. Entre com uma conta que tenha acesso.",
   "886648d451e3a22e": "A pré-visualização é exclusiva do desktop",
   "5941315e5a7107f4": "Abra o T3 Code no app para desktop para usar a pré-visualização no app.",
   "ea57f4b5a0a6b25f": [
@@ -9500,6 +9504,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Todo o trabalho",
+  "bb3d45845cb2f870": "Pessoal",
   "feadb465411082d5": "Movendo a thread para o Trevize Cloud",
   "e6829abee2825636": "Criando um sandbox…",
   "5d9177cedcb62beb": "Iniciando o sandbox. Isso pode levar alguns minutos.",
@@ -19483,7 +19489,6 @@
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
   "a6163bffd6001d73": "Adicionar um provedor 1Password",
-  "bb3d45845cb2f870": "Pessoal",
   "bfea440b9c1f4c9d": "Salvar alterações",
   "8fce5b783b71ed3f": [
     "As variáveis de provedor em ",
@@ -21529,6 +21534,7 @@
   "1119a2b45988a069": "Neste Mac",
   "625f25278bc683ba": "Ambiente escolhido (indisponível)",
   "e69e34d4f44d4136": "Integrado",
+  "b2a24def14191ed9": "De quem são as configurações",
   "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
   "16c4d5f3c37666d0": "Redefinir \"Novos worktrees começam a partir do remoto\" para o padrão",
   "d013fecdabd3c75f": "Iniciar novos worktrees do remoto por padrão",

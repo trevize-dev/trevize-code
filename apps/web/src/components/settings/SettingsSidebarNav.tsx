@@ -38,7 +38,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
-import { ExtensionSettingsLinks } from "../../appExtension/host";
+import { getActiveAppExtension } from "../../appExtension/activeExtension";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -68,6 +68,7 @@ import {
   useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
+import { useSettingsWorkspaces, WorkspaceSettingsLinks } from "./WorkspaceSettingsNav";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
@@ -153,10 +154,13 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(
+  const ownNavGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
+  const extension = getActiveAppExtension();
+  const settingsWorkspaces = useSettingsWorkspaces(pathname, extension);
+  const navGroups = settingsWorkspaces.listsOwnPages ? ownNavGroups : [];
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -463,10 +467,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </div>
                     </div>
                   ))}
-                  <ExtensionSettingsLinks
-                    activePath={activePath}
-                    compactSearchOpen={compactSearchOpen}
-                  />
+                  {settingsWorkspaces.listed ? (
+                    <WorkspaceSettingsLinks
+                      extension={extension}
+                      workspace={settingsWorkspaces.listed}
+                      activePath={activePath}
+                      compactSearchOpen={compactSearchOpen}
+                    />
+                  ) : null}
                 </div>
               </div>
             )}

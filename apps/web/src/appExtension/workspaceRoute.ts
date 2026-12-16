@@ -1,5 +1,5 @@
 /** Links into a workspace: shared thread URLs and links from email, Slack and other tools. */
-export const WORKSPACE_ROUTE_PREFIX = "/workspace";
+const WORKSPACE_ROUTE_PREFIX = "/workspace";
 export const WORKSPACE_ROUTE_SEGMENT = WORKSPACE_ROUTE_PREFIX.slice(1);
 
 /** Takes a pathname or a full href. */

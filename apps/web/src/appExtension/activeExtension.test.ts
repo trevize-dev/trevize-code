@@ -30,10 +30,10 @@ describe("resolveAppExtensionModule and AppHostServices", () => {
   it("supports static appExtension exports and prefers createAppExtension when both exist", () => {
     const host = createAppHostServices();
     const staticExtension: AppExtension = {
-      settingsSection: { heading: "Static", pages: [] },
+      workspaceSettings: [],
     };
     const factoryExtension: AppExtension = {
-      settingsSection: { heading: "Factory", pages: [] },
+      workspaceSettings: [],
     };
 
     expect(resolveAppExtensionModule({ appExtension: staticExtension }, host)).toBe(

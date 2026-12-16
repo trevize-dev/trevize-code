@@ -10,7 +10,7 @@ import {
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
 } from "../../hooks/useEnvironmentPin";
-import { isExtensionSettingsPath } from "../../appExtension/settingsPages";
+import { parseWorkspaceSettingsPath } from "../../appExtension/settingsPages";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -72,9 +72,9 @@ const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/about",
 ]);
 
-/** Pages that never pick a machine or project: Code's device-only pages and extension pages. */
+/** Pages that never pick a machine or project: Code's device-only pages and workspace pages. */
 export function isSettingsDeviceOnlyPath(pathname: string): boolean {
-  return SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || isExtensionSettingsPath(pathname);
+  return SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || parseWorkspaceSettingsPath(pathname) !== null;
 }
 
 interface SettingsScopeMenuProps {

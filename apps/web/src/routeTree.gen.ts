@@ -58,7 +58,7 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
-import { Route as ChatSettingsExtensionPageIdRouteImport } from './routes/_chat.settings.extension.$pageId'
+import { Route as ChatSettingsWorkspaceWorkspacePageIdRouteImport } from './routes/_chat.settings.workspace.$workspace.$pageId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -311,10 +311,10 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
-const ChatSettingsExtensionPageIdRoute =
-  ChatSettingsExtensionPageIdRouteImport.update({
-    id: '/extension/$pageId',
-    path: '/extension/$pageId',
+const ChatSettingsWorkspaceWorkspacePageIdRoute =
+  ChatSettingsWorkspaceWorkspacePageIdRouteImport.update({
+    id: '/workspace/$workspace/$pageId',
+    path: '/workspace/$workspace/$pageId',
     getParentRoute: () => ChatSettingsRoute,
   } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
@@ -375,8 +375,8 @@ export interface FileRoutesByFullPath {
   '/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
-  '/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/settings/workspace/$workspace/$pageId': typeof ChatSettingsWorkspaceWorkspacePageIdRoute
 }
 export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
@@ -427,8 +427,8 @@ export interface FileRoutesByTo {
   '/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
-  '/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/settings/workspace/$workspace/$pageId': typeof ChatSettingsWorkspaceWorkspacePageIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -481,8 +481,8 @@ export interface FileRoutesById {
   '/_chat/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
-  '/_chat/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/_chat/settings/workspace/$workspace/$pageId': typeof ChatSettingsWorkspaceWorkspacePageIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -535,8 +535,8 @@ export interface FileRouteTypes {
     | '/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
-    | '/settings/extension/$pageId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/settings/workspace/$workspace/$pageId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/approve-agent'
@@ -587,8 +587,8 @@ export interface FileRouteTypes {
     | '/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
-    | '/settings/extension/$pageId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/settings/workspace/$workspace/$pageId'
   id:
     | '__root__'
     | '/_chat'
@@ -640,8 +640,8 @@ export interface FileRouteTypes {
     | '/_chat/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
-    | '/_chat/settings/extension/$pageId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/_chat/settings/workspace/$workspace/$pageId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1003,11 +1003,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
-    '/_chat/settings/extension/$pageId': {
-      id: '/_chat/settings/extension/$pageId'
-      path: '/extension/$pageId'
-      fullPath: '/settings/extension/$pageId'
-      preLoaderRoute: typeof ChatSettingsExtensionPageIdRouteImport
+    '/_chat/settings/workspace/$workspace/$pageId': {
+      id: '/_chat/settings/workspace/$workspace/$pageId'
+      path: '/workspace/$workspace/$pageId'
+      fullPath: '/settings/workspace/$workspace/$pageId'
+      preLoaderRoute: typeof ChatSettingsWorkspaceWorkspacePageIdRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
@@ -1049,7 +1049,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsToolsRoute: typeof ChatSettingsToolsRoute
   ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
   ChatSettingsWorktreesRoute: typeof ChatSettingsWorktreesRoute
-  ChatSettingsExtensionPageIdRoute: typeof ChatSettingsExtensionPageIdRoute
+  ChatSettingsWorkspaceWorkspacePageIdRoute: typeof ChatSettingsWorkspaceWorkspacePageIdRoute
 }
 
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
@@ -1081,7 +1081,8 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsToolsRoute: ChatSettingsToolsRoute,
   ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
   ChatSettingsWorktreesRoute: ChatSettingsWorktreesRoute,
-  ChatSettingsExtensionPageIdRoute: ChatSettingsExtensionPageIdRoute,
+  ChatSettingsWorkspaceWorkspacePageIdRoute:
+    ChatSettingsWorkspaceWorkspacePageIdRoute,
 }
 
 const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(

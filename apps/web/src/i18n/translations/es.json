@@ -6431,6 +6431,7 @@
   "9cf217639b7829ef": "Mostrar u ocultar la barra lateral principal",
   "5a5871ff4f304d82": ["Mostrar u ocultar la barra lateral principal (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Hilos",
+  "8a3b77f5ea3eb3f7": "Vistas",
   "cdb305d7c5065a39": "Hilo",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Flujos de trabajo",
@@ -7971,6 +7972,7 @@
   "90ed733a01d81862": ["No hay hilos activos en ", ["project"]],
   "88ebc386a522f422": "Aún no hay hilos en estos proyectos",
   "cbe7b2d6bc34a814": ["Aún no hay hilos en ", ["project"]],
+  "0815f753944f82d3": ["Todavía no hay proyectos en ", ["workspace"]],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -7993,6 +7995,7 @@
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",
+  "be46d664f0462054": "Todavía no hay proyectos personales",
   "57f6a7a84e965183": [
     [
       "count",
@@ -9138,7 +9141,6 @@
   "a1c2e064ead9e88d": "No se pudo iniciar un hilo nuevo",
   "c9f0735ef91f895b": "El proyecto sigue disponible. Vuelve a intentar abrir el borrador.",
   "b3036052b23a9f21": "No se pudo abrir el enlace",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Vuelve a conectar ", ["label"], " para configurar sus proveedores."],
   "e005ab50ede7a5e6": "Conecta un entorno para configurar sus proveedores.",
   "a960069362011d15": [["title"], " requiere un entorno compatible. Elige uno para continuar."],
@@ -9160,6 +9162,8 @@
     },
     " para cambiar sus ajustes."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "No puedes abrir los ajustes de este espacio de trabajo. Inicia sesión con una cuenta que tenga acceso.",
   "886648d451e3a22e": "La vista previa solo está en el escritorio",
   "5941315e5a7107f4": "Abre T3 Code en la app de escritorio para usar la vista previa integrada.",
   "ea57f4b5a0a6b25f": [
@@ -9460,6 +9464,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Todo el trabajo",
+  "bb3d45845cb2f870": "Personal",
   "feadb465411082d5": "Moviendo el hilo a Trevize Cloud",
   "e6829abee2825636": "Creando un sandbox…",
   "5d9177cedcb62beb": "Iniciando el sandbox. Puede tardar unos minutos.",
@@ -19457,7 +19463,6 @@
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
   "a6163bffd6001d73": "Añadir un proveedor de 1Password",
-  "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Guardar cambios",
   "8fce5b783b71ed3f": [
     "Las variables de proveedor de ",
@@ -21497,6 +21502,7 @@
   "1119a2b45988a069": "En este Mac",
   "625f25278bc683ba": "Entorno elegido (no disponible)",
   "e69e34d4f44d4136": "Integrado",
+  "b2a24def14191ed9": "De quién son los ajustes",
   "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
   "16c4d5f3c37666d0": "Restablecer los worktrees nuevos empiezan desde el remoto al valor predeterminado",
   "d013fecdabd3c75f": "Crear los worktrees nuevos desde el remoto por defecto",

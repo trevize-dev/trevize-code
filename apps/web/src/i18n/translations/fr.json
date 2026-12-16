@@ -6472,6 +6472,7 @@
   "9cf217639b7829ef": "Afficher/masquer la barre latérale principale",
   "5a5871ff4f304d82": ["Afficher/masquer la barre latérale principale (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Conversations",
+  "8a3b77f5ea3eb3f7": "Vues",
   "cdb305d7c5065a39": "Fil",
   "efdbd4ccb92477cc": "Space",
   "b43641ed4dc3539a": "Workflows",
@@ -8018,6 +8019,7 @@
   "90ed733a01d81862": ["Aucun fil actif dans ", ["project"]],
   "88ebc386a522f422": "Pas encore de fil dans ces projets",
   "cbe7b2d6bc34a814": ["Pas encore de fil dans ", ["project"]],
+  "0815f753944f82d3": ["Aucun projet dans ", ["workspace"], " pour l’instant"],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -8040,6 +8042,7 @@
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
+  "be46d664f0462054": "Aucun projet personnel pour l’instant",
   "57f6a7a84e965183": [
     [
       "count",
@@ -9197,7 +9200,6 @@
   "a1c2e064ead9e88d": "Impossible de démarrer un nouveau fil",
   "c9f0735ef91f895b": "Le projet est toujours disponible. Essayez de rouvrir le brouillon.",
   "b3036052b23a9f21": "Impossible d’ouvrir le lien",
-  "1ae94c224b78ea14": "This settings page is not available in this build.",
   "967eb96bfc72256f": ["Reconnectez ", ["label"], " pour configurer ses fournisseurs."],
   "e005ab50ede7a5e6": "Connectez un environnement pour configurer ses fournisseurs.",
   "a960069362011d15": [
@@ -9222,6 +9224,8 @@
     },
     " pour modifier ses paramètres."
   ],
+  "1ae94c224b78ea14": "This settings page is not available in this build.",
+  "59be30f7fa2ae49e": "Vous ne pouvez pas ouvrir les réglages de cet espace de travail. Connectez-vous avec un compte qui y a accès.",
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
   "5941315e5a7107f4": "Ouvrez T3 Code dans l’app desktop pour utiliser l’aperçu intégré.",
   "ea57f4b5a0a6b25f": [
@@ -9522,6 +9526,8 @@
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",
   "e2fc0ceb99aa55a2": "Trevize did not wake it.",
+  "91511f511d3a54f1": "Tout le travail",
+  "bb3d45845cb2f870": "Personnel",
   "feadb465411082d5": "Déplacement du fil vers Trevize Cloud",
   "e6829abee2825636": "Création d’un sandbox…",
   "5d9177cedcb62beb": "Démarrage du sandbox. Cela peut prendre quelques minutes.",
@@ -19557,7 +19563,6 @@
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
   "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
   "a6163bffd6001d73": "Ajouter un fournisseur 1Password",
-  "bb3d45845cb2f870": "Personnel",
   "bfea440b9c1f4c9d": "Enregistrer les modifications",
   "8fce5b783b71ed3f": [
     "Les variables de fournisseur sur ",
@@ -21623,6 +21628,7 @@
   "1119a2b45988a069": "Sur ce Mac",
   "625f25278bc683ba": "Environnement choisi (indisponible)",
   "e69e34d4f44d4136": "Intégrées",
+  "b2a24def14191ed9": "À qui sont les réglages",
   "cddc988a3dec56bf": "Utilise le dernier commit de la branche distante suivie par la branche de base, même si son nom diffère. Sinon, utilise la branche du même nom sur origin. Utilise votre branche locale si cette branche distante n’existe pas.",
   "16c4d5f3c37666d0": "Réinitialiser le démarrage des nouveaux worktrees depuis le remote à la valeur par défaut",
   "d013fecdabd3c75f": "Faire partir les nouveaux worktrees du distant par défaut",

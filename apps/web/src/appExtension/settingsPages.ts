@@ -1,27 +1,34 @@
 import type { AppExtension, AppSettingsPage } from "./types";
 
-const EXTENSION_SETTINGS_PATH_PREFIX = "/settings/extension/";
+const WORKSPACE_SETTINGS_PATH = /^\/settings\/workspace\/([^/]+)\/([^/]+)\/*$/;
 
-export function extensionSettingsPagePath(pageId: string): string {
-  return `${EXTENSION_SETTINGS_PATH_PREFIX}${encodeURIComponent(pageId)}`;
+export function workspaceSettingsPath(
+  workspaceSlug: string,
+  pageId: string,
+): `/settings/workspace/${string}` {
+  return `/settings/workspace/${encodeURIComponent(workspaceSlug)}/${encodeURIComponent(pageId)}`;
 }
 
-export function isExtensionSettingsPath(pathname: string): boolean {
-  return pathname.startsWith(EXTENSION_SETTINGS_PATH_PREFIX);
-}
-
-/** The extension page a `/settings/extension/$pageId` path shows, or `null` (always in the public build). */
-export function resolveExtensionSettingsPage(
-  extension: Pick<AppExtension, "settingsSection">,
+/** The workspace and page a settings path names, or null for Code's own pages. */
+export function parseWorkspaceSettingsPath(
   pathname: string,
-): AppSettingsPage | null {
-  if (!isExtensionSettingsPath(pathname)) return null;
-  const segment = pathname.slice(EXTENSION_SETTINGS_PATH_PREFIX.length).replace(/\/+$/, "");
-  let pageId: string;
+): { readonly workspaceSlug: string; readonly pageId: string } | null {
+  const [, workspaceSlug, pageId] = WORKSPACE_SETTINGS_PATH.exec(pathname) ?? [];
+  if (workspaceSlug === undefined || pageId === undefined) return null;
   try {
-    pageId = decodeURIComponent(segment);
+    return {
+      workspaceSlug: decodeURIComponent(workspaceSlug),
+      pageId: decodeURIComponent(pageId),
+    };
   } catch {
     return null;
   }
-  return extension.settingsSection?.pages.find((page) => page.id === pageId) ?? null;
+}
+
+/** The extension page with this id, or null (always in the public build). */
+export function findWorkspaceSettingsPage(
+  extension: Pick<AppExtension, "workspaceSettings">,
+  pageId: string,
+): AppSettingsPage | null {
+  return extension.workspaceSettings?.find((page) => page.id === pageId) ?? null;
 }

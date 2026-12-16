@@ -10,6 +10,11 @@ import type { ConnectionAtomRuntime, ConnectionRuntimeServices } from "../connec
 export interface AppHostNavigation {
   /** Opens Code's start page. */
   readonly openHome: (options?: { readonly replace?: boolean }) => Promise<void>;
+  /** Opens the start page with the sidebar on this workspace's view. */
+  readonly openWorkspace: (
+    workspaceId: string,
+    options?: { readonly replace?: boolean },
+  ) => Promise<void>;
   readonly openThread: (
     ref: ScopedThreadRef,
     options?: { readonly replace?: boolean },
@@ -57,23 +62,25 @@ export interface AppExtensionWorkspaceRouteProps {
   readonly splat: string;
 }
 
-export interface AppSettingsPageProps {
-  readonly host: AppHostContext;
+/** The workspace a settings page belongs to. Every write from that page goes to this one. */
+export interface AppSettingsWorkspace {
+  readonly id: string;
+  readonly name: string;
+  readonly slug: string;
 }
 
-/** A page an extension renders inside Code's settings, at `/settings/extension/$id`. */
+export interface AppSettingsPageProps {
+  readonly host: AppHostContext;
+  readonly workspace: AppSettingsWorkspace;
+}
+
+/** A page an extension renders inside Code's settings, at `/settings/workspace/$workspace/$id`. */
 export interface AppSettingsPage {
   /** URL segment; letters, digits and dashes. */
   readonly id: string;
   readonly label: string;
   readonly icon: ComponentType<{ className?: string }>;
   readonly Component: ComponentType<AppSettingsPageProps>;
-}
-
-/** A titled group of extension pages, listed after Code's own groups in the settings sidebar. */
-export interface AppSettingsSection {
-  readonly heading: string;
-  readonly pages: ReadonlyArray<AppSettingsPage>;
 }
 
 /**
@@ -83,8 +90,8 @@ export interface AppSettingsSection {
 export interface AppExtension {
   /** Optional handler for `/workspace` links, rendered inside Code's layout. */
   readonly WorkspaceRoute?: ComponentType<AppExtensionWorkspaceRouteProps>;
-  /** Optional section of pages rendered inside Code's settings. */
-  readonly settingsSection?: AppSettingsSection;
+  /** Optional settings pages every workspace has, rendered inside Code's settings. */
+  readonly workspaceSettings?: ReadonlyArray<AppSettingsPage>;
   /** Optional Effect service layer merged into the host connection runtime. */
   readonly servicesLayer?: Layer.Layer<never, never, ConnectionRuntimeServices>;
 }

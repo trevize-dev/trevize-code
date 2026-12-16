@@ -37,10 +37,10 @@ Because `connection/runtime.ts`, `rpc/atomRegistry.ts`, `cloud/trevizeAccount.ts
 
 ### Extension Contributions (`AppExtension`)
 
-Every contributed component receives `host.navigation` (`openHome`, `openThread`, `openSettings`). An extension may contribute only:
+Every contributed component receives `host.navigation` (`openHome`, `openWorkspace`, `openThread`, `openSettings`). An extension may contribute only:
 
 1. `WorkspaceRoute`: handles `/workspace` and `/workspace/$workspace/$` links (shared thread URLs, links from email or Slack) inside Code's layout, receiving `{ host, workspace, splat }`. It checks access and then replaces itself with the real page, so app tabs and the settings return location ignore these URLs. It may use `React.lazy`; the host wraps it in `Suspense`. The public build says it cannot open the link.
-2. `settingsSection`: a titled group of pages listed after Code's own groups in the settings sidebar. Each page renders inside Code's settings at `/settings/extension/$pageId` and receives `{ host }`; it never picks a machine or project. In the public build the route shows "not available in this build".
+2. `workspaceSettings`: the settings pages every workspace has. Each renders inside Code's settings at `/settings/workspace/$workspace/$pageId` and receives `{ host, workspace }`. Write only to that `workspace`: the sidebar's view is a filter and says nothing about where a change belongs. With one workspace the pages follow Code's own groups; with several, a rail beside the menu picks whose settings show. In the public build the route shows "not available in this build".
 3. `servicesLayer`: an Effect `Layer<never, never, ConnectionRuntimeServices>` merged into `connectionAtomRuntime` at app startup before atoms subscribe (skipped on `/guest`).
 
 ## Guidance for Upstream Merges

@@ -6,6 +6,7 @@ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-r
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
+  scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
@@ -145,6 +146,7 @@ import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import { openSpaceMembers } from "../trevize/SpaceMembersDialog";
 import { openSpaceSettings } from "../trevize/SpaceSettingsDialog";
 import { SpaceBadge, openNewSpaceDialog, useSpaces } from "../trevize/Spaces";
+import { projectGroupsByView, useWorkView } from "../trevize/workView";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -729,9 +731,15 @@ function OpenCommandPaletteDialog(props: {
   const contextualCloudRepository = useCloudSessionRepository(
     contextualProject?.repositoryIdentity,
   );
+  const { projectKeys: viewProjectKeys } = useWorkView();
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
-    preferredProjectRef: contextualProjectRef,
+    groups: projectGroupsByView(pickableProjectGroups(projectGroups), viewProjectKeys),
+    preferredProjectRef:
+      contextualProjectRef === null ||
+      viewProjectKeys === null ||
+      viewProjectKeys.has(scopedProjectKey(contextualProjectRef))
+        ? contextualProjectRef
+        : null,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,
