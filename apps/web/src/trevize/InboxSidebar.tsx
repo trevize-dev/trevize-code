@@ -169,7 +169,7 @@ function InboxRow({
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip">
               {project !== null ? (
-                <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+                <ProjectFavicon project={project} className="size-4 shrink-0" />
               ) : null}
               {workspace !== null ? <NamedWorkspaceMark workspace={workspace} /> : null}
               {projectName !== null ? (

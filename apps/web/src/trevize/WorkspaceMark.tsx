@@ -17,16 +17,23 @@ const TONES = [
   "bg-violet-600",
 ] as const;
 
+// The small two sit beside a project icon, so they share its box and corners.
+const SHAPES = {
+  xs: "size-3 rounded-[25%] text-5xs",
+  sm: "size-4 rounded-[25%] text-4xs",
+  lg: "size-6 rounded-md text-2xs",
+};
+
 /** A workspace's logo, or its initials on its own color while it has none that loads. */
 export function WorkspaceMark({
   workspace,
   size = "sm",
 }: {
   readonly workspace: ViewWorkspace;
-  readonly size?: "sm" | "lg";
+  readonly size?: keyof typeof SHAPES;
 }) {
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
-  const shape = size === "lg" ? "size-6 rounded-md text-2xs" : "size-4 rounded-sm text-4xs";
+  const shape = SHAPES[size];
   if (workspace.logo && workspace.logo !== failedLogo) {
     const { logo } = workspace;
     return (
@@ -84,7 +91,7 @@ export function ProjectWorkspaceLine(props: ProjectWorkspaceProps) {
   if (workspace === null) return null;
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <WorkspaceMark workspace={workspace} />
+      <WorkspaceMark workspace={workspace} size="xs" />
       <div className="min-w-0 truncate text-foreground/75">{workspace.name}</div>
     </div>
   );
