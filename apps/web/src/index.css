@@ -1982,15 +1982,24 @@ code {
 /* App-level tab bar (2+ tabs): sits in the content column's titlebar row and pushes the content down; the sidebar keeps its place. */
 [data-app-tabs-open="true"] {
   --app-tabs-height: var(--workspace-topbar-height);
-  --app-tabs-left: 0px;
-  --app-tabs-padding-left: calc(
-    var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 0.5rem
+  /* A collapsed sidebar can keep its rail on screen; the bar starts beside it. */
+  --app-tabs-left: var(--sidebar-collapsed-inset, 0px);
+  --app-tabs-padding-left: max(
+    0.5rem,
+    calc(
+      var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 0.5rem -
+        var(--sidebar-collapsed-inset, 0px)
+    )
   );
 }
 
 [data-app-tabs-open="true"][data-app-tabs-macos-inset="true"] {
-  --app-tabs-padding-left: calc(
-    var(--desktop-window-controls-inset, 90px) + var(--workspace-titlebar-control-size) + 0.75rem
+  --app-tabs-padding-left: max(
+    0.5rem,
+    calc(
+      var(--desktop-window-controls-inset, 90px) + var(--workspace-titlebar-control-size) +
+        0.75rem - var(--sidebar-collapsed-inset, 0px)
+    )
   );
 }
 

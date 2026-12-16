@@ -1,6 +1,6 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { T, useGT } from "gt-react";
-import { XIcon } from "lucide-react";
+import { ArrowLeftIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 import {
   useEffect,
@@ -205,6 +205,25 @@ export function AppRouteModalClose() {
       side="bottom"
     >
       <XIcon />
+    </SharedTooltipTrigger>
+  );
+}
+
+/** Leaves the modal like Esc does, labelled as going back to the page that opened it. */
+export function AppRouteModalBack({ className }: { className?: string }) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <DialogPrimitive.Close
+          aria-label={gt`Back`}
+          render={<Button size="icon" variant="ghost" className={className} />}
+        />
+      }
+      label={gt`Back`}
+      side="right"
+    >
+      <ArrowLeftIcon />
     </SharedTooltipTrigger>
   );
 }

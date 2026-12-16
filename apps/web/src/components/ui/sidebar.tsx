@@ -300,6 +300,7 @@ function Sidebar({
   variant = "sidebar",
   collapsible = "offcanvas",
   resizable = false,
+  collapsedWidth,
   className,
   children,
   ...props
@@ -308,6 +309,11 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
+  /**
+   * CSS length an offcanvas sidebar keeps on screen once collapsed, clipping the rest. The
+   * sidebar stays interactive then: its children must make what is clipped inert themselves.
+   */
+  collapsedWidth?: string;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
@@ -395,17 +401,22 @@ function Sidebar({
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
-        inert={offcanvasCollapsed}
+        inert={offcanvasCollapsed && collapsedWidth === undefined}
         data-side={side}
         data-slot="sidebar"
         data-state={state}
         data-variant={variant}
+        style={
+          collapsedWidth === undefined
+            ? undefined
+            : ({ "--sidebar-collapsed-width": collapsedWidth } as React.CSSProperties)
+        }
       >
         <div
           className={cn(
             "relative w-(--sidebar-width) bg-transparent",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
-            "group-data-[collapsible=offcanvas]:w-0",
+            "group-data-[collapsible=offcanvas]:w-[var(--sidebar-collapsed-width,0px)]",
             "group-data-[side=right]:rotate-180",
             variant === "floating" || variant === "inset"
               ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
@@ -417,9 +428,14 @@ function Sidebar({
           className={cn(
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
-            side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
-              : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
+            collapsedWidth !== undefined
+              ? cn(
+                  side === "left" ? "left-0" : "right-0",
+                  "group-data-[collapsible=offcanvas]:w-(--sidebar-collapsed-width) group-data-[collapsible=offcanvas]:overflow-hidden",
+                )
+              : side === "left"
+                ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
+                : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -429,7 +445,11 @@ function Sidebar({
           {...props}
         >
           <div
-            className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+            className={cn(
+              "flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
+              // Clip, don't squeeze, what a collapsed width hides.
+              collapsedWidth !== undefined && "min-w-(--sidebar-width)",
+            )}
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
@@ -437,9 +457,10 @@ function Sidebar({
           </div>
         </div>
       </div>
-      {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
-        <SidebarRestoreHandle options={resolvedResizable} />
-      )}
+      {offcanvasCollapsed &&
+        collapsedWidth === undefined &&
+        side === "left" &&
+        resolvedResizable?.collapseOnResize && <SidebarRestoreHandle options={resolvedResizable} />}
     </SidebarInstanceContext>
   );
 }
@@ -621,15 +642,25 @@ function SidebarRail({
       sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
       sidebarContainer,
     ].filter((element): element is HTMLElement => element !== null);
+    // A sidebar that keeps a collapsed width previews it instead of sliding off.
+    const keepsCollapsedWidth =
+      sidebarRoot.style.getPropertyValue("--sidebar-collapsed-width") !== "";
     const setTargetWidth = (value: number) => {
       widthTargets.forEach((element) => {
         element.style.setProperty(
           "width",
-          `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
+          !collapsePending
+            ? `${value}px`
+            : keepsCollapsedWidth
+              ? "var(--sidebar-collapsed-width)"
+              : `${element === sidebarContainer ? value : 0}px`,
         );
       });
       // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
+      if (canCollapse) {
+        sidebarContainer.style.left =
+          collapsePending && !keepsCollapsedWidth ? `${-value}px` : "0px";
+      }
     };
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");

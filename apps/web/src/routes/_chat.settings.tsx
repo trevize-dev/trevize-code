@@ -1,6 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -9,7 +9,17 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
-import { SettingsWorkRail } from "../components/settings/WorkspaceSettingsNav";
+import {
+  SettingsWorkRail,
+  useSettingsWorkspaces,
+} from "../components/settings/WorkspaceSettingsNav";
+import { getActiveAppExtension } from "../appExtension/activeExtension";
+import { SidebarChromeHeader } from "../components/sidebar/SidebarChrome";
+import { SidebarTrigger, useSidebar } from "../components/ui/sidebar";
+import { WORK_RAIL_WIDTH_REM } from "../components/threadSidebarWidth";
+import { isElectron } from "../env";
+import { cn } from "../lib/utils";
+import { useWindowControlsInsetStyle } from "../lib/windowControlsInset";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -150,14 +160,59 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const windowControlsInsetStyle = useWindowControlsInsetStyle();
+  // Settings follows the main sidebar: collapsed, only the rail stays.
+  const { open: menuOpen } = useSidebar();
+  const hasRail = useSettingsWorkspaces(navPathname, getActiveAppExtension()).pickable.length > 0;
 
   return (
     <AppRouteModal fullscreen label={gt`Settings`}>
-      <div className="relative flex min-h-0 flex-1 *:pt-(--app-modal-top-inset)">
-        <SettingsWorkRail pathname={navPathname} />
-        <SettingsSidebarNav pathname={navPathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+      <div
+        className="relative flex min-h-0 flex-1"
+        style={
+          {
+            ...windowControlsInsetStyle,
+            "--workspace-titlebar-content-left":
+              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
+            // The breadcrumb's start once only the rail is left to clear the sidebar toggle.
+            "--settings-collapsed-header-start": `max(1.25rem, calc(var(--workspace-titlebar-content-left) - ${hasRail ? WORK_RAIL_WIDTH_REM : 0}rem))`,
+          } as CSSProperties
+        }
+      >
+        {/* The main sidebar's toggle, where it sits outside Settings; it collapses the menu to the rail. */}
+        <div className="absolute top-(--workspace-controls-top) left-(--workspace-controls-left) z-10 hidden h-(--workspace-topbar-height) items-center md:flex">
+          <SidebarTrigger aria-label={gt`Toggle main sidebar`} />
+        </div>
+        <div className="flex min-h-0 shrink-0 flex-col bg-sidebar">
+          <div
+            // Never wider than the menu below it, so collapsing leaves just the rail.
+            className={cn(
+              "overflow-hidden border-e [contain:inline-size] max-md:hidden",
+              !menuOpen && "md:invisible",
+            )}
+            inert={!menuOpen}
+          >
+            <SidebarChromeHeader isElectron={isElectron} />
+          </div>
+          <div className="flex min-h-0 flex-1 max-md:pt-(--app-modal-top-inset)">
+            <SettingsWorkRail pathname={navPathname} />
+            <div className={cn("contents", !menuOpen && "md:hidden")}>
+              <SettingsSidebarNav pathname={navPathname} />
+            </div>
+          </div>
+        </div>
+        <div
+          {...contentArea}
+          className="flex min-h-0 min-w-0 flex-1 flex-col max-md:pt-(--app-modal-top-inset)"
+        >
+          <header
+            className={cn(
+              "flex h-(--workspace-topbar-height) shrink-0 items-center gap-3 border-b ps-5 pe-2",
+              isElectron && "drag-region",
+              // Clear the toggle once the menu no longer does.
+              !menuOpen && "md:ps-(--settings-collapsed-header-start)",
+            )}
+          >
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
