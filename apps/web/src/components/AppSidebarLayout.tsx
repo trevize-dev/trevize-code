@@ -71,7 +71,9 @@ import { useAppTabsStore } from "../appTabsStore";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-import { setWorkView, useWorkView, type WorkView } from "../trevize/workView";
+import { setWorkView, useWorkView, type ViewWorkspace, type WorkView } from "../trevize/workView";
+import { InboxSidebar } from "../trevize/InboxSidebar";
+import { useInboxCount } from "../trevize/inboxState";
 import { WorkRail } from "../trevize/WorkRail";
 import { AppTabBar, AppTabLifecycle } from "./AppTabBar";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -426,6 +428,33 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+function SidebarWorkRail({
+  multiplePlaces,
+  workspaces,
+  value,
+  onValueChange,
+}: {
+  readonly multiplePlaces: boolean;
+  readonly workspaces: ReadonlyArray<ViewWorkspace>;
+  readonly value: WorkView;
+  readonly onValueChange: (view: WorkView) => void;
+}) {
+  const gt = useGT();
+  const inboxCount = useInboxCount();
+  return (
+    <WorkRail
+      label={gt`Views`}
+      includeInbox
+      inboxCount={inboxCount}
+      includeAllWork={multiplePlaces}
+      includePersonal={multiplePlaces}
+      workspaces={workspaces}
+      value={value}
+      onValueChange={onValueChange}
+    />
+  );
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -532,15 +561,18 @@ export function AppSidebarLayout({
               <SidebarChromeHeader isElectron={isElectron} />
               <div ref={sidebarListRef} className="flex min-h-0 flex-1">
                 {workView.pickable ? (
-                  <WorkRail
-                    label={gt`Views`}
-                    includeAllWork
+                  <SidebarWorkRail
+                    multiplePlaces={workView.multiplePlaces}
                     workspaces={workView.workspaces}
                     value={workView.view}
                     onValueChange={pickWorkView}
                   />
                 ) : null}
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                {workView.view === "inbox" ? (
+                  <InboxSidebar routeReveal={sidebarRouteReveal} />
+                ) : (
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                )}
               </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>

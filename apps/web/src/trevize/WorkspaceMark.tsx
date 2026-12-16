@@ -38,7 +38,7 @@ export function WorkspaceMark({
   );
 }
 
-function NamedWorkspaceMark({ workspace }: { readonly workspace: ViewWorkspace }) {
+export function NamedWorkspaceMark({ workspace }: { readonly workspace: ViewWorkspace }) {
   return (
     <SharedTooltipTrigger
       render={<span role="img" aria-label={workspace.name} className="inline-flex shrink-0" />}

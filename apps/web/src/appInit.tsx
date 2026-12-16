@@ -60,6 +60,7 @@ import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { registerAppExtensionServicesLayer } from "./connection/runtime";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { startInboxDonePruning } from "./trevize/inboxState";
 import { startWorkOwnershipSync } from "./trevize/workView";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -299,6 +300,7 @@ export function startAppServices(): AppRouter {
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   startWorkOwnershipSync(appAtomRegistry);
+  startInboxDonePruning(appAtomRegistry);
   installChatRouteCommands(router);
   installCommandPaletteCommands(router);
   registerOpenFavoriteEditorCommand();
