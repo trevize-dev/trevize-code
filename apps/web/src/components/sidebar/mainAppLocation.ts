@@ -1,6 +1,6 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
-import { isWorkspacePathname } from "../../appExtension/modeLocation";
+import { isWorkspacePathname } from "../../appExtension/workspaceRoute";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";

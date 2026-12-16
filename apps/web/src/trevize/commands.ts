@@ -197,25 +197,20 @@ const storedApiConfig = loadTrevizeApiKey().pipe(
   ),
 );
 
-/** A Trevize Cloud project with its owning workspace and the repositories its workspace can add. */
+/** A Trevize Cloud project with the repositories its workspace can add. */
 export const loadCloudProject = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:load-cloud-project",
   execute: Effect.fn("Trevize.loadCloudProject")(function* (projectId: string) {
     const config = yield* storedApiConfig;
-    const cloudProjectId = TrevizeRefs.TrevizeCloudProjectId.make(projectId);
-    const project = yield* TrevizeApi.getProject(config, cloudProjectId);
-    const workspaceId = TrevizeRefs.TrevizeWorkspaceId.make(project.workspaceId);
-    const [workspaceRepositories, workspaces] = yield* Effect.all(
-      [
-        TrevizeApi.listRepositories(config, workspaceId),
-        TrevizeApi.listWorkspaces(config).pipe(
-          Effect.orElseSucceed((): ReadonlyArray<TrevizeApi.TrevizeWorkspace> => []),
-        ),
-      ],
-      { concurrency: 2 },
+    const project = yield* TrevizeApi.getProject(
+      config,
+      TrevizeRefs.TrevizeCloudProjectId.make(projectId),
     );
-    const workspace = workspaces.find((candidate) => candidate.id === workspaceId) ?? null;
-    return { project, workspace, workspaceRepositories };
+    const workspaceRepositories = yield* TrevizeApi.listRepositories(
+      config,
+      TrevizeRefs.TrevizeWorkspaceId.make(project.workspaceId),
+    );
+    return { project, workspaceRepositories };
   }),
 });
 

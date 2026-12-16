@@ -40,14 +40,10 @@ export type CloudHandoffMove = Omit<TrevizeCloudHandoff.ContinueInCloudInput, "o
 
 /**
  * Trevize Cloud as one more machine to move a thread to: a new sandbox for its GitHub
- * repository. Null when the thread cannot go there: signed out of Trevize, no GitHub remote
- * (unless `includeUnavailableReason` is set for explicit cloud-continuation entry points),
+ * repository. Null when the thread cannot go there: signed out of Trevize, no GitHub remote,
  * or already in a sandbox.
  */
-export function useCloudHandoffOption(
-  threadRef: ScopedThreadRef,
-  options?: { readonly includeUnavailableReason?: boolean },
-) {
+export function useCloudHandoffOption(threadRef: ScopedThreadRef) {
   const gt = useGT();
   const thread = useThreadShell(threadRef);
   const project = useProject(
@@ -60,7 +56,7 @@ export function useCloudHandoffOption(
   const inSandbox = syncState.managedEnvironments.has(threadRef.environmentId);
   const repository = TrevizeSpaces.githubRepositorySlug(identity);
 
-  if (thread === null || inSandbox) return null;
+  if (thread === null || placement === null || repository === null || inSandbox) return null;
 
   const workspacesById = new Map<string, TrevizeCloudHandoff.CloudHandoffWorkspaceOption>();
   for (const workspace of syncState.workspaces) {
@@ -87,41 +83,6 @@ export function useCloudHandoffOption(
   }
   const workspaces = [...workspacesById.values()];
 
-  if (!syncState.signedIn) {
-    if (!options?.includeUnavailableReason) return null;
-    const option: ThreadHandoffOption = {
-      environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
-      label: gt`Trevize Cloud`,
-      projectId: null,
-      reason: gt`Sign in to Trevize in Settings to continue this thread in the cloud.`,
-    };
-    return {
-      option,
-      connectUrl: null,
-      move: null,
-      workspaces,
-      projects: cloudProjects,
-    };
-  }
-
-  if (repository === null) {
-    if (!options?.includeUnavailableReason) return null;
-    const option: ThreadHandoffOption = {
-      environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
-      label: gt`Trevize Cloud`,
-      projectId: null,
-      reason: gt`Connect a GitHub remote to continue this local thread in Trevize Cloud.`,
-    };
-    return {
-      option,
-      connectUrl: null,
-      move: null,
-      workspaces,
-      projects: cloudProjects,
-    };
-  }
-
-  if (placement === null) return null;
   const option: ThreadHandoffOption = {
     environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
     label: gt`Trevize Cloud`,

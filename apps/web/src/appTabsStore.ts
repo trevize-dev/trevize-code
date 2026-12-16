@@ -2,7 +2,7 @@ import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contract
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { isWorkspacePathname, WORKSPACE_ROUTE_SEGMENT } from "./appExtension/modeLocation";
+import { isWorkspacePathname, WORKSPACE_ROUTE_SEGMENT } from "./appExtension/workspaceRoute";
 import { DraftId } from "./composerDraftStore";
 import { GUEST_PAGE_PATH } from "./guestPage";
 import { resolveStorage } from "./lib/storage";

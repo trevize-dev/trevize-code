@@ -9,7 +9,6 @@ import { TrevizeWorkspaceIsolation, type TrevizeApi } from "@t3tools/client-runt
 import { msg, T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 
-import { CloudProjectExtensionSettingsLinks } from "../../appExtension/hostContext";
 import { m } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
 import * as Trevize from "../../trevize/commands";
@@ -36,7 +35,6 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 type Loaded = {
   readonly project: TrevizeApi.TrevizeProject;
-  readonly workspace: TrevizeApi.TrevizeWorkspace | null;
   readonly workspaceRepositories: ReadonlyArray<TrevizeApi.TrevizeRepository>;
 };
 
@@ -187,17 +185,6 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           <T>A project needs at least one repository.</T>
         </p>
-      ) : null}
-      {loaded !== null && loaded.workspace !== null ? (
-        <CloudProjectExtensionSettingsLinks
-          project={{
-            workspaceId: loaded.workspace.id,
-            workspaceSlug: loaded.workspace.slug,
-            workspaceName: loaded.workspace.name,
-            projectId: loaded.project.id,
-            projectName: loaded.project.name,
-          }}
-        />
       ) : null}
       {addOpen && loaded !== null ? (
         <AddCloudRepositoriesDialog

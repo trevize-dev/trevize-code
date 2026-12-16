@@ -10,7 +10,7 @@ import {
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
 } from "../../hooks/useEnvironmentPin";
-import { isExtensionSettingsPath } from "../../appExtension/navigation";
+import { isExtensionSettingsPath } from "../../appExtension/settingsPages";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";

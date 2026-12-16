@@ -6,7 +6,7 @@ import {
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
 import { getActiveAppExtension } from "../../appExtension/activeExtension";
-import { resolveExtensionSettingsPage } from "../../appExtension/navigation";
+import { resolveExtensionSettingsPage } from "../../appExtension/settingsPages";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");

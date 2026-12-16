@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { AppExtensionWorkspaceRouteView } from "../appExtension/hostContext";
+import { AppExtensionWorkspaceRouteView } from "../appExtension/host";
 
 function WorkspaceIndexRoute() {
   return <AppExtensionWorkspaceRouteView workspace={null} splat="" />;

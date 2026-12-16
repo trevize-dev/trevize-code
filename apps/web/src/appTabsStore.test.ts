@@ -135,7 +135,7 @@ describe("appTabsStore", () => {
     expect(store.selectTabByNumber(5)).toBeNull();
   });
 
-  it("ignores /workspace extension routes so Code tabs stay intact across mode switches", () => {
+  it("ignores /workspace extension routes, which only redirect", () => {
     resetStore();
     const store = useAppTabsStore.getState();
     store.syncLocation("/local/thread-1");

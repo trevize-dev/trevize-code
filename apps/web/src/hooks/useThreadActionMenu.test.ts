@@ -36,22 +36,12 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../trevize/cloudSessions", () => ({ readCloudSessionEnvironmentIds: () => new Set() }));
-vi.mock("../appExtension/activeExtension", () => ({
-  getActiveAppExtension: () => ({}),
-}));
-vi.mock("../appExtension/hostContext", () => ({
-  useOptionalAppHost: () => null,
-  buildThreadResourceRef: vi.fn(),
-}));
 vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
-  return {
-    ...actual,
-    useCallback: (callback: unknown) => callback,
-    useMemo: (factory: () => unknown) => factory(),
-  };
-});
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useCallback: (callback: unknown) => callback,
+  useMemo: (factory: () => unknown) => factory(),
+}));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));

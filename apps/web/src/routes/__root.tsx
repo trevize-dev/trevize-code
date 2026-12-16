@@ -15,7 +15,6 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { AppExtensionShellSwitch, AppHostProvider } from "../appExtension/hostContext";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -198,13 +197,10 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
-  // App-wide hosts stay mounted across Code and workspace shells because both share the same
-  // runtime, connections, and desktop lifecycle; unmounting them would stall prompts or drop state.
-  const appWideHosts = (
+  // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
+  // first-run gate and the event router, whose first navigation would leave the page.
+  const appHosts = (
     <>
-      {/* Account/provider welcome dialog tied to shared environment connections. */}
-      <ChatGptWelcomeCoordinator />
-      {/* Desktop activation, deep-link routing, and keep-alive apply across both shells. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
         <>
           <DesktopAppActivationCoordinator />
@@ -212,13 +208,11 @@ function RootRouteBranch() {
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
-      {/* Shared connection, auth, and device-approval prompts must stay alive so remote environments never stall. */}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
-      <ConnectDeviceApprovalCoordinator />
-      {/* Global desktop capture and app-wide dialog/toast hosts shared across the runtime. */}
       <SnapShotCoordinator />
+      <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
@@ -226,55 +220,44 @@ function RootRouteBranch() {
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
+      <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
-
-  // Code-only layout, onboarding gate, and Code tab/panel reopen shortcut; replaced when the workspace shell is active.
-  const codeShell = (
-    <>
-      <ReopenClosedViewShortcut />
-      <CommandPalette>
-        {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-        <AppSidebarLayout showSidebar={!isWelcome}>
-          <Outlet />
-        </AppSidebarLayout>
-      </CommandPalette>
-    </>
+  const appShell = (
+    <CommandPalette>
+      {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
+      <AppSidebarLayout showSidebar={!isWelcome}>
+        <Outlet />
+      </AppSidebarLayout>
+    </CommandPalette>
   );
 
   return gate(
-    <AppHostProvider
-      pathname={pathname}
-      isHostedStatic={authGateState.status === "hosted-static"}
-      primaryEnvironmentAuthenticated={primaryEnvironmentAuthenticated}
-    >
-      {appWideHosts}
-      {/* Kept above the shell switch so mode switches never remount EventRouter or re-run bootstrap navigation; omitted on /welcome. */}
-      {primaryEnvironmentAuthenticated && !isWelcome ? (
-        <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
-      ) : null}
-      <AppExtensionShellSwitch
-        pathname={pathname}
-        workspaceOutlet={<Outlet />}
-        renderCodeShell={() =>
-          isWelcome ? (
-            codeShell
-          ) : (
-            <FirstRunGate
-              enabled={primaryEnvironmentAuthenticated}
-              hostedStatic={authGateState.status === "hosted-static"}
-            >
-              {codeShell}
-            </FirstRunGate>
-          )
-        }
-      />
+    <>
+      <ChatGptWelcomeCoordinator />
+      {isWelcome ? (
+        <>
+          {appHosts}
+          {appShell}
+        </>
+      ) : (
+        <FirstRunGate
+          enabled={primaryEnvironmentAuthenticated}
+          hostedStatic={authGateState.status === "hosted-static"}
+        >
+          {appHosts}
+          {primaryEnvironmentAuthenticated ? (
+            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+          ) : null}
+          {appShell}
+        </FirstRunGate>
+      )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-    </AppHostProvider>,
+    </>,
   );
 }
 

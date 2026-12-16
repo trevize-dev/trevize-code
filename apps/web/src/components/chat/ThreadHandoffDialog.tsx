@@ -4,19 +4,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { TrevizeCloudHandoff, TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
+import { TrevizeCloudHandoff } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import {
-  closeThreadHandoffDialog,
-  threadHandoffDialogRequestAtom,
-  threadHandoffEnvironment,
-} from "~/state/threadHandoff";
+import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { continueThreadInCloud, useCloudHandoffOption } from "~/trevize/cloudHandoff";
 import { openTrevizePage } from "~/trevize/cloudSessions";
@@ -37,25 +34,22 @@ import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
-  const request = useAtomValue(threadHandoffDialogRequestAtom);
-  if (request === null) return null;
+  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
+  if (threadRef === null) return null;
   return (
     <ThreadHandoffDialog
-      key={`${request.threadRef.environmentId}:${request.threadRef.threadId}:${request.preferCloud ? "cloud" : "any"}`}
-      threadRef={request.threadRef}
-      preferCloud={request.preferCloud === true}
-      onClose={closeThreadHandoffDialog}
+      key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      threadRef={threadRef}
+      onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
     />
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
-  preferCloud,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly preferCloud: boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -68,9 +62,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(
-    preferCloud ? TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID : null,
-  );
+  const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [cloudWorkspaceId, setCloudWorkspaceId] = useState<string | null>(null);
   const [cloudProjectId, setCloudProjectId] = useState<string | null>(null);
   const [cloudDialogState, setCloudDialogState] =
@@ -78,7 +70,7 @@ function ThreadHandoffDialog({
       TrevizeCloudHandoff.INITIAL_CLOUD_HANDOFF_DIALOG_STATE,
     );
   const cloudCreating = cloudDialogState.status === "creating";
-  const cloud = useCloudHandoffOption(threadRef, { includeUnavailableReason: preferCloud });
+  const cloud = useCloudHandoffOption(threadRef);
   const options = [...(cloud === null ? [] : [cloud.option]), ...(targets.data?.options ?? [])];
   const chosen = defaultHandoffTarget(options, picked);
   const toCloud = cloud !== null && chosen?.environmentId === cloud.option.environmentId;
@@ -90,15 +82,14 @@ function ThreadHandoffDialog({
     false,
     chosen?.projectChoices,
   );
-  const cloudDestination =
-    toCloud && cloud !== null
-      ? TrevizeCloudHandoff.validateCloudHandoffDestination({
-          workspaceId: cloudWorkspaceId,
-          projectId: cloudProjectId,
-          workspaces: cloud.workspaces,
-          projects: cloud.projects,
-        })
-      : null;
+  const cloudDestination = toCloud
+    ? TrevizeCloudHandoff.validateCloudHandoffDestination({
+        workspaceId: cloudWorkspaceId,
+        projectId: cloudProjectId,
+        workspaces: cloud.workspaces,
+        projects: cloud.projects,
+      })
+    : null;
   const cloudWorkspaceProjects =
     cloud !== null
       ? TrevizeCloudHandoff.projectsForCloudHandoffWorkspace(cloud.projects, cloudWorkspaceId)
@@ -108,14 +99,7 @@ function ThreadHandoffDialog({
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
     if (toCloud) {
-      if (
-        cloudCreating ||
-        cloud?.move === null ||
-        cloud?.move === undefined ||
-        !cloudDestination?.valid
-      ) {
-        return;
-      }
+      if (cloudCreating || !cloudDestination?.valid) return;
       setCloudDialogState((current) =>
         TrevizeCloudHandoff.reduceCloudHandoffDialogState(current, { type: "submit" }, m),
       );
@@ -249,7 +233,7 @@ function ThreadHandoffDialog({
                     {option.reason === null ? null : (
                       <span className="text-muted-foreground text-xs">{option.reason}</span>
                     )}
-                    {cloud?.move &&
+                    {cloud !== null &&
                     option.reason === null &&
                     option.environmentId === cloud.option.environmentId ? (
                       <span className="text-muted-foreground text-xs">
@@ -272,7 +256,7 @@ function ThreadHandoffDialog({
               ))}
             </RadioGroup>
           )}
-          {toCloud && cloud !== null && cloud.move !== null && cloud.option.reason === null ? (
+          {toCloud && cloud.option.reason === null ? (
             <div className="mt-4 flex flex-col gap-3 border-t border-border pt-3">
               <p className="text-xs text-muted-foreground">
                 <T>
@@ -377,7 +361,7 @@ function ThreadHandoffDialog({
             disabled={
               cloudCreating ||
               chosen === undefined ||
-              (toCloud && (cloud?.move === null || !cloudDestination?.valid)) ||
+              (toCloud && !cloudDestination?.valid) ||
               (needsProject && !project.projectId && !project.clone)
             }
           >

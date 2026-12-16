@@ -59,9 +59,6 @@ import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 import { readCloudSessionEnvironmentIds } from "../trevize/cloudSessions";
 import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
-import { getActiveAppExtension } from "../appExtension/activeExtension";
-import { buildThreadResourceRef, useOptionalAppHost } from "../appExtension/hostContext";
-import { executeResourceAction, resolveResourceActions } from "../appExtension/navigation";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -83,7 +80,6 @@ export function useThreadActionMenu(input: {
 }) {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
   const router = useRouter();
-  const appHost = useOptionalAppHost();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -144,19 +140,6 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-    const extensionActions =
-      appHost !== null
-        ? resolveResourceActions(
-            getActiveAppExtension(),
-            buildThreadResourceRef({
-              threadRef,
-              projectId: thread.projectId,
-              title: thread.title,
-              getCloudProjectWorkspace: appHost.getCloudProjectWorkspace,
-            }),
-            "menu",
-          )
-        : [];
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -183,7 +166,6 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      ...(extensionActions.length > 0 ? { extensionActions } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -198,15 +180,6 @@ export function useThreadActionMenu(input: {
           m(msg("Thread action unavailable")),
           new Error(m(msg("This connection cannot change threads."))),
         );
-        return;
-      }
-      if (action.startsWith("extension-resource:")) {
-        if (appHost === null) return;
-        const actionId = action.slice("extension-resource:".length);
-        const match = extensionActions.find((candidate) => candidate.id === actionId);
-        if (match) {
-          await executeResourceAction(appHost.navigation, match);
-        }
         return;
       }
       if (action.startsWith("snooze:")) {

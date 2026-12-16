@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { AppExtensionWorkspaceRouteView } from "../appExtension/hostContext";
+import { AppExtensionWorkspaceRouteView } from "../appExtension/host";
 
 function WorkspaceSplatRoute() {
   const { workspace, _splat } = Route.useParams();

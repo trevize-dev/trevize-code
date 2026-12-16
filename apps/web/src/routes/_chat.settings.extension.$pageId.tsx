@@ -3,22 +3,22 @@ import { T } from "gt-react";
 import { Suspense } from "react";
 
 import { getActiveAppExtension } from "../appExtension/activeExtension";
-import { useOptionalAppHost } from "../appExtension/hostContext";
+import { useAppHost } from "../appExtension/host";
 import {
   extensionSettingsPagePath,
   resolveExtensionSettingsPage,
-} from "../appExtension/navigation";
+} from "../appExtension/settingsPages";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 
 function ExtensionSettingsPageRoute() {
   const { pageId } = Route.useParams();
-  const host = useOptionalAppHost();
+  const host = useAppHost();
   const page = resolveExtensionSettingsPage(
     getActiveAppExtension(),
     extensionSettingsPagePath(pageId),
   );
 
-  if (page !== null && host !== null) {
+  if (page !== null) {
     const Page = page.Component;
     return (
       <Suspense fallback={null}>

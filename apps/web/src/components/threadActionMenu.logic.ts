@@ -27,7 +27,6 @@ export type ThreadActionMenuId =
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
-  | `extension-resource:${string}`
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -136,11 +135,6 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** Optional cross-mode actions contributed by the build-time `#app-extension`. */
-  readonly extensionActions?: ReadonlyArray<{
-    readonly id: string;
-    readonly label: string;
-  }>;
 }
 
 /**
@@ -148,9 +142,6 @@ export interface ThreadActionMenuState {
  * clients. Archiving a cloud session goes to Trevize, not the sandbox.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
-  if (action.startsWith("extension-resource:")) {
-    return false;
-  }
   return ![
     "archive-session",
     "find",
@@ -303,11 +294,6 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.extensionActions?.map((action) => ({
-      id: `extension-resource:${action.id}` as const,
-      label: action.label,
-      icon: "monitor-up",
-    })) ?? []),
     ...(state.projectFilter
       ? [
           {
