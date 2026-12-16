@@ -76,9 +76,8 @@ import { InboxSidebar } from "../trevize/InboxSidebar";
 import { useInboxCount } from "../trevize/inboxState";
 import { WorkRail } from "../trevize/WorkRail";
 import { AppTabBar, AppTabLifecycle } from "./AppTabBar";
+import { useIsWindowFullscreen, useWindowControlsInsetStyle } from "../lib/windowControlsInset";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-
-const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -87,43 +86,6 @@ function subscribeToViewportWidth(onChange: () => void): () => void {
 
 function readViewportWidth(): number {
   return window.innerWidth;
-}
-
-// Cache the synchronous fullscreen IPC read until subscription.
-let windowFullscreenSnapshot: boolean | null = null;
-
-function macosDesktopBridge() {
-  if (!isElectron || !isMacPlatform(navigator.platform)) return null;
-  return window.desktopBridge ?? null;
-}
-
-function subscribeToWindowFullscreen(onChange: () => void): () => void {
-  const bridge = macosDesktopBridge();
-  if (
-    typeof bridge?.getWindowFullscreenState !== "function" ||
-    typeof bridge.onWindowFullscreenStateChange !== "function"
-  ) {
-    return () => {};
-  }
-  const unsubscribe = bridge.onWindowFullscreenStateChange((fullscreen) => {
-    windowFullscreenSnapshot = fullscreen;
-    onChange();
-  });
-  // The window may have changed state between the first render and this subscription.
-  windowFullscreenSnapshot = bridge.getWindowFullscreenState();
-  return () => {
-    unsubscribe();
-    windowFullscreenSnapshot = null;
-  };
-}
-
-function readWindowFullscreen(): boolean {
-  if (windowFullscreenSnapshot === null) {
-    const getWindowFullscreenState = macosDesktopBridge()?.getWindowFullscreenState;
-    windowFullscreenSnapshot =
-      typeof getWindowFullscreenState === "function" ? getWindowFullscreenState() : false;
-  }
-  return windowFullscreenSnapshot;
 }
 
 function readStoredThreadSidebarWidth(): number | null {
@@ -455,6 +417,16 @@ function SidebarWorkRail({
   );
 }
 
+/** What a collapsed sidebar clips behind the rail: inert, so it is out of reach until shown. */
+function ClippedWhenCollapsed({ children }: { readonly children: ReactNode }) {
+  const { isMobile, state } = useSidebar();
+  return (
+    <div className="contents" inert={!isMobile && state === "collapsed"}>
+      {children}
+    </div>
+  );
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -505,20 +477,15 @@ export function AppSidebarLayout({
     }
     setSidebarWidth(null);
   };
-  const isWindowFullscreen = useSyncExternalStore(
-    subscribeToWindowFullscreen,
-    readWindowFullscreen,
-  );
+  const isWindowFullscreen = useIsWindowFullscreen();
   const tabsBarVisible = useAppTabsStore((state) => showSidebar && state.tabs.length > 1);
-  const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen
-      ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
-      : {}
-  ) as CSSProperties;
+  const windowControlsInsetStyle = useWindowControlsInsetStyle();
   // A width the user dragged already includes the rail.
   const preferredSidebarWidth =
     resolveInitialThreadSidebarWidth(sidebarWidth) + (sidebarWidth === null ? railWidth : 0);
   const sidebarProviderStyle = {
+    // A collapsed sidebar keeps the rail on screen; headers clear it from md up.
+    "--sidebar-rail-width": workView.pickable ? `${WORK_RAIL_WIDTH_REM}rem` : "0px",
     "--sidebar-width": `${clampThreadSidebarWidth(preferredSidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
@@ -527,7 +494,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0!"
+        className="h-dvh! min-h-0! md:[--sidebar-collapsed-inset:var(--sidebar-rail-width)]"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
@@ -557,8 +524,11 @@ export function AppSidebarLayout({
                 onResize: setSidebarWidth,
               }}
               style={windowControlsInsetStyle}
+              {...(workView.pickable ? { collapsedWidth: `${WORK_RAIL_WIDTH_REM}rem` } : {})}
             >
-              <SidebarChromeHeader isElectron={isElectron} />
+              <ClippedWhenCollapsed>
+                <SidebarChromeHeader isElectron={isElectron} />
+              </ClippedWhenCollapsed>
               <div ref={sidebarListRef} className="flex min-h-0 flex-1">
                 {workView.pickable ? (
                   <SidebarWorkRail
@@ -568,11 +538,13 @@ export function AppSidebarLayout({
                     onValueChange={pickWorkView}
                   />
                 ) : null}
-                {workView.view === "inbox" ? (
-                  <InboxSidebar routeReveal={sidebarRouteReveal} />
-                ) : (
-                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                )}
+                <ClippedWhenCollapsed>
+                  {workView.view === "inbox" ? (
+                    <InboxSidebar routeReveal={sidebarRouteReveal} />
+                  ) : (
+                    <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                  )}
+                </ClippedWhenCollapsed>
               </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>

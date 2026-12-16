@@ -8,6 +8,7 @@ import {
   workspaceSettingsPath,
 } from "../../appExtension/settingsPages";
 import type { AppExtension } from "../../appExtension/types";
+import { AppRouteModalBack } from "../AppRouteModal";
 import { WorkRail } from "../../trevize/WorkRail";
 import { useWorkView, workspaceView, type ViewWorkspace } from "../../trevize/workView";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
@@ -41,9 +42,10 @@ export function SettingsWorkRail({
   const { pickable, opened } = useSettingsWorkspaces(pathname, extension);
   if (pickable.length === 0) return null;
   return (
-    <div className="flex shrink-0 bg-sidebar text-sidebar-foreground">
+    <div className="flex shrink-0 text-sidebar-foreground">
       <WorkRail
         label={gt`Whose settings`}
+        leading={<AppRouteModalBack className="size-9" />}
         includeAllWork={false}
         workspaces={pickable}
         value={opened ? workspaceView(opened.id) : "personal"}
