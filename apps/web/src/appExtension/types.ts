@@ -1,7 +1,8 @@
+import type { ComponentType, ReactNode } from "react";
+
 import type { ProjectId, ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type * as Layer from "effect/Layer";
 import type { Atom, AtomRegistry } from "effect/reactivity";
-import type { ComponentType, ReactNode } from "react";
 
 import type { ConnectionAtomRuntime, ConnectionRuntimeServices } from "../connection/runtime";
 
@@ -14,7 +15,11 @@ export type AppMode = "code" | "workspace";
  * - `code`: opens a Code settings route under `/settings`.
  */
 export type AppSettingsTarget =
-  | { readonly kind: "workspace"; readonly workspace?: string; readonly path: string }
+  | {
+      readonly kind: "workspace";
+      readonly workspace?: string;
+      readonly path: string;
+    }
   | { readonly kind: "code"; readonly path: `/settings${string}` };
 
 /**
@@ -231,6 +236,25 @@ export interface AppExtensionWorkspaceRouteProps {
   readonly splat: string;
 }
 
+export interface AppSettingsPageProps {
+  readonly host: AppHostContext;
+}
+
+/** A page an extension renders inside Code's settings, at `/settings/extension/$id`. */
+export interface AppSettingsPage {
+  /** URL segment; letters, digits and dashes. */
+  readonly id: string;
+  readonly label: string;
+  readonly icon: ComponentType<{ className?: string }>;
+  readonly Component: ComponentType<AppSettingsPageProps>;
+}
+
+/** A titled group of extension pages, listed after Code's own groups in the settings sidebar. */
+export interface AppSettingsSection {
+  readonly heading: string;
+  readonly pages: ReadonlyArray<AppSettingsPage>;
+}
+
 /**
  * Narrow build-time application extension interface resolved from `#app-extension`.
  * The public build binds an empty object `{}` that contributes no UI or services.
@@ -246,6 +270,8 @@ export interface AppExtension {
   readonly resourceActions?: AppResourceActionsResolver;
   /** Optional settings destinations surfaced in settings navigation. */
   readonly settingsDestinations?: ReadonlyArray<AppSettingsDestination>;
+  /** Optional section of pages rendered inside Code's settings. */
+  readonly settingsSection?: AppSettingsSection;
   /** Optional Effect service layer merged into the host connection runtime. */
   readonly servicesLayer?: Layer.Layer<never, never, ConnectionRuntimeServices>;
 }

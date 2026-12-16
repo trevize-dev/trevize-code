@@ -5,6 +5,8 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
+import { getActiveAppExtension } from "../../appExtension/activeExtension";
+import { resolveExtensionSettingsPage } from "../../appExtension/navigation";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
@@ -23,18 +25,20 @@ function settingsBreadcrumbLabel(pathname: string): string | null {
 export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
   const gt = useGT();
   const m = useMessages();
-  const sectionLabel = settingsBreadcrumbLabel(pathname);
+  const extensionPage = resolveExtensionSettingsPage(getActiveAppExtension(), pathname);
+  const sectionLabel = extensionPage ? null : settingsBreadcrumbLabel(pathname);
+  const currentLabel = extensionPage?.label ?? m(sectionLabel ?? SETTINGS_LABEL);
 
   return (
     <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
-      {sectionLabel ? (
+      {sectionLabel || extensionPage ? (
         <>
           <WorkspaceBreadcrumbItem>{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
           <WorkspaceBreadcrumbSeparator />
         </>
       ) : null}
       <WorkspaceBreadcrumbItem current className="truncate">
-        {m(sectionLabel ?? SETTINGS_LABEL)}
+        {currentLabel}
       </WorkspaceBreadcrumbItem>
     </WorkspaceBreadcrumb>
   );

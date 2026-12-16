@@ -466,7 +466,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </div>
                     </div>
                   ))}
-                  <ExtensionSettingsLinks compactSearchOpen={compactSearchOpen} />
+                  <ExtensionSettingsLinks
+                    activePath={activePath}
+                    compactSearchOpen={compactSearchOpen}
+                  />
                 </div>
               </div>
             )}

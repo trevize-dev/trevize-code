@@ -58,6 +58,7 @@ import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatSettingsExtensionPageIdRouteImport } from './routes/_chat.settings.extension.$pageId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -310,6 +311,12 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatSettingsExtensionPageIdRoute =
+  ChatSettingsExtensionPageIdRouteImport.update({
+    id: '/extension/$pageId',
+    path: '/extension/$pageId',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -368,6 +375,7 @@ export interface FileRoutesByFullPath {
   '/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
+  '/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -419,6 +427,7 @@ export interface FileRoutesByTo {
   '/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
+  '/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -472,6 +481,7 @@ export interface FileRoutesById {
   '/_chat/spaces/$spaceId': typeof ChatSpacesSpaceIdRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/workspace/$workspace/$': typeof WorkspaceWorkspaceSplatRoute
+  '/_chat/settings/extension/$pageId': typeof ChatSettingsExtensionPageIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -525,6 +535,7 @@ export interface FileRouteTypes {
     | '/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
+    | '/settings/extension/$pageId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -576,6 +587,7 @@ export interface FileRouteTypes {
     | '/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
+    | '/settings/extension/$pageId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -628,6 +640,7 @@ export interface FileRouteTypes {
     | '/_chat/spaces/$spaceId'
     | '/threads/$environmentId/$threadId'
     | '/workspace/$workspace/$'
+    | '/_chat/settings/extension/$pageId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -990,6 +1003,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/settings/extension/$pageId': {
+      id: '/_chat/settings/extension/$pageId'
+      path: '/extension/$pageId'
+      fullPath: '/settings/extension/$pageId'
+      preLoaderRoute: typeof ChatSettingsExtensionPageIdRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -1029,6 +1049,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsToolsRoute: typeof ChatSettingsToolsRoute
   ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
   ChatSettingsWorktreesRoute: typeof ChatSettingsWorktreesRoute
+  ChatSettingsExtensionPageIdRoute: typeof ChatSettingsExtensionPageIdRoute
 }
 
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
@@ -1060,6 +1081,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsToolsRoute: ChatSettingsToolsRoute,
   ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
   ChatSettingsWorktreesRoute: ChatSettingsWorktreesRoute,
+  ChatSettingsExtensionPageIdRoute: ChatSettingsExtensionPageIdRoute,
 }
 
 const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(

@@ -15,7 +15,7 @@ import {
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
-import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
+import { isSettingsDeviceOnlyPath } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import {
@@ -113,7 +113,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
+  if (isSettingsDeviceOnlyPath(pathname) || pathname === "/settings/projects") {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -190,7 +190,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/secrets" ||
         pathname === "/settings/tools"
       }
-      deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
+      deviceOnly={isSettingsDeviceOnlyPath(pathname)}
       includeManagedSandboxes={pathname === "/settings/diagnostics"}
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.

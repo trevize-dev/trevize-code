@@ -53,8 +53,9 @@ An extension may contribute only:
 2. `WorkspaceRoute`: optional React subtree mounted under `/workspace` and `/workspace/$workspace/$`, receiving `{ host, workspace, splat }`. Both `Shell` and `WorkspaceRoute` may use `React.lazy` for on-demand loading; the host wraps them in `Suspense`.
 3. `modeSwitchActions`: optional mode-switch actions surfaced in Code's sidebar utility menu.
 4. `resourceActions`: optional pure resolver `(resource: AppResourceRef) => ReadonlyArray<AppResourceAction>` contributing explicit cross-mode actions ("Open in <mode>") to Code's thread/project context menus and thread header. Distinguishes `cloud-thread`, `local-thread`, and `cloud-project` refs; local-thread actions route through `host.navigation.openCloudContinuation` so local sessions are never silently transferred.
-5. `settingsDestinations`: optional settings destinations surfaced in Code's settings sidebar navigation (`scope: "global"`), cloud project settings and menus (`scope: "cloud-project"`), or Code's account menu (`scope: "personal"`).
-6. `servicesLayer`: optional Effect `Layer<never, never, ConnectionRuntimeServices>` merged into `connectionAtomRuntime` at app startup before atoms subscribe (skipped on `/guest`).
+5. `settingsDestinations`: optional settings links (to routes outside Code's settings) surfaced in Code's settings sidebar navigation (`scope: "global"`), cloud project settings and menus (`scope: "cloud-project"`), or Code's account menu (`scope: "personal"`).
+6. `settingsSection`: optional titled group of pages listed after Code's own groups in the settings sidebar. Each page renders inside Code's settings at `/settings/extension/$pageId` and receives `{ host }`; it never picks a machine or project. In the public build the route shows "not available in this build".
+7. `servicesLayer`: optional Effect `Layer<never, never, ConnectionRuntimeServices>` merged into `connectionAtomRuntime` at app startup before atoms subscribe (skipped on `/guest`).
 
 ### Session & Location Preservation
 
