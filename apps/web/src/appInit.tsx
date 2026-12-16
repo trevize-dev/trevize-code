@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
+import { getActiveAppExtension } from "./appExtension/activeExtension";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
@@ -56,8 +57,11 @@ import {
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
+import { registerAppExtensionServicesLayer } from "./connection/runtime";
 import { getRouter, type AppRouter } from "./router";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { startInboxDonePruning } from "./trevize/inboxState";
+import { startWorkOwnershipSync } from "./trevize/workView";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
@@ -262,6 +266,8 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
+  registerAppExtensionServicesLayer(getActiveAppExtension().servicesLayer);
+
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
 
@@ -293,6 +299,8 @@ export function startAppServices(): AppRouter {
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
+  startWorkOwnershipSync(appAtomRegistry);
+  startInboxDonePruning(appAtomRegistry);
   installChatRouteCommands(router);
   installCommandPaletteCommands(router);
   registerOpenFavoriteEditorCommand();

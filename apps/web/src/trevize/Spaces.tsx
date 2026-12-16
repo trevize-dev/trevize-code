@@ -35,6 +35,8 @@ import { formatRelativeTime } from "~/timestampFormat";
 import { useEnvironments } from "~/state/environments";
 import * as Trevize from "./commands";
 import { isSpaceIconName } from "./spaceIconOptions";
+import { SpaceWorkspaceMark } from "./WorkspaceMark";
+import { useWorkView } from "./workView";
 
 const SPACES_EXPANDED_STORAGE_KEY = "t3code:trevize:spaces-expanded:v1";
 
@@ -190,7 +192,8 @@ export function compactAge(iso: string): string {
  */
 export function SpacesSidebarSection() {
   const gt = useGT();
-  const { available, spaces, threads, environments } = useSpaces();
+  const { available, spaces: allSpaces, threads, environments } = useSpaces();
+  const { view, workspace } = useWorkView();
   const navigate = useNavigate();
   const router = useRouter();
   const activeSpaceId = useParams({
@@ -203,7 +206,11 @@ export function SpacesSidebarSection() {
     true,
     Schema.Boolean,
   );
-  if (!available) return null;
+  if (!available || view === "personal") return null;
+  const spaces =
+    workspace === null
+      ? allSpaces
+      : allSpaces.filter((space) => space.workspaceId === workspace.id);
   return (
     <section aria-label={gt`Spaces`} className="mb-2">
       <div className="flex items-center gap-1">
@@ -254,6 +261,7 @@ export function SpacesSidebarSection() {
                   }}
                 >
                   <SpaceBadge space={space} />
+                  <SpaceWorkspaceMark workspaceId={space.workspaceId} />
                   <span className="min-w-0 flex-1 truncate text-sidebar-foreground">
                     {space.name}
                   </span>

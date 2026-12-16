@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -42,9 +43,9 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
-import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
-import type { SidebarRouteReveal } from "./sidebar/routeReveal";
+import { completeSidebarRouteReveal, type SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
@@ -53,6 +54,7 @@ import {
   resolveThreadSidebarMinimumWidth,
   THREAD_MAIN_CONTENT_MIN_WIDTH,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+  WORK_RAIL_WIDTH_REM,
 } from "./threadSidebarWidth";
 import {
   Sidebar,
@@ -68,6 +70,11 @@ import { registerAppTabCommands } from "../appTabNavigation";
 import { useAppTabsStore } from "../appTabsStore";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
+import { useThreadSelectionStore } from "../threadSelectionStore";
+import { setWorkView, useWorkView, type ViewWorkspace, type WorkView } from "../trevize/workView";
+import { InboxSidebar } from "../trevize/InboxSidebar";
+import { useInboxCount } from "../trevize/inboxState";
+import { WorkRail } from "../trevize/WorkRail";
 import { AppTabBar, AppTabLifecycle } from "./AppTabBar";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -119,14 +126,12 @@ function readWindowFullscreen(): boolean {
   return windowFullscreenSnapshot;
 }
 
-function readInitialThreadSidebarWidth(): number {
+function readStoredThreadSidebarWidth(): number | null {
   try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
+    return getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite);
   } catch (error) {
     console.error("Could not read persisted thread sidebar width.", error);
-    return resolveInitialThreadSidebarWidth(null);
+    return null;
   }
 }
 
@@ -423,6 +428,33 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+function SidebarWorkRail({
+  multiplePlaces,
+  workspaces,
+  value,
+  onValueChange,
+}: {
+  readonly multiplePlaces: boolean;
+  readonly workspaces: ReadonlyArray<ViewWorkspace>;
+  readonly value: WorkView;
+  readonly onValueChange: (view: WorkView) => void;
+}) {
+  const gt = useGT();
+  const inboxCount = useInboxCount();
+  return (
+    <WorkRail
+      label={gt`Views`}
+      includeInbox
+      inboxCount={inboxCount}
+      includeAllWork={multiplePlaces}
+      includePersonal={multiplePlaces}
+      workspaces={workspaces}
+      value={value}
+      onValueChange={onValueChange}
+    />
+  );
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -447,12 +479,23 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
+  const [sidebarWidth, setSidebarWidth] = useState(readStoredThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
-  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
+  const workView = useWorkView();
+  const sidebarListRef = useRef<HTMLDivElement>(null);
+  const pickWorkView = (view: WorkView) => {
+    // The open thread stays open, so a reveal it still owes must not bring its own view back.
+    completeSidebarRouteReveal(sidebarRouteReveal);
+    useThreadSelectionStore.getState().clearSelection();
+    setWorkView(view);
+    sidebarListRef.current?.querySelector("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
+  };
+  const railWidth = workView.pickable ? WORK_RAIL_WIDTH_REM * interfaceFontSize : 0;
+  const sidebarMinimumWidth =
+    resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize) + railWidth;
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
     try {
@@ -460,7 +503,7 @@ export function AppSidebarLayout({
     } catch (error) {
       console.error("Could not clear persisted thread sidebar width.", error);
     }
-    setSidebarWidth(resolveInitialThreadSidebarWidth(null));
+    setSidebarWidth(null);
   };
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
@@ -472,8 +515,11 @@ export function AppSidebarLayout({
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
+  // A width the user dragged already includes the rail.
+  const preferredSidebarWidth =
+    resolveInitialThreadSidebarWidth(sidebarWidth) + (sidebarWidth === null ? railWidth : 0);
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${clampThreadSidebarWidth(preferredSidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -512,7 +558,22 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <SidebarChromeHeader isElectron={isElectron} />
+              <div ref={sidebarListRef} className="flex min-h-0 flex-1">
+                {workView.pickable ? (
+                  <SidebarWorkRail
+                    multiplePlaces={workView.multiplePlaces}
+                    workspaces={workView.workspaces}
+                    value={workView.view}
+                    onValueChange={pickWorkView}
+                  />
+                ) : null}
+                {workView.view === "inbox" ? (
+                  <InboxSidebar routeReveal={sidebarRouteReveal} />
+                ) : (
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                )}
+              </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
             <AppTabLifecycle />

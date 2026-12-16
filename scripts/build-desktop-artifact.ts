@@ -1309,7 +1309,7 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   return {
-    appId: DESKTOP_APP_ID,
+    appId: env.T3CODE_DESKTOP_APP_ID?.trim() || DESKTOP_APP_ID,
     teamId,
     rpDomains: uniqueRpDomains,
     provisioningProfilePath,
@@ -2748,9 +2748,23 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   updateChannel: "latest" | "nightly",
 ) {
   const env = yield* Config.all({
+    updateUrl: Config.String("T3CODE_DESKTOP_UPDATE_URL").pipe(Config.option),
+    updateChannelOverride: Config.String("T3CODE_DESKTOP_UPDATE_CHANNEL").pipe(Config.option),
     updateRepository: Config.String("T3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
     githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
   });
+  const explicitChannel = Option.getOrUndefined(env.updateChannelOverride)?.trim() || undefined;
+  const effectiveChannel = explicitChannel ?? (updateChannel === "nightly" ? "nightly" : undefined);
+
+  const genericUrl = Option.getOrUndefined(env.updateUrl)?.trim();
+  if (genericUrl) {
+    return {
+      provider: "generic",
+      url: genericUrl,
+      ...(effectiveChannel ? { channel: effectiveChannel } : {}),
+    };
+  }
+
   const rawRepo = (
     Option.getOrUndefined(env.updateRepository)?.trim() ||
     Option.getOrUndefined(env.githubRepository)?.trim() ||
@@ -2766,7 +2780,7 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
     owner,
     repo,
     releaseType: updateChannel === "nightly" ? "prerelease" : "release",
-    ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
+    ...(effectiveChannel ? { channel: effectiveChannel } : {}),
   };
 });
 
@@ -2835,11 +2849,31 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const distributionOverrides = yield* Config.all({
+    appId: Config.String("T3CODE_DESKTOP_APP_ID").pipe(Config.option),
+    productName: Config.String("T3CODE_DESKTOP_PRODUCT_NAME").pipe(Config.option),
+    artifactName: Config.String("T3CODE_DESKTOP_ARTIFACT_NAME").pipe(Config.option),
+  });
+  const configuredAppId =
+    Option.getOrUndefined(distributionOverrides.appId)?.trim() || DESKTOP_APP_ID;
+  const configuredProductNameBase = Option.getOrUndefined(
+    distributionOverrides.productName,
+  )?.trim();
+  const configuredProductName = configuredProductNameBase
+    ? resolveDesktopUpdateChannel(version) === "nightly" &&
+      !configuredProductNameBase.includes("(Nightly)")
+      ? `${configuredProductNameBase} (Nightly)`
+      : configuredProductNameBase
+    : resolveDesktopProductName(version);
+  const configuredArtifactName =
+    Option.getOrUndefined(distributionOverrides.artifactName)?.trim() ||
+    "Trevize-${version}-${arch}.${ext}";
+
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
-    artifactName: "Trevize-${version}-${arch}.${ext}",
+    appId: configuredAppId,
+    productName: configuredProductName,
+    artifactName: configuredArtifactName,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.

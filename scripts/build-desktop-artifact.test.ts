@@ -25,6 +25,7 @@ import {
   packWindowsServerAsar,
   isMacPasskeySigningEnabled,
   renderMacPasskeyEntitlements,
+  resolveGitHubPublishConfig,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -1066,5 +1067,163 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
       }),
     ),
+  );
+
+  it.effect(
+    "defaults desktop identity and update publishing to public behavior when overrides are unset",
+    () =>
+      Effect.gen(function* () {
+        const stableConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(stableConfig.appId, "dev.trevize.code");
+        assert.equal(stableConfig.productName, "Trevize");
+        assert.equal(stableConfig.artifactName, "Trevize-${version}-${arch}.${ext}");
+        assert.deepStrictEqual(stableConfig.publish, [
+          {
+            provider: "github",
+            owner: "trevize-dev",
+            repo: "trevize-code",
+            releaseType: "release",
+          },
+        ]);
+
+        const nightlyConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3-nightly.20261215.1",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(nightlyConfig.productName, "Trevize (Nightly)");
+        assert.deepStrictEqual(nightlyConfig.publish, [
+          {
+            provider: "github",
+            owner: "trevize-dev",
+            repo: "trevize-code",
+            releaseType: "prerelease",
+            channel: "nightly",
+          },
+        ]);
+
+        const passkeyConfig = resolveMacPasskeySigningConfiguration({
+          T3CODE_APPLE_TEAM_ID: "ABC1234567",
+          T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/profile.provisionprofile",
+          T3CODE_CLERK_PASSKEY_RP_DOMAINS: "clerk.example.com",
+        });
+        assert.equal(passkeyConfig.appId, "dev.trevize.code");
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                GITHUB_REPOSITORY: "trevize-dev/trevize-code",
+              },
+            }),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("applies optional desktop identity and generic update feed env overrides", () =>
+    Effect.gen(function* () {
+      const stableConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(stableConfig.appId, "dev.trevize.app");
+      assert.equal(stableConfig.productName, "Trevize Commercial");
+      assert.equal(stableConfig.artifactName, "Trevize-Commercial-${version}-${arch}.${ext}");
+      assert.deepStrictEqual(stableConfig.publish, [
+        {
+          provider: "generic",
+          url: "https://updates.trevize.dev/desktop/commercial",
+          channel: "commercial",
+        },
+      ]);
+
+      const nightlyConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3-nightly.20261215.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(nightlyConfig.productName, "Trevize Commercial (Nightly)");
+
+      const passkeyConfig = resolveMacPasskeySigningConfiguration({
+        T3CODE_DESKTOP_APP_ID: "dev.trevize.app",
+        T3CODE_APPLE_TEAM_ID: "ABC1234567",
+        T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/profile.provisionprofile",
+        T3CODE_CLERK_PASSKEY_RP_DOMAINS: "clerk.example.com",
+      });
+      assert.equal(passkeyConfig.appId, "dev.trevize.app");
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              GITHUB_REPOSITORY: "trevize-dev/trevize-cloud",
+              T3CODE_DESKTOP_APP_ID: "dev.trevize.app",
+              T3CODE_DESKTOP_PRODUCT_NAME: "Trevize Commercial",
+              T3CODE_DESKTOP_ARTIFACT_NAME: "Trevize-Commercial-${version}-${arch}.${ext}",
+              T3CODE_DESKTOP_UPDATE_CHANNEL: "commercial",
+              T3CODE_DESKTOP_UPDATE_URL: "https://updates.trevize.dev/desktop/commercial",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "does not duplicate (Nightly) suffix on productName override and supports channel override on GitHub publish",
+    () =>
+      Effect.gen(function* () {
+        const nightlyConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3-nightly.20261215.1",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(nightlyConfig.productName, "Trevize Pro (Nightly)");
+        assert.deepStrictEqual(yield* resolveGitHubPublishConfig("latest"), {
+          provider: "github",
+          owner: "trevize-dev",
+          repo: "trevize-code",
+          releaseType: "release",
+          channel: "beta",
+        });
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                T3CODE_DESKTOP_PRODUCT_NAME: "Trevize Pro (Nightly)",
+                T3CODE_DESKTOP_UPDATE_CHANNEL: "beta",
+                T3CODE_DESKTOP_UPDATE_REPOSITORY: "trevize-dev/trevize-code",
+              },
+            }),
+          ),
+        ),
+      ),
   );
 });

@@ -32,9 +32,14 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
-import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
+import {
+  type EnvironmentPresentation,
+  readProjectProviders,
+  useEnvironmentProviders,
+} from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useCloudSessionEnvironmentIds } from "../../trevize/cloudSessions";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -145,25 +150,34 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             referencedThreadContexts.every(
               (record) => record.environmentId === candidate.environmentId,
             ) &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveProjectProviderInstanceEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider.instanceId,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+            (() => {
+              const candidateCwd =
+                allProjects.find(
+                  (project) =>
+                    project.environmentId === candidate.environmentId &&
+                    project.id === candidate.projectId,
+                )?.workspaceRoot ?? null;
+              const envProviders = providersByEnvironment.get(candidate.environmentId) ?? [];
+              return envProviders.length > 0
+                ? resolveProvidersForCwd(envProviders, candidateCwd)
+                : readProjectProviders(candidate.environmentId, candidateCwd);
+            })().some(
+              (provider) =>
+                (activeProviderInstanceId === null ||
+                  provider.instanceId === activeProviderInstanceId) &&
+                provider.driver === selectedProvider &&
+                (environment.serverConfig?.settings
+                  ? resolveProjectProviderInstanceEnabled(
+                      environment.serverConfig.settings,
+                      candidate.projectId,
+                      provider.instanceId,
+                    )
+                  : provider.enabled) &&
+                provider.installed &&
+                provider.status !== "error" &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            )
           );
         })
         .toSorted((a, b) => {

@@ -8520,7 +8520,12 @@
   "7c2012f984145017": "Erstelle eine Aufgabe, um eine neue Coding-Laufzeit in einem deiner verbundenen Projekte zu starten.",
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
-  "1888a30e36ce91e9": "Trevize Cloud disconnected.",
+  "e070d74d089e00f6": "Diese Sandbox nutzt eine Trevize-Code-Version, die keinen verschobenen Thread übernehmen kann.",
+  "ca6754aa9e6c2031": "Die Sandbox hat ihr Projekt nicht rechtzeitig angezeigt. Versuche es erneut.",
+  "165b9c995b25cd23": "Das ausgewählte Projekt passt nicht zum Repository dieses Threads. Wähle ein anderes Projekt.",
+  "10feed8f9ee61abc": "Du darfst diesen Thread nicht in den ausgewählten Arbeitsbereich oder das ausgewählte Projekt verschieben.",
+  "c045e0f4669e8279": "Melde dich bei Trevize Cloud an, um diesen Thread fortzusetzen.",
+  "4b62a49167f27af4": "Der Thread konnte nicht in die Trevize Cloud verschoben werden.",
   "693b52d94887fcc3": "Für die Spracheingabe ist Mikrofonzugriff erforderlich. Erlaube den Zugriff in den Browser- oder Systemeinstellungen und versuche es erneut.",
   "32797e6594b78e39": "Die Sprachtranskription wird noch abgeschlossen. Versuche es gleich noch einmal.",
   "e0296e22375fb2af": "Die Sprachtranskription ist für diese Sprache nicht verfügbar.",
@@ -11344,8 +11349,6 @@
       }
     ]
   ],
-  "e070d74d089e00f6": "Diese Sandbox nutzt eine Trevize-Code-Version, die keinen verschobenen Thread übernehmen kann.",
-  "ca6754aa9e6c2031": "Die Sandbox hat ihr Projekt nicht rechtzeitig angezeigt. Versuche es erneut.",
   "b8d821fa9c43fad0": "Trevize Cloud",
   "2ce144492b5ad97c": ["Trevize Cloud · ", ["workspace"]],
   "7b0dd2f183dca799": ["Trevize kann ", ["repository"], " noch nicht klonen."],

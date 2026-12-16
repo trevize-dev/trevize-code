@@ -37,7 +37,8 @@ function recordEffect(action: string) {
 
 vi.mock("../trevize/cloudSessions", () => ({ readCloudSessionEnvironmentIds: () => new Set() }));
 vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
-vi.mock("react", () => ({
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
 }));

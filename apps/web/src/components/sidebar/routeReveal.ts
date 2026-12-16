@@ -16,6 +16,8 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  // The route the app opened on. Nobody navigated to it, so it keeps the remembered work view.
+  pendingAtLaunch?: boolean;
 }
 
 function pendingSidebarRouteReveal(
@@ -25,6 +27,7 @@ function pendingSidebarRouteReveal(
 ): string | null {
   if (routeKey === null) return null;
   if (reveal.observedKey !== routeKey) {
+    reveal.pendingAtLaunch = reveal.observedKey === null;
     reveal.observedKey = routeKey;
     reveal.pendingKey = routeKey;
     reveal.pendingInPlace = inPlace;
@@ -32,7 +35,17 @@ function pendingSidebarRouteReveal(
   return reveal.pendingKey;
 }
 
-function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
+export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
+  reveal.pendingKey = null;
+}
+
+/** Records the route currently open without owing a reveal or widening another view later. */
+export function observeSidebarRouteReveal(
+  reveal: SidebarRouteReveal,
+  routeKey: string | null,
+): void {
+  if (routeKey === null) return;
+  reveal.observedKey = routeKey;
   reveal.pendingKey = null;
 }
 

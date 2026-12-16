@@ -1,12 +1,11 @@
 name: Publish npm launcher
 
-# Trevize: publishes @trevize-dev/code once a trevize-v release is live. Releases are
-# built on a maintainer's Mac (see the trevize-release skill); npm authenticates this
-# workflow through trusted publishing, so no token or 2FA prompt is involved.
+# Disabled in trevize-code: @trevize-dev/code is now published exclusively from
+# trevize-dev/trevize-cloud (.github/workflows/release-desktop-app.yml). The
+# `release: [published]` trigger is removed so releases uploaded to this repo by
+# trevize-cloud cannot trigger a competing npm publish here.
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -24,14 +23,15 @@ concurrency:
 jobs:
   publish:
     name: Publish @trevize-dev/code
-    if: ${{ github.repository == 'trevize-dev/trevize-code' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease) }}
+    # Always false on GitHub Actions; official publishes run from trevize-dev/trevize-cloud.
+    if: github.repository == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Resolve the version
         id: version

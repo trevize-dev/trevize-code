@@ -1,3 +1,4 @@
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type ProviderInstanceId,
   textGeneratorForSelection,
@@ -15,7 +16,11 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  readProjectProviders,
+  useEnvironmentProviders,
+  useEnvironments,
+} from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelDisabledReason(
@@ -24,7 +29,7 @@ export function useScopedModelDisabledReason(
   textGeneration = false,
 ) {
   const gt = useGT();
-  const { targets } = useSettingsScope();
+  const { scope, targets } = useSettingsScope();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   return (instanceId: ProviderInstanceId, model: string): string | null => {
@@ -49,8 +54,19 @@ export function useScopedModelDisabledReason(
         }
         continue;
       }
-      const providers = providersByEnvironment.get(candidate.environmentId);
-      if (!environment?.serverConfig || !providers) continue;
+      const rawProviders = providersByEnvironment.get(candidate.environmentId);
+      if (!environment?.serverConfig || !rawProviders) continue;
+      const member =
+        scope.kind === "project" || scope.kind === "checkout"
+          ? scope.members.find(
+              (item) =>
+                item.environmentId === candidate.environmentId && item.id === candidate.projectId,
+            )
+          : undefined;
+      const providers =
+        rawProviders.length > 0
+          ? resolveProvidersForCwd(rawProviders, member?.workspaceRoot ?? null)
+          : readProjectProviders(candidate.environmentId, member?.workspaceRoot ?? null);
       const entry = applyProviderInstanceSettings(
         deriveProviderInstanceEntries(providers),
         candidate.settings,

@@ -143,6 +143,7 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { useUserManagedMachines } from "../../trevize/managedSandboxes";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -186,7 +187,8 @@ function AboutVersionSection() {
   const updateState = useDesktopUpdateState();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments = useUserManagedMachines(allEnvironments);
   const sessionStates = useAtomValue(
     environmentSessionStatesAtom(
       environmentIdsKey(environments.map(({ environmentId }) => environmentId)),

@@ -15,9 +15,12 @@ import {
   getCustomModelOptionsByInstance,
 } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  readProjectProviders,
+  useEnvironments,
+  useProjectProviders,
+} from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -59,14 +62,21 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
-  const providers =
-    (representative?.serverConfig
-      ? providersByEnvironment.get(representative.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const representativeMember =
+    target && (scope.kind === "project" || scope.kind === "checkout")
+      ? scope.members.find(
+          (member) =>
+            member.environmentId === target.environmentId && member.id === target.projectId,
+        )
+      : undefined;
+  const representativeProviders = useProjectProviders(
+    representative?.serverConfig ? representative.environmentId : null,
+    representativeMember?.workspaceRoot ?? null,
+  );
+  const providers = representativeProviders.providers;
   const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
   const presentation = resolveDefaultModelSettingsPresentation(
     {
@@ -87,11 +97,20 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
   const mixedModel = defaultModelSelectionsAreMixed(
     clientSettings,
-    targets.map((candidate) => ({
-      projectId: candidate.projectId,
-      settings: candidate.settings,
-      providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
-    })),
+    targets.map((candidate) => {
+      const member =
+        scope.kind === "project" || scope.kind === "checkout"
+          ? scope.members.find(
+              (entry) =>
+                entry.environmentId === candidate.environmentId && entry.id === candidate.projectId,
+            )
+          : undefined;
+      return {
+        projectId: candidate.projectId,
+        settings: candidate.settings,
+        providers: readProjectProviders(candidate.environmentId, member?.workspaceRoot ?? null),
+      };
+    }),
   );
   const automaticModel =
     targets.length > 0 &&

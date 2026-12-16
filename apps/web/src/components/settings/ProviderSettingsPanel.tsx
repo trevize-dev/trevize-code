@@ -63,6 +63,7 @@ import {
   usePrimaryEnvironmentId,
   type EnvironmentPresentation,
 } from "../../state/environments";
+import { useUserManagedMachines } from "../../trevize/managedSandboxes";
 import {
   EMPTY_SERVER_PROVIDERS,
   latestProviderCheckedAt,
@@ -343,7 +344,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { environments, isReady } = useEnvironments();
+  const { environments: allEnvironments, isReady } = useEnvironments();
+  const environments = useUserManagedMachines(allEnvironments);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const searchTargetId = useSettingsSearchTargetId();
   const options = buildProviderEnvironmentOptions(

@@ -13,6 +13,7 @@ import { APP_VERSION } from "~/branding";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
+import { useUserManagedMachines } from "~/trevize/managedSandboxes";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
@@ -92,7 +93,8 @@ function SwitchPlan({
   const gt = useGT();
   const m = useMessages();
   const updateState = useDesktopUpdateState();
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments = useUserManagedMachines(allEnvironments);
   const crossesLocal = desktopUpdateChannelOf(APP_VERSION) !== release.channel;
   const updatesOff = localUpdaterStaysPut(updateState, release.channel);
   // After a partial switch this app may already be on the track; then only remotes move.

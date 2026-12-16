@@ -2,6 +2,8 @@ export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
 const THREAD_SIDEBAR_DEFAULT_WIDTH = 16 * 16;
 const THREAD_SIDEBAR_MIN_WIDTH_REM = 13;
 const THREAD_SIDEBAR_MIN_WIDTH = THREAD_SIDEBAR_MIN_WIDTH_REM * 16;
+/** The work rail beside the thread list, sized in rem like the list's own rows. */
+export const WORK_RAIL_WIDTH_REM = 3;
 export const THREAD_MAIN_CONTENT_MIN_WIDTH = 40 * 16;
 
 // The sidebar's rows and footer are sized in rem, so a larger interface font needs a wider minimum.

@@ -303,10 +303,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
-import {
-  resolveProviderSkillsForCwd,
-  resolveProvidersForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
 import {
   type EnvironmentPresentation,
@@ -314,6 +311,7 @@ import {
   useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironment,
+  useProjectProviders,
 } from "../state/environments";
 import {
   resolveThreadDetailRef,
@@ -477,6 +475,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { TrevizeWorkspaceIsolation } from "@t3tools/client-runtime/trevize";
 import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -956,6 +955,10 @@ export default function ChatView(props: ChatViewProps) {
     ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
     : null;
   const fallbackDraftProject = useProject(fallbackDraftProjectRef);
+  const serverThreadProjectRef = serverThread
+    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
+    : null;
+  const serverThreadProject = useProject(serverThreadProjectRef);
   const localDraftError = serverThread
     ? null
     : ((draftId ? localDraftErrorsByDraftId[draftId]?.message : null) ?? null);
@@ -986,17 +989,22 @@ export default function ChatView(props: ChatViewProps) {
         fallbackDraftProject ?? undefined,
       ).settings.defaultModelSelection
     : null;
+  const draftProjectProviders = useProjectProviders(
+    draftThread?.environmentId,
+    fallbackDraftProject?.workspaceRoot ?? null,
+  );
+  const draftProviders = draftThread ? draftProjectProviders.providers : EMPTY_PROVIDERS;
   const draftModelResolution = draftThread
     ? resolveNewThreadModelSelection({
         defaultSelection:
           draftDefaultModelSelection ??
           resolveProjectDefaultProviderModelSelection(
-            providersByEnvironment.get(draftThread.environmentId) ?? [],
+            draftProviders,
             settings,
             draftThread.projectId,
           ),
         fallbackSelection: settings.fallbackModelSelection,
-        providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
+        providers: draftProviders,
         settings,
         projectId: draftThread.projectId,
         now: Date.parse(`${nowMinute}:00Z`),
@@ -1016,14 +1024,16 @@ export default function ChatView(props: ChatViewProps) {
   const activeThread = isServerThread ? serverThread : localDraftThread;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
+  const serverThreadProjectProviders = useProjectProviders(
+    serverThread?.environmentId,
+    serverThreadProject?.workspaceRoot ?? null,
+  );
   const serverActivityRun =
     serverProjection === null
       ? null
       : deriveThreadActivityRun(
           serverProjection,
-          serverThread === null
-            ? undefined
-            : providersByEnvironment.get(serverThread.environmentId),
+          serverThread === null ? undefined : serverThreadProjectProviders.providers,
         );
   const serverRuntime =
     serverProjection === null ? null : deriveThreadStructureRuntime(serverProjection);
@@ -1535,12 +1545,11 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath: activeThread?.worktreePath ?? null,
       })
     : null;
-  const providerStatuses = resolveProvidersForCwd(
-    (providerEnvironmentId === undefined
-      ? undefined
-      : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
-    gitCwd,
+  const activeProjectProviders = useProjectProviders(
+    providerEnvironmentId,
+    activeProject?.workspaceRoot.startsWith("/trevize/") ? activeProject.workspaceRoot : gitCwd,
   );
+  const providerStatuses = activeProjectProviders.providers;
   const composerModelSelectionApplies = draftModelSelectionApplies(
     { modelSelectionExplicit: composerModelSelectionExplicit },
     threadHasStarted(activeThread),
@@ -4348,7 +4357,7 @@ export default function ChatView(props: ChatViewProps) {
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
-                                providerCatalogKnown={serverConfig !== null}
+                                providerCatalogKnown={activeProjectProviders.known}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
                                 }
@@ -4740,6 +4749,22 @@ export default function ChatView(props: ChatViewProps) {
       />
     </div>
   );
+  const accessRemovedError =
+    (TrevizeWorkspaceIsolation.isAccessRemovedErrorMessage(threadSyncError)
+      ? threadSyncError
+      : null) ??
+    activeProjectProviders.revokedError ??
+    (draftThread ? draftProjectProviders.revokedError : null);
+  if (accessRemovedError !== null) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-background p-6">
+        <div className="flex max-w-md flex-col items-center gap-3 text-center">
+          <h2 className="text-base font-medium text-foreground">{gt`Access removed`}</h2>
+          <p className="text-sm text-muted-foreground">{accessRemovedError}</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <FileMetadataThreadProvider
       threadRef={activeThreadRef}

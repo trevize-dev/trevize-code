@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useNonManagedSandboxEnvironments } from "../../trevize/managedSandboxes";
 import { resolveAccessEnvironmentId } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
@@ -10,7 +11,8 @@ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
  * runs its own server with its own access, so it is a candidate too.
  */
 export function useAccessEnvironment(requested: EnvironmentId | null) {
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments = useNonManagedSandboxEnvironments(allEnvironments);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const candidates = environments.filter(
     (environment) =>

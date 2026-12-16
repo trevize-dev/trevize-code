@@ -131,6 +131,7 @@ import {
   healthLabel,
   healthTone,
 } from "./EnvironmentsMapDetails";
+import { useNonManagedSandboxEnvironments } from "../../trevize/managedSandboxes";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
@@ -269,7 +270,8 @@ function useConnectMachines() {
 function useFleetGraph() {
   const gt = useGT();
   const m = useMessages();
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments = useNonManagedSandboxEnvironments(allEnvironments);
   const hosts = usePeerLinkHosts();
   const nowMinute = useNowMinute();
   const hostsKey = environmentIdsKey(hosts.map((host) => host.environmentId));

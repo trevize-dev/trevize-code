@@ -150,6 +150,7 @@ import {
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
+import { useNonManagedSandboxEnvironments } from "../../trevize/managedSandboxes";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
   CloudLinkRow,
@@ -279,7 +280,8 @@ function ConnectionsSettingsContent({
   const gt = useGT();
   const m = useMessages();
   const desktopBridge = window.desktopBridge;
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments = useNonManagedSandboxEnvironments(allEnvironments);
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });

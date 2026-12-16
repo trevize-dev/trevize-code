@@ -10,10 +10,11 @@ import {
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
 } from "../../hooks/useEnvironmentPin";
+import { parseWorkspaceSettingsPath } from "../../appExtension/settingsPages";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import type { EnvironmentPresentation } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -59,7 +60,7 @@ import {
 } from "./settingsScopeAxis";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 
-export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
+const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
   "/settings/chat",
@@ -70,6 +71,11 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/access",
   "/settings/about",
 ]);
+
+/** Pages that never pick a machine or project: Code's device-only pages and workspace pages. */
+export function isSettingsDeviceOnlyPath(pathname: string): boolean {
+  return SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || parseWorkspaceSettingsPath(pathname) !== null;
+}
 
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
@@ -82,8 +88,8 @@ interface SettingsScopeMenuProps {
 export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
-  const { environments } = useEnvironments();
-  if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  if (scope === null || isSettingsDeviceOnlyPath(pathname)) return null;
+  const environments = scope.availableEnvironments;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,

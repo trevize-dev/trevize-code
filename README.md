@@ -27,6 +27,9 @@ T3 Code runs the coding agents on your machine and gives them one fast interface
 
 It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
+> [!NOTE]
+> **Trevize distribution:** This repository (`trevize-dev/trevize-code`) is the public source for Trevize's fork of [T3 Code](https://github.com/pingdotgg/t3code) and builds and runs from a clean checkout without an account. Official builds and releases come from the Trevize app (built privately), with compiled release binaries published to this repository's GitHub Releases for desktop auto-updates.
+
 ## What you get
 
 - **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.

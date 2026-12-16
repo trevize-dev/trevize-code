@@ -534,6 +534,38 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: patch(current.history),
     }));
 
+  const setAuthorizationRemoved = Effect.fn("EnvironmentThreadState.setAuthorizationRemoved")(
+    function* (message: string) {
+      yield* Ref.set(awaitingCompletion, false);
+      const sequence = yield* SubscriptionRef.get(lastSequence);
+      yield* SubscriptionRef.update(state, () => {
+        snapshotGeneration += 1;
+        return {
+          data: Option.none(),
+          status: "empty" as const,
+          error: Option.some(message),
+          history: EMPTY_THREAD_HISTORY_META,
+          sequence,
+        };
+      });
+      queuedSnapshot = undefined;
+      yield* remember;
+      if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+      if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+      yield* cache.removeThread(environmentId, threadId).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not remove the unauthorized cached thread.").pipe(
+            Effect.annotateLogs({
+              environmentId,
+              threadId,
+              error: error.message,
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
@@ -1619,7 +1651,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
-          const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
+          if (isAuthorizationFailure(cause)) {
+            yield* setAuthorizationRemoved(formatThreadError(cause));
+            return;
+          }
+          const retryOverHttp = yield* failedSocketOnlyOpen;
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,

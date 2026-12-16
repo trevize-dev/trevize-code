@@ -145,6 +145,7 @@ import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProjectWorkspaceLine, ProjectWorkspaceMark } from "../../trevize/WorkspaceMark";
 import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
@@ -375,6 +376,7 @@ export function SidebarThreadTooltip({
             <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
           </div>
         ) : null}
+        <ProjectWorkspaceLine environmentId={thread.environmentId} projectId={thread.projectId} />
         {environmentLabel ? (
           <div className="flex min-w-0 items-center gap-2">
             <EnvironmentMachineIcon
@@ -1447,6 +1449,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className="size-4 shrink-0"
     />
   ) : null;
+  const workspaceMark = (
+    <ProjectWorkspaceMark environmentId={thread.environmentId} projectId={thread.projectId} />
+  );
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1572,7 +1577,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return projectFavicon;
+        return projectFavicon === null ? null : (
+          <>
+            {projectFavicon}
+            {workspaceMark}
+          </>
+        );
       case "projectName":
         return props.projectDisplayName ? (
           <span
@@ -1815,6 +1825,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
+            {inFolder ? null : workspaceMark}
             {draftIndicator}
             {title}
             {multiline ? titleLineItems : null}
@@ -2372,6 +2383,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             )}
           />
         ) : null}
+        <ProjectWorkspaceMark environmentId={thread.environmentId} projectId={thread.projectId} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
             <span

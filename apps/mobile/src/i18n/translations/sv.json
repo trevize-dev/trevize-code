@@ -8436,7 +8436,12 @@
   "7c2012f984145017": "Skapa en uppgift för att starta en ny kodkörning i ett av dina anslutna projekt.",
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
-  "1888a30e36ce91e9": "Trevize Cloud disconnected.",
+  "e070d74d089e00f6": "Den här sandlådan kör en version av Trevize Code som inte kan ta emot en flyttad tråd.",
+  "ca6754aa9e6c2031": "Sandlådan visade inte sitt projekt i tid. Försök igen.",
+  "165b9c995b25cd23": "Det valda projektet matchar inte den här trådens repository. Välj ett annat projekt.",
+  "10feed8f9ee61abc": "Du har inte behörighet att flytta den här tråden till den valda arbetsytan eller det valda projektet.",
+  "c045e0f4669e8279": "Logga in på Trevize Cloud för att fortsätta den här tråden.",
+  "4b62a49167f27af4": "Det gick inte att flytta tråden till Trevize Cloud.",
   "693b52d94887fcc3": "Mikrofonåtkomst krävs för röstinmatning. Tillåt åtkomst i webbläsarens eller systemets inställningar och försök igen.",
   "32797e6594b78e39": "Rösttranskriberingen håller fortfarande på att slutföras. Försök igen snart.",
   "e0296e22375fb2af": "Rösttranskribering är inte tillgänglig för det här språket.",
@@ -11224,8 +11229,6 @@
       }
     ]
   ],
-  "e070d74d089e00f6": "Den här sandlådan kör en version av Trevize Code som inte kan ta emot en flyttad tråd.",
-  "ca6754aa9e6c2031": "Sandlådan visade inte sitt projekt i tid. Försök igen.",
   "b8d821fa9c43fad0": "Trevize Cloud",
   "2ce144492b5ad97c": ["Trevize Cloud · ", ["workspace"]],
   "7b0dd2f183dca799": ["Trevize kan inte klona ", ["repository"], " än."],

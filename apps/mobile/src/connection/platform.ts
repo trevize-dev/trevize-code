@@ -20,7 +20,10 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
-import { readTrevizeSettings } from "../features/cloud/trevizeSettingsStore";
+import {
+  readTrevizeSettings,
+  resolveMobileTrevizeCloudServerUrl,
+} from "../features/cloud/trevizeSettingsStore";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -179,7 +182,12 @@ const layerPlatformConnectionSource = Layer.effect(
   Effect.gen(function* () {
     const context = yield* Effect.context<CredentialStore.ConnectionCredentialStore>();
     const load = readTrevizeSettings.pipe(
-      Effect.flatMap(TrevizeCloudDriver.loadTrevizeCloudRegistration),
+      Effect.flatMap((settings) =>
+        TrevizeCloudDriver.loadTrevizeCloudRegistration({
+          ...settings,
+          cloudServerUrl: resolveMobileTrevizeCloudServerUrl(settings),
+        }),
+      ),
       Effect.map(Option.toArray),
       Effect.provide(context),
     );

@@ -12,6 +12,11 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
+import {
+  filterOutManagedSandboxes,
+  filterUserManagedMachines,
+  useManagedSandboxContext,
+} from "../../trevize/managedSandboxes";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
   applyPendingScopedWrites,
@@ -66,10 +71,18 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   );
 }
 
-function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
+function useResolvedSettingsScope(
+  rawSearch: SettingsScopeSearch,
+  singleEnvironment: boolean,
+  includeManagedSandboxes: boolean,
+) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const { environments: orderedEnvironments } = useEnvironments();
+  const { environments: rawOrderedEnvironments } = useEnvironments();
+  const managedSandboxContext = useManagedSandboxContext();
+  const orderedEnvironments = includeManagedSandboxes
+    ? rawOrderedEnvironments
+    : filterOutManagedSandboxes(rawOrderedEnvironments, managedSandboxContext);
   const environmentById = new Map(
     orderedEnvironments.map((environment) => [environment.environmentId, environment]),
   );
@@ -81,22 +94,34 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     catalogOrderedEnvironments.length === orderedEnvironments.length
       ? catalogOrderedEnvironments
       : orderedEnvironments;
+  const bulkMachineEnvironments = includeManagedSandboxes
+    ? availableEnvironments
+    : filterUserManagedMachines(availableEnvironments, managedSandboxContext);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const m = useMessages();
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
         rawSearch,
         resolveSettingsScope(rawSearch, groups, availableEnvironments, m),
-        availableEnvironments,
+        bulkMachineEnvironments,
         primaryEnvironmentId,
       )
     : rawSearch;
-  const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
+  const resolvedScope = resolveSettingsScope(search, groups, availableEnvironments, m);
+  // Bulk machine settings ("all") apply only to user-managed local and remote machines,
+  // excluding both individual managed sandboxes and the virtual `trevize-cloud` connection.
+  const scope =
+    resolvedScope.kind === "all"
+      ? {
+          ...resolvedScope,
+          environmentIds: bulkMachineEnvironments.map((candidate) => candidate.environmentId),
+        }
+      : resolvedScope;
   const projectFiles = useMemberProjectFiles(scope);
   const pendingWrites = useAtomValue(pendingScopedWritesAtom);
   const selected = selectScopedSettingsEnvironments(
     scope,
-    availableEnvironments,
+    scope.kind === "all" ? bulkMachineEnvironments : availableEnvironments,
     primaryEnvironmentId,
   );
   const targets = resolveScopedSettingsTargets(
@@ -108,7 +133,15 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
-  return { scope, groups, search, ...selected, targets, target };
+  return {
+    scope,
+    groups,
+    search,
+    availableEnvironments,
+    ...selected,
+    targets,
+    target,
+  };
 }
 
 const SettingsScopeContext = createContext<
@@ -127,15 +160,18 @@ export function SettingsScopeProvider({
   children,
   singleEnvironment = false,
   deviceOnly = false,
+  includeManagedSandboxes = false,
 }: {
   singleEnvironment?: boolean;
   /** The page hides the scope picker, so its client settings save for this device. */
   deviceOnly?: boolean;
+  /** Diagnostics keeps individual managed Trevize Cloud sandboxes inspectable. */
+  includeManagedSandboxes?: boolean;
   search: SettingsScopeSearch;
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search, singleEnvironment);
+  const resolved = useResolvedSettingsScope(search, singleEnvironment, includeManagedSandboxes);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }

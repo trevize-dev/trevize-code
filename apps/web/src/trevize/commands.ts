@@ -1,6 +1,7 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   TrevizeApi,
+  TrevizeRefs,
   clearTrevizeApiKey,
   connectTrevizeEnvironment,
   fetchTrevizeRelayToken,
@@ -201,33 +202,57 @@ export const loadCloudProject = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:load-cloud-project",
   execute: Effect.fn("Trevize.loadCloudProject")(function* (projectId: string) {
     const config = yield* storedApiConfig;
-    const project = yield* TrevizeApi.getProject(config, projectId);
-    const workspaceRepositories = yield* TrevizeApi.listRepositories(config, project.workspaceId);
+    const project = yield* TrevizeApi.getProject(
+      config,
+      TrevizeRefs.TrevizeCloudProjectId.make(projectId),
+    );
+    const workspaceRepositories = yield* TrevizeApi.listRepositories(
+      config,
+      TrevizeRefs.TrevizeWorkspaceId.make(project.workspaceId),
+    );
     return { project, workspaceRepositories };
   }),
 });
 
-/** Replaces a Trevize Cloud project's repositories (Trevize ids or `owner/repo` names). */
+/**
+ * Replaces a Trevize Cloud project's repositories (Trevize ids or `owner/repo` names).
+ * Target workspace is derived from the named project (never from global/UI state) and
+ * verified when an expected workspaceId is supplied.
+ */
 export const updateCloudProjectRepositories = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:update-cloud-project-repositories",
   concurrency: {
     mode: "serial",
     key: (input: {
       readonly projectId: string;
+      readonly workspaceId?: string;
       readonly repositories: ReadonlyArray<TrevizeApi.TrevizeProjectRepository>;
     }) => input.projectId,
   },
-  execute: (input) =>
-    storedApiConfig.pipe(
-      Effect.flatMap((config) =>
-        TrevizeApi.updateProject(config, input.projectId, {
-          repositories: input.repositories.map((repository) => ({
-            repositoryId: repository.repositoryId,
-            folder: repository.folder ?? null,
-          })),
-        }),
-      ),
-    ),
+  execute: Effect.fn("Trevize.updateCloudProjectRepositories")(function* (input) {
+    const config = yield* storedApiConfig;
+    const cloudProjectId = TrevizeRefs.TrevizeCloudProjectId.make(input.projectId);
+    const expectedWorkspaceId =
+      input.workspaceId !== undefined
+        ? TrevizeRefs.TrevizeWorkspaceId.make(input.workspaceId)
+        : null;
+    if (expectedWorkspaceId !== null) {
+      const current = yield* TrevizeApi.getProject(config, cloudProjectId);
+      if (current.workspaceId !== expectedWorkspaceId) {
+        return yield* new TrevizeApi.TrevizeApiError({
+          reason: "request",
+          status: 409,
+          message: `Project ${cloudProjectId} does not belong to workspace ${expectedWorkspaceId}.`,
+        });
+      }
+    }
+    return yield* TrevizeApi.updateProject(config, cloudProjectId, {
+      repositories: input.repositories.map((repository) => ({
+        repositoryId: repository.repositoryId,
+        folder: repository.folder ?? null,
+      })),
+    });
+  }),
 });
 
 export const listWorkspaces = createRuntimeCommand(connectionAtomRuntime, {

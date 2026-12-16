@@ -1588,7 +1588,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/connections",
     searchTerms: [
       msg(
-        "trevize cloud sandbox connect environment api key workspace automatic sync sleeping wake",
+        "trevize cloud sandbox connect environment api key workspace automatic sync sleeping wake sign in log in login account",
       ),
     ],
   },

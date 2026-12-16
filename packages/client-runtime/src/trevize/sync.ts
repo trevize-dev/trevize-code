@@ -57,6 +57,7 @@ import {
   type TrevizeWorkspace,
   type TrevizeWorkspaceMember,
 } from "./api.ts";
+import { CloudRpcAdapterOverride } from "./cloudRouting.ts";
 import {
   connectTrevizeEnvironment,
   findSavedTrevizeEnvironment,
@@ -81,6 +82,13 @@ export const TrevizeClientSettings = Schema.Struct({
   cloudServerUrl: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /**
+   * Runtime rollback override forcing named `trevize-cloud` RPC method groups
+   * (or `"all"`) to the client adapter instead of the native cloud server.
+   */
+  cloudAdapterOverrides: Schema.Array(CloudRpcAdapterOverride).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
   managedOrigins: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -97,6 +105,7 @@ export function defaultTrevizeClientSettings(
     autoConnect: true,
     cloudAdapter: false,
     cloudServerUrl,
+    cloudAdapterOverrides: [] as ReadonlyArray<CloudRpcAdapterOverride>,
     managedOrigins: [],
   };
 }
@@ -497,6 +506,10 @@ export class TrevizeCloudSync extends Context.Service<
       readonly repository: string;
       /** Names the environment, like a session's first prompt. */
       readonly title: string;
+      /** Explicit destination workspace chosen by the user for cloud continuation. */
+      readonly workspaceId?: string;
+      /** Explicit destination project chosen by the user for cloud continuation. */
+      readonly projectId?: string;
       readonly onPhase?: (phase: Exclude<CloudLaunchPhase, "starting-agent">) => void;
     }) => Effect.Effect<CloudHandoffTarget, TrevizeApiError | TrevizeRepositoryNotConnectedError>;
     /**
@@ -1208,18 +1221,23 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     input: {
       readonly repository: string;
       readonly title: string;
+      readonly workspaceId?: string;
+      readonly projectId?: string;
       readonly onPhase?: ((phase: Exclude<CloudLaunchPhase, "starting-agent">) => void) | undefined;
     },
   ) {
     const { config, settings } = yield* requireConfig(action);
     input.onPhase?.("creating");
-    const workspaceId = yield* workspaceForRepositories(config, settings.workspaceId, [
-      input.repository,
-    ]);
+    const workspaceId =
+      input.workspaceId !== undefined && input.workspaceId.trim().length > 0
+        ? input.workspaceId.trim()
+        : yield* workspaceForRepositories(config, settings.workspaceId, [input.repository]);
+    const projectId = input.projectId?.trim();
     const environment = yield* createTrevizeEnvironment(config, {
       workspaceId,
       repositoryIds: [input.repository],
       title: input.title,
+      ...(projectId ? { projectId } : {}),
     }).pipe(Effect.provideContext(context));
     input.onPhase?.("starting");
     const environmentId = yield* connect(config, environment);

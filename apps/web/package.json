@@ -3,6 +3,9 @@
   "version": "0.1.14",
   "private": true,
   "type": "module",
+  "imports": {
+    "#app-extension": "./src/appExtension/defaultExtension.ts"
+  },
   "scripts": {
     "build:ghostty-wasm": "bash scripts/build-libghostty-wasm.sh",
     "dev": "vp dev",

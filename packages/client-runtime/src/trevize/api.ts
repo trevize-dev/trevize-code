@@ -27,6 +27,7 @@ export const TrevizeWorkspace = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   slug: Schema.String,
+  logo: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TrevizeWorkspace = typeof TrevizeWorkspace.Type;
 
@@ -73,6 +74,10 @@ export const TrevizeEnvironment = Schema.Struct({
   updatedAt: Schema.String,
   lastActivityAt: Schema.optional(Schema.NullOr(Schema.String)),
   error: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The project this environment belongs to; absent on older servers. */
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The cloud environment version backing this environment; absent on older servers. */
+  cloudEnvironmentVersionId: Schema.optional(Schema.NullOr(Schema.String)),
   /** The space this environment runs for; absent on servers without spaces. */
   spaceId: Schema.optional(Schema.NullOr(Schema.String)),
   /**
@@ -111,7 +116,6 @@ export const TrevizeThreadUserState = Schema.Struct({
   lastVisitedAt: Schema.NullOr(Schema.String),
 });
 export type TrevizeThreadUserState = typeof TrevizeThreadUserState.Type;
-export type TrevizeThreadUserStatePatch = Partial<TrevizeThreadUserState>;
 
 export const TrevizeThread = Schema.Struct({
   id: Schema.String,
@@ -358,10 +362,15 @@ const ErrorBodyData = Schema.Struct({
   phase: Schema.optional(Schema.NullOr(Schema.String)),
   recovering: Schema.optional(Schema.Boolean),
 });
-/** Both the public-API auth middleware (`{ error: { message } }`) and oRPC (`{ message }`) shapes. */
-const ErrorBody = Schema.Struct({
+const ErrorBodyDetail = Schema.Struct({
+  code: Schema.optional(Schema.String),
   message: Schema.optional(Schema.String),
-  error: Schema.optional(Schema.Struct({ message: Schema.String })),
+});
+/** Both the public-API auth middleware (`{ error: { code, message } }`) and oRPC (`{ code, message }`) shapes. */
+const ErrorBody = Schema.Struct({
+  code: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.Union([Schema.String, ErrorBodyDetail])),
   data: Schema.optional(ErrorBodyData),
   retryAfterSeconds: Schema.optional(Schema.Number),
 });
@@ -369,6 +378,7 @@ const ErrorBody = Schema.Struct({
 export class TrevizeApiError extends Schema.TaggedError<TrevizeApiError>()("TrevizeApiError", {
   reason: Schema.Literals(["unauthorized", "network", "request", "decode", "timeout", "failed"]),
   message: Schema.String,
+  code: Schema.optional(Schema.String),
   status: Schema.optional(Schema.Number),
   retryAfterSeconds: Schema.optional(Schema.Number),
   phase: Schema.optional(Schema.NullOr(Schema.String)),
@@ -406,24 +416,31 @@ const decodeErrorBody = Schema.decodeUnknownEffect(ErrorBody);
 const failureFromResponse = (response: HttpClientResponse.HttpClientResponse) =>
   response.json.pipe(
     Effect.flatMap(decodeErrorBody),
-    Effect.map((body) => ({
-      detail: body.error?.message ?? body.message ?? null,
-      retryAfterSeconds: body.data?.retryAfterSeconds ?? body.retryAfterSeconds,
-      phase: body.data?.phase,
-      recovering: body.data?.recovering,
-    })),
+    Effect.map((body) => {
+      const errorObject = typeof body.error === "object" && body.error !== null ? body.error : null;
+      const errorString = typeof body.error === "string" ? body.error : null;
+      return {
+        code: errorObject?.code ?? body.code ?? errorString ?? undefined,
+        detail: errorObject?.message ?? body.message ?? errorString ?? null,
+        retryAfterSeconds: body.data?.retryAfterSeconds ?? body.retryAfterSeconds,
+        phase: body.data?.phase,
+        recovering: body.data?.recovering,
+      };
+    }),
     Effect.orElseSucceed(() => ({
+      code: undefined,
       detail: null,
       retryAfterSeconds: undefined,
       phase: undefined,
       recovering: undefined,
     })),
-    Effect.flatMap(({ detail, retryAfterSeconds, phase, recovering }) =>
+    Effect.flatMap(({ code, detail, retryAfterSeconds, phase, recovering }) =>
       Effect.fail(
         new TrevizeApiError({
           reason: response.status === 401 || response.status === 403 ? "unauthorized" : "request",
           status: response.status,
           message: detail ?? `Trevize answered with HTTP ${response.status}.`,
+          ...(code !== undefined ? { code } : {}),
           ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
           ...(phase !== undefined ? { phase } : {}),
           ...(recovering !== undefined ? { recovering } : {}),
@@ -543,9 +560,11 @@ export const createEnvironment = Effect.fn("clientRuntime.trevize.createEnvironm
     readonly workspaceId: string;
     readonly repositoryIds: ReadonlyArray<string>;
     readonly title?: string;
+    readonly projectId?: string;
   },
 ) {
   const title = input.title?.trim();
+  const projectId = input.projectId?.trim();
   return yield* execute(
     config,
     HttpClientRequest.post(apiUrl(config, "/environments")).pipe(
@@ -553,6 +572,7 @@ export const createEnvironment = Effect.fn("clientRuntime.trevize.createEnvironm
         workspaceId: input.workspaceId,
         repositoryIds: input.repositoryIds,
         ...(title ? { title } : {}),
+        ...(projectId ? { projectId } : {}),
       }),
     ),
     TrevizeEnvironment,
@@ -632,7 +652,7 @@ const MAX_START_POLL_MS = 2_000;
 /** Used when `wake` answers a non-final status without `retryAfterSeconds`. */
 const DEFAULT_WAKE_POLL_MS = 1_000;
 
-export function clampStartPollDelayMs(
+function clampStartPollDelayMs(
   retryAfterSeconds: number | undefined,
   defaultMs = DEFAULT_WAKE_POLL_MS,
 ): number {
@@ -1265,71 +1285,6 @@ export const stopThread = Effect.fn("clientRuntime.trevize.stopThread")(function
     apiUrl(config, `/threads/${encodeURIComponent(threadId)}/stop`),
   );
   return yield* execute(config, request, TrevizeStopThreadResult);
-});
-
-const TrevizeThreadArchiveResult = Schema.Struct({
-  threadId: Schema.String,
-  archived: Schema.Boolean,
-  changed: Schema.Boolean,
-});
-
-/**
- * Archives or restores a thread once. Answers 409 with `retryAfterSeconds`
- * while its sandbox wakes; callers retry.
- */
-export const setThreadArchivedOnce = Effect.fn("clientRuntime.trevize.setThreadArchivedOnce")(
-  function* (config: TrevizeApiConfig, threadId: string, archived: boolean) {
-    const request = HttpClientRequest.post(
-      apiUrl(
-        config,
-        `/threads/${encodeURIComponent(threadId)}/${archived ? "archive" : "unarchive"}`,
-      ),
-    );
-    return yield* execute(config, request, TrevizeThreadArchiveResult);
-  },
-);
-
-/** Sets the calling user's pin, settle, snooze or read state for a thread. */
-export const updateThreadUserState = Effect.fn("clientRuntime.trevize.updateThreadUserState")(
-  function* (config: TrevizeApiConfig, threadId: string, patch: TrevizeThreadUserStatePatch) {
-    const request = HttpClientRequest.patch(
-      apiUrl(config, `/threads/${encodeURIComponent(threadId)}/user-state`),
-    ).pipe(HttpClientRequest.bodyJsonUnsafe(patch));
-    return yield* execute(config, request, TrevizeThreadUserState);
-  },
-);
-
-const TrevizeThreadRenameResult = Schema.Struct({
-  threadId: Schema.String,
-  title: Schema.String,
-});
-
-/** Renames a thread once; 409 with `retryAfterSeconds` while its sandbox wakes. */
-export const renameThreadOnce = Effect.fn("clientRuntime.trevize.renameThreadOnce")(function* (
-  config: TrevizeApiConfig,
-  threadId: string,
-  title: string,
-) {
-  const request = HttpClientRequest.patch(
-    apiUrl(config, `/threads/${encodeURIComponent(threadId)}`),
-  ).pipe(HttpClientRequest.bodyJsonUnsafe({ title }));
-  return yield* execute(config, request, TrevizeThreadRenameResult);
-});
-
-const TrevizeThreadDeleteResult = Schema.Struct({
-  threadId: Schema.String,
-  deleted: Schema.Boolean,
-});
-
-/** Deletes a thread and its history once; 409 with `retryAfterSeconds` while its sandbox wakes. */
-export const deleteThreadOnce = Effect.fn("clientRuntime.trevize.deleteThreadOnce")(function* (
-  config: TrevizeApiConfig,
-  threadId: string,
-) {
-  const request = HttpClientRequest.delete(
-    apiUrl(config, `/threads/${encodeURIComponent(threadId)}`),
-  );
-  return yield* execute(config, request, TrevizeThreadDeleteResult);
 });
 
 /** Lists cloud providers configured for a workspace; falls back to `[]` when the server returns 404. */

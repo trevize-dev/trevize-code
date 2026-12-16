@@ -178,13 +178,14 @@ describe("Trevize API client", () => {
     }),
   );
 
-  it.effect("posts the create body and omits an empty title", () =>
+  it.effect("posts the create body and omits an empty title or projectId", () =>
     Effect.gen(function* () {
       const calls: Array<Call> = [];
-      yield* TrevizeApi.createEnvironment(config, {
+      const created = yield* TrevizeApi.createEnvironment(config, {
         workspaceId: "ws_1",
         repositoryIds: ["acme/web"],
         title: "  ",
+        projectId: "   ",
       }).pipe(
         Effect.provide(
           layerTrevizeHttp(calls, [() => Response.json({ ...environmentJson, title: null })]),
@@ -196,7 +197,117 @@ describe("Trevize API client", () => {
         workspaceId: "ws_1",
         repositoryIds: ["acme/web"],
       });
+      // Backward compatible with older servers that omit projectId and cloudEnvironmentVersionId.
+      expect(created.projectId).toBeUndefined();
+      expect(created.cloudEnvironmentVersionId).toBeUndefined();
     }),
+  );
+
+  it.effect(
+    "sends trimmed projectId on createEnvironment and decodes projectId and cloudEnvironmentVersionId",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<Call> = [];
+        const created = yield* TrevizeApi.createEnvironment(config, {
+          workspaceId: "ws_1",
+          repositoryIds: ["acme/web"],
+          title: "  Fix checkout  ",
+          projectId: "  proj_checkout  ",
+        }).pipe(
+          Effect.provide(
+            layerTrevizeHttp(calls, [
+              () =>
+                Response.json({
+                  ...environmentJson,
+                  title: "Fix checkout",
+                  projectId: "proj_checkout",
+                  cloudEnvironmentVersionId: "cev_42",
+                }),
+            ]),
+          ),
+        );
+
+        expect(JSON.parse(calls[0]?.body ?? "null")).toEqual({
+          workspaceId: "ws_1",
+          repositoryIds: ["acme/web"],
+          title: "Fix checkout",
+          projectId: "proj_checkout",
+        });
+        expect(created.projectId).toBe("proj_checkout");
+        expect(created.cloudEnvironmentVersionId).toBe("cev_42");
+      }),
+  );
+
+  it.effect(
+    "preserves error code and status for 400 project_repository_mismatch and 403 rejections",
+    () =>
+      Effect.gen(function* () {
+        const mismatch = yield* TrevizeApi.createEnvironment(config, {
+          workspaceId: "ws_1",
+          repositoryIds: ["acme/other"],
+          projectId: "proj_checkout",
+        }).pipe(
+          Effect.flip,
+          Effect.provide(
+            layerTrevizeHttp(
+              [],
+              [
+                () =>
+                  Response.json(
+                    {
+                      error: {
+                        code: "project_repository_mismatch",
+                        message: "Repository acme/other does not belong to project proj_checkout.",
+                      },
+                    },
+                    { status: 400 },
+                  ),
+              ],
+            ),
+          ),
+        );
+
+        expect(mismatch).toMatchObject({
+          _tag: "TrevizeApiError",
+          reason: "request",
+          status: 400,
+          code: "project_repository_mismatch",
+          message: "Repository acme/other does not belong to project proj_checkout.",
+        });
+
+        const forbidden = yield* TrevizeApi.createEnvironment(config, {
+          workspaceId: "ws_1",
+          repositoryIds: ["acme/web"],
+          projectId: "proj_private",
+        }).pipe(
+          Effect.flip,
+          Effect.provide(
+            layerTrevizeHttp(
+              [],
+              [
+                () =>
+                  Response.json(
+                    {
+                      error: {
+                        code: "forbidden",
+                        message: "You are not a member of this project.",
+                      },
+                    },
+                    { status: 403 },
+                  ),
+              ],
+            ),
+          ),
+        );
+
+        expect(forbidden).toMatchObject({
+          _tag: "TrevizeApiError",
+          reason: "unauthorized",
+          status: 403,
+          code: "forbidden",
+          message: "You are not a member of this project.",
+        });
+      }),
   );
 
   it.effect("maps an auth rejection to an unauthorized error with the server message", () =>

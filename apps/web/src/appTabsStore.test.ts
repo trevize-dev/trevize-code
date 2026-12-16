@@ -134,4 +134,20 @@ describe("appTabsStore", () => {
     expect(store.selectTabByNumber(9)?.id).toBe(third.id);
     expect(store.selectTabByNumber(5)).toBeNull();
   });
+
+  it("ignores /workspace extension routes, which only redirect", () => {
+    resetStore();
+    const store = useAppTabsStore.getState();
+    store.syncLocation("/local/thread-1");
+    store.syncLocation("/workspace");
+    store.syncLocation("/workspace/acme");
+    store.syncLocation("/workspace/acme/spaces/checkout");
+
+    expect(parseAppTabTarget("/workspace/acme")).toEqual({
+      kind: "other",
+      pathname: "/workspace/acme",
+    });
+    expect(useAppTabsStore.getState().tabs).toHaveLength(1);
+    expect(useAppTabsStore.getState().tabs[0]?.url).toBe("/local/thread-1");
+  });
 });

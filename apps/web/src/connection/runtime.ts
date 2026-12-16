@@ -1,9 +1,20 @@
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
+import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
-import { ThreadHistoryController } from "@t3tools/client-runtime/state/threads";
-import { TrevizeCloudDriver, TrevizeSync } from "@t3tools/client-runtime/trevize";
+import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import {
+  BoundedThreadSnapshotLoader,
+  ThreadHistoryController,
+} from "@t3tools/client-runtime/state/threads";
+import {
+  TrevizeCloudDriver,
+  type TrevizeCloudSession,
+  TrevizeSync,
+} from "@t3tools/client-runtime/trevize";
+import type { ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
@@ -12,9 +23,9 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import {
-  defaultTrevizeCloudServerUrl,
   layerTrevizeSettingsStore,
   readStoredTrevizeSettings,
+  resolveStoredTrevizeCloudServerUrl,
 } from "../trevize/settingsStore";
 import * as ConnectionPlatform from "./platform";
 
@@ -38,17 +49,23 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
-const getTrevizeCloudServerUrl = (): string | null =>
-  readStoredTrevizeSettings().cloudServerUrl ?? defaultTrevizeCloudServerUrl();
+export const cloudProjectWorkspacesRef: SubscriptionRef.SubscriptionRef<
+  ReadonlyMap<ProjectId, TrevizeCloudSession.TrevizeCloudProjectWorkspaceInfo>
+> = Effect.runSync(
+  SubscriptionRef.make<
+    ReadonlyMap<ProjectId, TrevizeCloudSession.TrevizeCloudProjectWorkspaceInfo>
+  >(new Map()),
+);
+
+const getTrevizeCloudServerUrl = (): string => resolveStoredTrevizeCloudServerUrl();
+
+const getTrevizeCloudAdapterOverrides = () => readStoredTrevizeSettings().cloudAdapterOverrides;
 
 const layerSnapshotLoader = Layer.mergeAll(
-  // Trevize: bypass HTTP snapshots for the virtual `trevize-cloud` environment so state uses its session streams.
-  TrevizeCloudDriver.layerBoundedThreadSnapshotLoaderWithTrevizeCloud,
-  TrevizeCloudDriver.layerShellSnapshotLoaderWithTrevizeCloud,
+  BoundedThreadSnapshotLoader.layer,
+  ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
-  TrevizeCloudDriver.layerPullRequestDiffLoaderWithTrevizeCloud({
-    getCloudServerUrl: getTrevizeCloudServerUrl,
-  }),
+  PullRequestDiffLoader.layer,
 );
 
 type ConnectionLayerSource =
@@ -68,6 +85,8 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       decorateDriver: (base) =>
         TrevizeCloudDriver.decorateConnectionDriverForTrevizeCloud(base, {
           getCloudServerUrl: getTrevizeCloudServerUrl,
+          getAdapterOverrides: getTrevizeCloudAdapterOverrides,
+          projectWorkspacesRef: cloudProjectWorkspacesRef,
         }),
     }),
   ),
@@ -86,20 +105,40 @@ const layerConnection = Layer.mergeAll(
   TrevizeSync.layer.pipe(Layer.provide(layerTrevizeSettingsStore)),
 ).pipe(Layer.provideMerge(layerProvidedClientConnection));
 
+export type ConnectionRuntimeServices = Layer.Success<ConnectionLayerSource>;
+export type ConnectionRuntimeError = Layer.Error<ConnectionLayerSource>;
+export type ConnectionAtomRuntime = Atom.AtomRuntime<
+  ConnectionRuntimeServices,
+  ConnectionRuntimeError
+>;
+
+let extensionServicesLayer: Layer.Layer<never, never, ConnectionRuntimeServices> | null = null;
+
+/** Registers optional extension client services before the connection runtime initializes. */
+export function registerAppExtensionServicesLayer(
+  layer: Layer.Layer<never, never, ConnectionRuntimeServices> | undefined,
+): void {
+  extensionServicesLayer = layer ?? null;
+}
+
 /**
  * A guest has no session here. Building the connection would open the page origin's environment
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
 const layerForPage = Layer.unwrap(
-  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
-  ),
+  Effect.suspend(() => {
+    if (isGuestPage()) {
+      return Effect.die(new Error("The guest page has no environment connection."));
+    }
+    const resolved: Layer.Layer<
+      Layer.Success<ConnectionLayerSource>,
+      Layer.Error<ConnectionLayerSource>
+    > = extensionServicesLayer
+      ? extensionServicesLayer.pipe(Layer.provideMerge(layerConnection))
+      : layerConnection;
+    return Effect.succeed(resolved);
+  }),
 );
 
-export const connectionAtomRuntime: Atom.AtomRuntime<
-  Layer.Success<ConnectionLayerSource>,
-  Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerForPage);
+export const connectionAtomRuntime: ConnectionAtomRuntime = Atom.runtime(layerForPage);

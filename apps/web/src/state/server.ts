@@ -14,7 +14,10 @@ import {
   presentConnectionState,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
-import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
+import {
+  createServerEnvironmentAtoms,
+  type ProjectProvidersState,
+} from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
@@ -209,6 +212,53 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
     ),
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+const EMPTY_PROJECT_PROVIDERS_STATE: ProjectProvidersState = {
+  providers: EMPTY_SERVER_PROVIDERS,
+  known: false,
+  revokedError: null,
+};
+
+const EMPTY_PROJECT_PROVIDERS_ATOM: Atom.Atom<ProjectProvidersState> = Atom.make(
+  EMPTY_PROJECT_PROVIDERS_STATE,
+).pipe(Atom.withLabel("web-project-providers:empty"));
+
+export const projectProvidersIgnoringCheckedAtAtom = Atom.family(
+  (target: { readonly environmentId: EnvironmentId; readonly cwd: string | null }) =>
+    Atom.make((get): ProjectProvidersState => {
+      const state = get(serverEnvironment.projectProvidersAtom(target));
+      const previous = Option.getOrNull(get.self<ProjectProvidersState>());
+      const providers = reuseProvidersIgnoringCheckedAt(
+        previous?.providers ?? null,
+        state.providers,
+      );
+      if (
+        previous !== null &&
+        previous.known === state.known &&
+        previous.revokedError === state.revokedError &&
+        previous.providers === providers
+      ) {
+        return previous;
+      }
+      return {
+        providers,
+        known: state.known,
+        revokedError: state.revokedError,
+      };
+    }).pipe(
+      Atom.withLabel(
+        `web-project-providers-ignoring-checked-at:${target.environmentId}:${target.cwd ?? ""}`,
+      ),
+    ),
+);
+
+export function projectProvidersStateAtom(
+  environmentId: EnvironmentId | null | undefined,
+  cwd: string | null | undefined,
+): Atom.Atom<ProjectProvidersState> {
+  if (!environmentId) return EMPTY_PROJECT_PROVIDERS_ATOM;
+  return projectProvidersIgnoringCheckedAtAtom({ environmentId, cwd: cwd ?? null });
+}
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,

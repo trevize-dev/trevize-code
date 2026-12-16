@@ -8556,7 +8556,12 @@
   "7c2012f984145017": "Créez une tâche pour démarrer un nouvel environnement de code dans l’un de vos projets connectés.",
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
-  "1888a30e36ce91e9": "Trevize Cloud disconnected.",
+  "e070d74d089e00f6": "Ce sandbox utilise une version de Trevize Code qui ne peut pas recevoir un fil déplacé.",
+  "ca6754aa9e6c2031": "Le sandbox n’a pas affiché son projet à temps. Réessayez.",
+  "165b9c995b25cd23": "Le projet sélectionné ne correspond pas au dépôt de ce fil. Choisissez un autre projet.",
+  "10feed8f9ee61abc": "Vous n’avez pas l’autorisation de déplacer ce fil vers l’espace de travail ou le projet sélectionné.",
+  "c045e0f4669e8279": "Connectez-vous à Trevize Cloud pour continuer ce fil.",
+  "4b62a49167f27af4": "Impossible de déplacer le fil vers Trevize Cloud.",
   "693b52d94887fcc3": "L’accès au micro est nécessaire pour la saisie vocale. Autorisez-le dans les paramètres de votre navigateur ou de votre système, puis réessayez.",
   "32797e6594b78e39": "La transcription vocale n’est pas encore terminée. Réessayez dans un instant.",
   "e0296e22375fb2af": "La transcription vocale n’est pas disponible pour cette langue.",
@@ -11368,8 +11373,6 @@
       }
     ]
   ],
-  "e070d74d089e00f6": "Ce sandbox utilise une version de Trevize Code qui ne peut pas recevoir un fil déplacé.",
-  "ca6754aa9e6c2031": "Le sandbox n’a pas affiché son projet à temps. Réessayez.",
   "b8d821fa9c43fad0": "Trevize Cloud",
   "2ce144492b5ad97c": ["Trevize Cloud · ", ["workspace"]],
   "7b0dd2f183dca799": ["Trevize ne peut pas encore cloner ", ["repository"], "."],

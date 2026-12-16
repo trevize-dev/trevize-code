@@ -18,6 +18,7 @@ import {
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
   type ServerLifecycleStreamReadyEvent,
+  type ServerProvider,
   type ServerProviderWorkspaceSnapshot,
   ServerSelfUpdateError,
   type ServerSelfUpdateOutcome,
@@ -62,7 +63,9 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  runAtomCommand,
 } from "./runtime.ts";
+import { resolveProvidersForCwd } from "../providerSkills.ts";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -74,6 +77,7 @@ import { sameData } from "./sameData.ts";
 import { workflowRunRefreshKey } from "../workflows.ts";
 import {
   currentSession,
+  isAuthorizationFailure,
   isRpcClientError,
   request,
   requestGuarded,
@@ -1155,6 +1159,100 @@ interface FetchedWorkspaceSnapshot {
 }
 
 const MAX_FETCHED_WORKSPACE_SNAPSHOTS = 32;
+const MAX_FETCHED_PROJECT_PROVIDERS = 64;
+const EMPTY_PROJECT_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+
+export interface FetchedProjectProvidersEntry {
+  readonly status: "ready" | "revoked";
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly errorMessage?: string;
+}
+
+export interface ProjectProvidersState {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly known: boolean;
+  readonly revokedError: string | null;
+}
+
+const UNKNOWN_PROJECT_PROVIDERS_STATE: ProjectProvidersState = {
+  providers: EMPTY_PROJECT_PROVIDERS,
+  known: false,
+  revokedError: null,
+};
+
+/**
+ * Environments that advertise `providerWorkspaceSnapshotsOnDemand: true` and return an empty
+ * top-level `providers` list (for example Trevize Cloud) resolve providers per project via
+ * `server.refreshProviders({ cwd })` instead of merging across workspaces.
+ */
+export function usesProjectScopedProvidersOnDemand(config: ServerConfig | null): boolean {
+  return (
+    config !== null &&
+    config.providers.length === 0 &&
+    config.environment.capabilities.providerWorkspaceSnapshotsOnDemand === true
+  );
+}
+
+export function recordFetchedProjectProviders(
+  current: ReadonlyMap<string, FetchedProjectProvidersEntry>,
+  cwd: string,
+  next: FetchedProjectProvidersEntry,
+): ReadonlyMap<string, FetchedProjectProvidersEntry> {
+  const existing = current.get(cwd);
+  if (
+    existing !== undefined &&
+    existing.status === next.status &&
+    existing.errorMessage === next.errorMessage &&
+    sameData(existing.providers, next.providers)
+  ) {
+    return current;
+  }
+  const updated = new Map(current);
+  updated.delete(cwd);
+  updated.set(cwd, next);
+  while (updated.size > MAX_FETCHED_PROJECT_PROVIDERS) {
+    const oldest = updated.keys().next().value;
+    if (oldest === undefined) break;
+    updated.delete(oldest);
+  }
+  return updated;
+}
+
+export function resolveEffectiveProvidersForCwd(
+  config: ServerConfig | null,
+  fetchedProjectProviders: ReadonlyMap<string, FetchedProjectProvidersEntry>,
+  cwd: string | null | undefined,
+): ProjectProvidersState {
+  if (config === null) {
+    return UNKNOWN_PROJECT_PROVIDERS_STATE;
+  }
+  if (!usesProjectScopedProvidersOnDemand(config)) {
+    return {
+      providers: resolveProvidersForCwd(config.providers, cwd),
+      known: true,
+      revokedError: null,
+    };
+  }
+  if (cwd === null || cwd === undefined || cwd === "") {
+    return UNKNOWN_PROJECT_PROVIDERS_STATE;
+  }
+  const entry = fetchedProjectProviders.get(cwd);
+  if (entry === undefined) {
+    return UNKNOWN_PROJECT_PROVIDERS_STATE;
+  }
+  if (entry.status === "revoked") {
+    return {
+      providers: EMPTY_PROJECT_PROVIDERS,
+      known: true,
+      revokedError: entry.errorMessage ?? "Access removed",
+    };
+  }
+  return {
+    providers: resolveProvidersForCwd(entry.providers, cwd),
+    known: true,
+    revokedError: null,
+  };
+}
 
 /**
  * Servers with `providerWorkspaceSnapshotsOnDemand` leave per-cwd snapshots out of the config,
@@ -1289,6 +1387,26 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:fetched-machine-catalogs:${environmentId}`),
     ),
   );
+  const fetchedProjectProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyMap<string, FetchedProjectProvidersEntry>>(new Map()).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:server:fetched-project-providers:${environmentId}`),
+    ),
+  );
+  const evictProjectProviders = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    cwd?: string,
+  ) => {
+    registry.update(fetchedProjectProvidersAtom(environmentId), (current) => {
+      if (current.size === 0) return current;
+      if (cwd === undefined) return new Map();
+      if (!current.has(cwd)) return current;
+      const next = new Map(current);
+      next.delete(cwd);
+      return next;
+    });
+  };
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom((get) =>
@@ -1313,6 +1431,21 @@ export function createServerEnvironmentAtoms<R, E>(
           },
           // Scoped to the stream, which restarts with every new session.
           AtomRegistry.toStream(get.registry, fetchedMachineCatalogsAtom(environmentId)),
+        ).pipe(
+          Stream.tap((projection) =>
+            Effect.sync(() => {
+              if (
+                projection.source === "live" &&
+                usesProjectScopedProvidersOnDemand(projection.config) &&
+                (projection.latestEvent.type === "snapshot" ||
+                  projection.latestEvent.type === "compactSnapshot" ||
+                  (projection.latestEvent.type === "providerStatuses" &&
+                    projection.latestEvent.payload.providers.length === 0))
+              ) {
+                evictProjectProviders(get.registry, environmentId);
+              }
+            }),
+          ),
         ),
       )
       .pipe(
@@ -1928,6 +2061,132 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
   }) => legacyThreadMigrationFamily(target.environmentId);
+  const refreshProviders = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:refresh-providers",
+    tag: WS_METHODS.serverRefreshProviders,
+    // A rescan during the request must leave the stored basis behind the new stamp.
+    onStart: ({ environmentId, input }, registry) =>
+      registry
+        .get(configValueAtom(environmentId))
+        ?.providers.find((provider) => provider.instanceId === input.instanceId),
+    execute: (input, registry, environmentId) => {
+      const { instanceId, cwd } = input;
+      const provider =
+        instanceId === undefined || cwd === undefined
+          ? undefined
+          : registry
+              .get(configValueAtom(environmentId))
+              ?.providers.find((candidate) => candidate.instanceId === instanceId);
+      return requestGuarded(WS_METHODS.serverRefreshProviders, {
+        ...input,
+        workspaceSnapshotsOnDemand: true,
+        ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+        ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
+        ...(options.omitRefreshedProviders === true && cwd === undefined
+          ? { omitProviders: true }
+          : {}),
+        // The held lists are stale or missing, so the cwd snapshot brings the current ones.
+        ...(provider?.catalogDigest !== undefined &&
+        provider.loadedCatalogDigest !== provider.catalogDigest
+          ? { machineCatalog: true }
+          : {}),
+      });
+    },
+    onSuccess: ({ environmentId, input }, registry, result, startedProvider) =>
+      Effect.sync(() => {
+        const { instanceId, cwd } = input;
+        if (cwd === undefined) return;
+        if (instanceId === undefined) {
+          registry.update(fetchedProjectProvidersAtom(environmentId), (current) =>
+            recordFetchedProjectProviders(current, cwd, {
+              status: "ready",
+              providers: result.providers,
+            }),
+          );
+          return;
+        }
+        const refreshed = result.providers.find((provider) => provider.instanceId === instanceId);
+        if (refreshed?.catalogDigest !== undefined) {
+          const catalog = {
+            instanceId,
+            digest: refreshed.catalogDigest,
+            slashCommands: refreshed.slashCommands,
+            skills: refreshed.skills,
+          };
+          registry.update(fetchedMachineCatalogsAtom(environmentId), (current) => [
+            ...current.filter((entry) => entry.instanceId !== instanceId),
+            catalog,
+          ]);
+        }
+        registry.update(fetchedWorkspaceSnapshotsAtom(environmentId), (current) =>
+          recordFetchedWorkspaceSnapshot(
+            current,
+            { instanceId, cwd, fresh: input.fresh === true },
+            result.providers,
+            startedProvider,
+          ),
+        );
+      }),
+    onSettled: ({ environmentId, input }, registry, exit) =>
+      Effect.sync(() => {
+        const { instanceId, cwd } = input;
+        if (instanceId !== undefined || cwd === undefined) return;
+        if (Exit.isFailure(exit) && isAuthorizationFailure(exit.cause)) {
+          const message = thrownErrorMessage(Cause.squash(exit.cause)) ?? "Access removed";
+          registry.update(fetchedProjectProvidersAtom(environmentId), (current) =>
+            recordFetchedProjectProviders(current, cwd, {
+              status: "revoked",
+              providers: EMPTY_PROJECT_PROVIDERS,
+              errorMessage: message,
+            }),
+          );
+        }
+      }),
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId, input }) =>
+        JSON.stringify([
+          environmentId,
+          input.instanceId ?? null,
+          input.cwd ?? null,
+          input.fresh ?? false,
+          input.refreshModels ?? false,
+          input.modelCatalogOnly ?? false,
+          input.limitsOnly ?? false,
+        ]),
+    },
+  });
+  const projectProvidersAtom = Atom.family(
+    (target: { readonly environmentId: EnvironmentId; readonly cwd: string | null }) =>
+      Atom.make((get): ProjectProvidersState => {
+        const config = get(configValueAtom(target.environmentId));
+        const fetched = get(fetchedProjectProvidersAtom(target.environmentId));
+        if (
+          usesProjectScopedProvidersOnDemand(config) &&
+          target.cwd !== null &&
+          target.cwd !== "" &&
+          !fetched.has(target.cwd)
+        ) {
+          void runAtomCommand(
+            get.registry,
+            refreshProviders,
+            { environmentId: target.environmentId, input: { cwd: target.cwd } },
+            { reportFailure: false },
+          );
+        }
+        return resolveEffectiveProvidersForCwd(config, fetched, target.cwd);
+      }).pipe(
+        Atom.withEquality(
+          (left: ProjectProvidersState, right: ProjectProvidersState) =>
+            left.known === right.known &&
+            left.revokedError === right.revokedError &&
+            left.providers === right.providers,
+        ),
+        Atom.withLabel(
+          `environment-data:server:project-providers:${target.environmentId}:${target.cwd ?? ""}`,
+        ),
+      ),
+  );
   const updateSettings = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-settings",
     tag: WS_METHODS.serverUpdateSettings,
@@ -1979,6 +2238,9 @@ export function createServerEnvironmentAtoms<R, E>(
     hiddenThreadTagsAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    fetchedProjectProvidersAtom,
+    projectProvidersAtom,
+    evictProjectProviders,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",
@@ -2302,75 +2564,7 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
       },
     }),
-    refreshProviders: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:refresh-providers",
-      tag: WS_METHODS.serverRefreshProviders,
-      // A rescan during the request must leave the stored basis behind the new stamp.
-      onStart: ({ environmentId, input }, registry) =>
-        registry
-          .get(configValueAtom(environmentId))
-          ?.providers.find((provider) => provider.instanceId === input.instanceId),
-      execute: (input, registry, environmentId) => {
-        const { instanceId, cwd } = input;
-        const provider =
-          instanceId === undefined || cwd === undefined
-            ? undefined
-            : registry
-                .get(configValueAtom(environmentId))
-                ?.providers.find((candidate) => candidate.instanceId === instanceId);
-        return requestGuarded(WS_METHODS.serverRefreshProviders, {
-          ...input,
-          workspaceSnapshotsOnDemand: true,
-          ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
-          ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-          ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
-          // The held lists are stale or missing, so the cwd snapshot brings the current ones.
-          ...(provider?.catalogDigest !== undefined &&
-          provider.loadedCatalogDigest !== provider.catalogDigest
-            ? { machineCatalog: true }
-            : {}),
-        });
-      },
-      onSuccess: ({ environmentId, input }, registry, result, startedProvider) =>
-        Effect.sync(() => {
-          const { instanceId, cwd } = input;
-          if (instanceId === undefined || cwd === undefined) return;
-          const refreshed = result.providers.find((provider) => provider.instanceId === instanceId);
-          if (refreshed?.catalogDigest !== undefined) {
-            const catalog = {
-              instanceId,
-              digest: refreshed.catalogDigest,
-              slashCommands: refreshed.slashCommands,
-              skills: refreshed.skills,
-            };
-            registry.update(fetchedMachineCatalogsAtom(environmentId), (current) => [
-              ...current.filter((entry) => entry.instanceId !== instanceId),
-              catalog,
-            ]);
-          }
-          registry.update(fetchedWorkspaceSnapshotsAtom(environmentId), (current) =>
-            recordFetchedWorkspaceSnapshot(
-              current,
-              { instanceId, cwd, fresh: input.fresh === true },
-              result.providers,
-              startedProvider,
-            ),
-          );
-        }),
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([
-            environmentId,
-            input.instanceId ?? null,
-            input.cwd ?? null,
-            input.fresh ?? false,
-            input.refreshModels ?? false,
-            input.modelCatalogOnly ?? false,
-            input.limitsOnly ?? false,
-          ]),
-      },
-    }),
+    refreshProviders,
     updateProvider: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,

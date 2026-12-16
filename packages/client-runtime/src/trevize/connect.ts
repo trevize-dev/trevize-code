@@ -20,6 +20,13 @@ import {
  */
 const TREVIZE_API_KEY_CREDENTIAL_ID = "trevize:api-key";
 
+/**
+ * Credential-store id for the exchanged native Trevize Cloud server bearer token.
+ * Stored separately from the Trevize API key so sign-out clears both without
+ * colliding with catalog route credentials.
+ */
+export const TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID = "trevize:cloud:native";
+
 export const loadTrevizeApiKey = Effect.fn("clientRuntime.trevize.loadApiKey")(function* () {
   const store = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const credential = yield* store.get(TREVIZE_API_KEY_CREDENTIAL_ID);
@@ -36,11 +43,14 @@ export const saveTrevizeApiKey = Effect.fn("clientRuntime.trevize.saveApiKey")(f
     TREVIZE_API_KEY_CREDENTIAL_ID,
     new BearerConnectionCredential({ token: apiKey.trim() }),
   );
+  // Drop any cached native token minted from an earlier credential.
+  yield* store.remove(TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID);
 });
 
 export const clearTrevizeApiKey = Effect.fn("clientRuntime.trevize.clearApiKey")(function* () {
   const store = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   yield* store.remove(TREVIZE_API_KEY_CREDENTIAL_ID);
+  yield* store.remove(TREVIZE_CLOUD_NATIVE_CREDENTIAL_ID);
 });
 
 /**
