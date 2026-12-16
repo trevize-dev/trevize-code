@@ -27,6 +27,7 @@ export const TrevizeWorkspace = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   slug: Schema.String,
+  logo: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TrevizeWorkspace = typeof TrevizeWorkspace.Type;
 

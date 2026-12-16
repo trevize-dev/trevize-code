@@ -1,6 +1,7 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { useState } from "react";
 
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
@@ -16,7 +17,7 @@ const TONES = [
   "bg-violet-600",
 ] as const;
 
-/** A workspace's initials on its own color. */
+/** A workspace's logo, or its initials on its own color while it has none that loads. */
 export function WorkspaceMark({
   workspace,
   size = "sm",
@@ -24,12 +25,26 @@ export function WorkspaceMark({
   readonly workspace: ViewWorkspace;
   readonly size?: "sm" | "lg";
 }) {
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const shape = size === "lg" ? "size-6 rounded-md text-2xs" : "size-4 rounded-sm text-4xs";
+  if (workspace.logo && workspace.logo !== failedLogo) {
+    const { logo } = workspace;
+    return (
+      <img
+        src={logo}
+        alt=""
+        draggable={false}
+        className={cn("shrink-0 bg-white object-cover", shape)}
+        onError={() => setFailedLogo(logo)}
+      />
+    );
+  }
   return (
     <span
       aria-hidden
       className={cn(
         "flex shrink-0 items-center justify-center leading-none font-semibold text-white",
-        size === "lg" ? "size-6 rounded-md text-2xs" : "size-4 rounded-sm text-4xs",
+        shape,
         TONES[workspace.tone % TONES.length],
       )}
     >
