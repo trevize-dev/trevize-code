@@ -23,10 +23,9 @@ import { closeOpenPopups } from "./ui/open-popups";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /**
- * Large modal for the Settings and Usage routes; `fullscreen` fills the window at every width,
- * as it always does below sm. Esc, the close button, or a press on the
- * backdrop returns to the page that opened it. Keyboard guards that skip dialogs exempt
- * `[data-app-modal]`, because these pages own their shortcuts.
+ * Modal for the Settings and Usage routes; Esc, the close button, or a backdrop press goes back.
+ * `fullscreen` children clear the window controls themselves with `--app-modal-top-inset`.
+ * Keyboard guards that skip dialogs exempt `[data-app-modal]`: these pages own their shortcuts.
  */
 export function AppRouteModal({
   label,
@@ -162,7 +161,7 @@ export function AppRouteModal({
             className={cn(
               "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-starting-style:opacity-0",
               fullscreen
-                ? "pt-(--app-modal-top-inset) pb-safe"
+                ? "pb-safe"
                 : "max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe data-ending-style:scale-[0.985] data-starting-style:scale-[0.985] sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40",
             )}
           >

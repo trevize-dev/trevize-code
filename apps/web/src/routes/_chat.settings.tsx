@@ -153,7 +153,7 @@ function SettingsContentLayout() {
 
   return (
     <AppRouteModal fullscreen label={gt`Settings`}>
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 *:pt-(--app-modal-top-inset)">
         <SettingsWorkRail pathname={navPathname} />
         <SettingsSidebarNav pathname={navPathname} />
         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
