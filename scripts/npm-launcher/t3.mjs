@@ -14,6 +14,9 @@ const { version } = JSON.parse(
 );
 
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
+// Prefer `trevize-` archives and fall back to legacy `t3-` archives during the transition window;
+// keep in step with packages/shared/src/trevizeDistribution.ts.
+const ARCHIVE_PREFIXES = ["trevize", "t3"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
 
@@ -40,9 +43,11 @@ async function get(url) {
     await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** (attempt - 1)));
   }
   if (response.status === 404) {
-    throw new Error(
+    const error = new Error(
       `${url} does not exist yet. If ${version} was just released, try again in a few minutes.`,
     );
+    error.status = 404;
+    throw error;
   }
   if (!response.ok) throw new Error(`GET ${url} returned HTTP ${response.status}`);
   return response;
@@ -79,28 +84,51 @@ async function download(url, file) {
 }
 
 async function install(dir, key) {
-  const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
+  const ext = process.platform === "win32" ? "zip" : "tar.gz";
+  const candidates = ARCHIVE_PREFIXES.map((prefix) => `${prefix}-${version}-${key}.${ext}`);
   const base = (
     process.env.T3CODE_RELEASE_BASE_URL ||
     "https://github.com/trevize-dev/trevize-code/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/trevize-v${version}/SHA256SUMS`)).text();
-  const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
-  const line = sums
-    .split(/\r?\n/)
-    .map((l) => expected.exec(l.trim()))
-    .find((m) => m && m[2] === archive);
-  if (!line) throw new Error(`${archive} is not listed in the release's SHA256SUMS`);
+  const checksumPattern = /^([0-9a-f]{64})\s+\*?(.+)$/i;
+  const checksums = new Map();
+  for (const rawLine of sums.split(/\r?\n/)) {
+    const match = checksumPattern.exec(rawLine.trim());
+    if (match) checksums.set(match[2], match[1].toLowerCase());
+  }
+  const available = candidates
+    .filter((name) => checksums.has(name))
+    .map((name) => ({ archive: name, expected: checksums.get(name) }));
+  if (available.length === 0) {
+    throw new Error(`${candidates[0]} is not listed in the release's SHA256SUMS`);
+  }
 
   // Stage beside the destination and rename atomically to avoid half-installed versions.
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const staging = fs.mkdtempSync(`${dir}.staging-`);
   try {
-    const file = path.join(staging, archive);
-    if (
-      (await download(`${base}/trevize-v${version}/${archive}`, file)) !== line[1].toLowerCase()
-    ) {
-      throw new Error(`checksum mismatch for ${archive}`);
+    let selected;
+    let file;
+    let actual;
+    for (let index = 0; index < available.length; index++) {
+      const candidate = available[index];
+      const candidateFile = path.join(staging, candidate.archive);
+      try {
+        actual = await download(`${base}/trevize-v${version}/${candidate.archive}`, candidateFile);
+        selected = candidate;
+        file = candidateFile;
+        break;
+      } catch (error) {
+        if (error?.status === 404 && index + 1 < available.length) {
+          fs.rmSync(candidateFile, { force: true });
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (actual !== selected.expected) {
+      throw new Error(`checksum mismatch for ${selected.archive}`);
     }
     // Windows' own tar.exe reads zip; a Git-for-Windows tar on PATH cannot.
     const tar =
@@ -108,7 +136,7 @@ async function install(dir, key) {
     const extract = spawnSync(tar, ["-xf", file, "-C", staging, "--strip-components=1"], {
       stdio: "inherit",
     });
-    if (extract.status !== 0) throw new Error(`could not extract ${archive}`);
+    if (extract.status !== 0) throw new Error(`could not extract ${selected.archive}`);
     fs.rmSync(file);
     const validate = spawnSync(
       path.join(staging, process.platform === "win32" ? "t3.exe" : "t3"),

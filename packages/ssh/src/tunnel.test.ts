@@ -1,12 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -209,6 +211,101 @@ describe("ssh tunnel scripts", () => {
     }
   });
 
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32").each([
+    { mode: "dual" as const, expectedDownloads: ["trevize"] },
+    { mode: "legacy-only" as const, expectedDownloads: ["t3"] },
+    { mode: "trevize-404-fallback" as const, expectedDownloads: ["trevize", "t3"] },
+  ])(
+    "prefers trevize- archives and falls back to legacy t3- in the remote runner ($mode)",
+    async ({ mode, expectedDownloads }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-archive-prefix-"));
+      const version = "1.2.3";
+      const platformKey = `${HostProcess.Platform.defaultValue()}-${HostProcess.Architecture.defaultValue()}`;
+      const buildArchive = (prefix: "trevize" | "t3") => {
+        const stem = `${prefix}-${version}-${platformKey}`;
+        const archiveName = `${stem}.tar.gz`;
+        const stage = NodePath.join(root, `stage-${prefix}`);
+        NodeFS.mkdirSync(NodePath.join(stage, stem), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(stage, stem, "t3"), `#!/bin/sh\necho "${prefix} $*"\n`, {
+          mode: 0o755,
+        });
+        const archivePath = NodePath.join(stage, archiveName);
+        NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", stage, stem]);
+        const bytes = NodeFS.readFileSync(archivePath);
+        const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+        return { archiveName, bytes, digest };
+      };
+      const preferred = buildArchive("trevize");
+      const legacy = buildArchive("t3");
+      const requests: Array<string> = [];
+      const server = NodeHttp.createServer((request, response) => {
+        requests.push(request.url ?? "");
+        if (request.url === `/trevize-v${version}/SHA256SUMS`) {
+          response.end(
+            mode === "legacy-only"
+              ? `${legacy.digest}  ${legacy.archiveName}\n`
+              : `${legacy.digest}  ${legacy.archiveName}\n${preferred.digest}  ${preferred.archiveName}\n`,
+          );
+        } else if (
+          request.url === `/trevize-v${version}/${preferred.archiveName}` &&
+          mode === "dual"
+        ) {
+          response.end(preferred.bytes);
+        } else if (
+          request.url === `/trevize-v${version}/${legacy.archiveName}` &&
+          mode !== "dual"
+        ) {
+          response.end(legacy.bytes);
+        } else {
+          response.writeHead(404).end();
+        }
+      });
+      try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        const home = NodePath.join(root, "home");
+        NodeFS.mkdirSync(home, { recursive: true });
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(
+          runner,
+          SshTunnel.buildRemoteT3RunnerScript({
+            archiveVersion: version,
+            releaseBaseUrl: `http://127.0.0.1:${address.port}`,
+          }),
+        );
+        const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+          (resolve, reject) => {
+            const child = NodeChildProcess.spawn("sh", [runner, "serve"], {
+              env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (status) => resolve({ status, stdout, stderr }));
+          },
+        );
+        assert.equal(result.status, 0, result.stderr);
+        const expectedWinner = expectedDownloads.at(-1);
+        assert.equal(result.stdout.trim(), `${expectedWinner} serve`);
+        assert.deepEqual(requests, [
+          `/trevize-v${version}/SHA256SUMS`,
+          ...expectedDownloads.map(
+            (prefix) =>
+              `/trevize-v${version}/${prefix === "trevize" ? preferred.archiveName : legacy.archiveName}`,
+          ),
+        ]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each([
     { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
     { installed: "9.9.9", status: 0, reuses: false },
@@ -262,7 +359,7 @@ describe("ssh tunnel scripts", () => {
     );
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
     const layerProcess = Layer.merge(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+      Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer),
       layerSpawner,
     );
 
@@ -381,7 +478,7 @@ describe("ssh tunnel scripts", () => {
             shell || "unset SHELL",
           );
         }
-      }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+      }).pipe(Effect.provide(Layer.merge(NodeServices.layer, PlatformNodeCrypto.layer))),
   );
 
   it.effect("waits for a tunnel whose ssh connection outlasts the readiness timeout", () =>
@@ -433,7 +530,7 @@ describe("ssh tunnel scripts", () => {
       });
       const layer = Layer.mergeAll(
         NodeServices.layer,
-        NodeCrypto.layer,
+        PlatformNodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, httpClient),
         Layer.succeed(NetService.NetService, net),
@@ -498,7 +595,7 @@ describe("ssh tunnel scripts", () => {
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
-        NodeCrypto.layer,
+        PlatformNodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, httpClient),
         Layer.succeed(NetService.NetService, testNetService),
@@ -574,7 +671,7 @@ describe("ssh tunnel scripts", () => {
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
-        NodeCrypto.layer,
+        PlatformNodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, httpClient),
         Layer.succeed(NetService.NetService, testNetService),
@@ -628,7 +725,7 @@ describe("ssh tunnel scripts", () => {
         });
         const layer = Layer.mergeAll(
           NodeServices.layer,
-          NodeCrypto.layer,
+          PlatformNodeCrypto.layer,
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Layer.succeed(HttpClient.HttpClient, testHttpClient),
           Layer.succeed(NetService.NetService, testNetService),
@@ -680,7 +777,7 @@ describe("ssh tunnel scripts", () => {
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
-        NodeCrypto.layer,
+        PlatformNodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
         Layer.succeed(
@@ -745,7 +842,7 @@ describe("ssh tunnel scripts", () => {
       );
       const layer = Layer.mergeAll(
         NodeServices.layer,
-        NodeCrypto.layer,
+        PlatformNodeCrypto.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Layer.succeed(HttpClient.HttpClient, testHttpClient),
         Layer.succeed(NetService.NetService, testNetService),
@@ -850,7 +947,7 @@ describe("ssh tunnel scripts", () => {
         );
         const layer = Layer.mergeAll(
           NodeServices.layer,
-          NodeCrypto.layer,
+          PlatformNodeCrypto.layer,
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Layer.succeed(HttpClient.HttpClient, testHttpClient),
           Layer.succeed(NetService.NetService, testNetService),
@@ -934,7 +1031,7 @@ describe("ssh tunnel scripts", () => {
         );
         const layer = Layer.mergeAll(
           NodeServices.layer,
-          NodeCrypto.layer,
+          PlatformNodeCrypto.layer,
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Layer.succeed(
             HttpClient.HttpClient,
@@ -1100,7 +1197,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       assert.equal(second.remoteServerKind, "managed");
       assert.notEqual(newPid, stuckPid);
       assert.isFalse(yield* isRunning(stuckPid), "the stuck server was left running");
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
   );
 
   it.live(
@@ -1156,7 +1253,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
           yield* isRunning(serverPid),
           "the second desktop's disconnect stopped the server the first desktop launched",
         );
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
   );
 
   it.live.each(staleIds)("disconnecting does not signal %s named by the managed pid file", (kind) =>
@@ -1178,7 +1275,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
         manager.disconnectEnvironment(target),
       ).pipe(Effect.provide(layer));
       assert.isTrue(yield* isRunning(holder.pid), `disconnecting signalled ${kind}`);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
   );
 });
 
@@ -1550,6 +1647,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
         manager.disconnectEnvironment(target),
       ).pipe(Effect.provide(layer));
       assert.isFalse(yield* fs.exists(`${stateDir}/pid`), "the stopped server is still on record");
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
   );
 });

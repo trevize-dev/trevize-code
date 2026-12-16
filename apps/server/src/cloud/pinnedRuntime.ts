@@ -22,6 +22,7 @@ import {
   cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
   parseChecksums,
+  resolveCliArchiveCandidatesFromChecksums,
 } from "@t3tools/shared/cliRelease";
 import { TREVIZE_CLI_RELEASE_TAG_PREFIX } from "@t3tools/shared/trevizeDistribution";
 
@@ -392,15 +393,36 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
-  const archive = yield* fetchNamedReleaseAsset(
-    input,
-    fileName,
-    "downloading the t3 release archive",
-    true,
-    releaseAssets,
-    input.onProgress,
-  );
+  const { candidates, releaseAssets } = yield* publishedArchive(input, platformKey);
+  let archive: Uint8Array | undefined;
+  let expected: string | undefined;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index]!;
+    const downloaded = yield* fetchNamedReleaseAsset(
+      input,
+      candidate.fileName,
+      "downloading the t3 release archive",
+      true,
+      releaseAssets,
+      input.onProgress,
+    ).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (error) => index + 1 < candidates.length && isUnpublishedRelease(error),
+        () => Effect.succeed(Option.none<Uint8Array>()),
+      ),
+    );
+    if (Option.isSome(downloaded)) {
+      archive = downloaded.value;
+      expected = candidate.expected;
+      break;
+    }
+  }
+  if (archive === undefined || expected === undefined) {
+    return yield* new PinnedRuntimeInstallError({
+      step: `finding ${cliArchiveFileName(input.version, platformKey)} in the t3 release assets`,
+    });
+  }
   input.onProgress?.({ stage: "verify" });
   const digest = yield* Effect.tryPromise({
     try: () => crypto.subtle.digest("SHA-256", archive),
@@ -454,12 +476,11 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
-/** The release's archive for this machine and its checksum; fails when the release lists none. */
+/** The release's candidate archives for this machine and their checksums; fails when none exist. */
 const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(function* (
   input: PinnedRuntimeInstallInput,
   platformKey: CliArchivePlatformKey,
 ) {
-  const fileName = cliArchiveFileName(input.version, platformKey);
   const canUseGithubApi = input.releaseBaseUrl === undefined && input.githubToken !== undefined;
   let releaseAssets: ReadonlyMap<string, string> | undefined;
   const fetchChecksumsFromApi = Effect.gen(function* () {
@@ -493,13 +514,18 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
           ),
         );
   const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
-  const expected = checksums.get(fileName);
-  if (expected === undefined) {
+  const candidates = resolveCliArchiveCandidatesFromChecksums(
+    checksums,
+    input.version,
+    platformKey,
+    releaseAssets,
+  );
+  if (candidates.length === 0) {
     return yield* new PinnedRuntimeInstallError({
-      step: `finding ${fileName} in the t3 release checksums`,
+      step: `finding ${cliArchiveFileName(input.version, platformKey)} in the t3 release checksums`,
     });
   }
-  return { fileName, expected, releaseAssets };
+  return { candidates, releaseAssets };
 });
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);

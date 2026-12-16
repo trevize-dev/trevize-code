@@ -93,7 +93,14 @@ function Fetch([string] $uri, [string] $destination, [switch] $progress) {
       if ($response.IsSuccessStatusCode -or -not (Wait-Retry ([int]$response.StatusCode) $attempt)) { break }
       $response.Dispose()
     }
-    $response.EnsureSuccessStatusCode() | Out-Null
+    if (-not $response.IsSuccessStatusCode) {
+      $statusCode = [int]$response.StatusCode
+      try { $response.EnsureSuccessStatusCode() | Out-Null }
+      catch {
+        $_.Exception.Data["HttpStatusCode"] = $statusCode
+        throw
+      }
+    }
     $source = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
     $file = [IO.File]::Create($destination)
     $buffer = New-Object byte[] 65536
@@ -176,8 +183,12 @@ if ($version -match '-preview\.') {
   }
 }
 
-$stem = "t3-$version-win32-$arch"
-$archive = "$stem.zip"
+$preferredStem = "trevize-$version-win32-$arch"
+$legacyStem = "t3-$version-win32-$arch"
+$archiveCandidates = @(
+  @{ Stem = $preferredStem; Archive = "$preferredStem.zip" },
+  @{ Stem = $legacyStem; Archive = "$legacyStem.zip" }
+)
 $versionsDir = Join-Path $t3Home "runtime\versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".install-complete"
@@ -201,13 +212,46 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       }
       throw
     }
-    Fetch "$baseUrl/v$version/$archive" (Join-Path $staging $archive) -progress
+
+    $sumLines = Get-Content (Join-Path $staging "SHA256SUMS")
+    $available = @()
+    foreach ($candidate in $archiveCandidates) {
+      $matchLine = ($sumLines | Where-Object { $_ -match "\s\*?$([regex]::Escape($candidate.Archive))$" } | Select-Object -First 1)
+      if ($matchLine) {
+        $available += @{
+          Stem = $candidate.Stem
+          Archive = $candidate.Archive
+          Expected = ($matchLine -split "\s+")[0].ToLowerInvariant()
+        }
+      }
+    }
+    if ($available.Count -eq 0) { Fail "$($archiveCandidates[0].Archive) is not listed in SHA256SUMS" }
+
+    $selected = $null
+    for ($i = 0; $i -lt $available.Count; $i++) {
+      $candidate = $available[$i]
+      $archivePath = Join-Path $staging $candidate.Archive
+      try {
+        Fetch "$baseUrl/v$version/$($candidate.Archive)" $archivePath -progress
+        $selected = $candidate
+        break
+      } catch {
+        $status = $null
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        elseif ($_.Exception.Data["HttpStatusCode"]) { $status = [int]$_.Exception.Data["HttpStatusCode"] }
+        if ($status -eq 404 -and $i + 1 -lt $available.Count) {
+          if (Test-Path $archivePath) { Remove-Item $archivePath -Force }
+          continue
+        }
+        throw
+      }
+    }
+    $stem = $selected.Stem
+    $archive = $selected.Archive
+    $expected = $selected.Expected
 
     Step "Verifying the download..."
 
-    $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
-    if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
-    $expected = ($expected -split "\s+")[0].ToLowerInvariant()
     $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
     if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
 
@@ -218,8 +262,12 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
       $global:ProgressPreference = "SilentlyContinue"
       Expand-Archive -Path (Join-Path $staging $archive) -DestinationPath $staging -Force
     } finally { $global:ProgressPreference = $savedProgress }
-    Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
-    Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
+    $extractedRoot = Join-Path $staging $stem
+    if (-not (Test-Path $extractedRoot)) {
+      $extractedRoot = (Get-ChildItem -Path $staging -Directory | Select-Object -First 1).FullName
+    }
+    Get-ChildItem $extractedRoot | Move-Item -Destination $staging
+    Remove-Item $extractedRoot, (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
     & (Join-Path $staging "t3.exe") --version | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "the downloaded executable does not run" }

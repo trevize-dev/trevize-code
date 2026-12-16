@@ -53,9 +53,14 @@ jobs:
             echo "::error::$TAG is a draft or a prerelease." >&2
             exit 1
           fi
-          for name in SHA256SUMS "t3-$VERSION-darwin-arm64.tar.gz" "t3-$VERSION-linux-x64.tar.gz"; do
-            if ! jq -e --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded")' <<<"$release" >/dev/null; then
-              echo "::error::$TAG has no uploaded $name." >&2
+          if ! jq -e '.assets[] | select(.name == "SHA256SUMS" and .state == "uploaded")' <<<"$release" >/dev/null; then
+            echo "::error::$TAG has no uploaded SHA256SUMS." >&2
+            exit 1
+          fi
+          for target in "darwin-arm64.tar.gz" "linux-x64.tar.gz"; do
+            if ! jq -e --arg preferred "trevize-$VERSION-$target" --arg legacy "t3-$VERSION-$target" \
+              '.assets[] | select((.name == $preferred or .name == $legacy) and .state == "uploaded")' <<<"$release" >/dev/null; then
+              echo "::error::$TAG has no uploaded trevize-$VERSION-$target (or legacy t3-$VERSION-$target)." >&2
               exit 1
             fi
           done

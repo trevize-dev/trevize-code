@@ -3,6 +3,26 @@
 > [!NOTE]
 > **Trevize distribution:** Official builds and releases come from the Trevize app (built privately in `trevize-dev/trevize-cloud`), which uploads compiled release binaries and CLI archives to `trevize-dev/trevize-code` GitHub Releases and publishes `@trevize-dev/code`. This repository is the public source—it builds and runs from a clean checkout, and its publishing/deploying workflows are disabled here. The upstream T3 Code runbook below is kept for reference.
 
+## CLI archive naming transition (`t3-` → `trevize-`)
+
+CLI/server release archives are transitioning from `t3-<version>-<platform>-<arch>.{tar.gz,zip}` to `trevize-<version>-<platform>-<arch>.{tar.gz,zip}`.
+
+- **Consumers prefer `trevize-` and fall back to `t3-`:** `packages/shared/src/cliRelease.ts` (server self-update and `t3 update`), `scripts/npm-launcher/t3.mjs` (`@trevize-dev/code`), `packages/ssh/src/tunnel.ts` (SSH remote provisioning), `scripts/install.sh`, `scripts/install.ps1`, and `scripts/build-desktop-artifact.ts` (WSL runtime stem check) all accept `trevize-` first and fall back to legacy `t3-` for older releases.
+- **Dual-asset emission during transition:** `scripts/build-cli-archive.ts` emits both `trevize-<version>-<platform>-<arch>.{tar.gz,zip}` (with top-level directory `trevize-<version>-...`) and the legacy alias `t3-<version>-<platform>-<arch>.{tar.gz,zip}` (with top-level directory `t3-<version>-...`) by default (`--legacy-alias`, disableable with `--no-legacy-alias`). Both sets of archives are recorded in `SHA256SUMS` and uploaded to GitHub Releases so older already-installed clients/launchers and sandbox builds keep working without interruption.
+- **Downstream touchpoints:**
+  - `trevize-dev/trevize-cloud` (`.github/workflows/release-desktop-app.yml`): include both `trevize-*.{tar.gz,zip}` and `t3-*.{tar.gz,zip}` when generating `SHA256SUMS` and uploading release assets, loop `smoke-cli-archive` over `release-cli/*`, prefer `trevize-*-linux-<arch>.tar.gz` for Windows `--wsl-runtime`, and accept `trevize-` (or `t3-`) in the pre-npm-publish asset check.
+  - `trevize-dev/trevize` (`images/trevize-code/`): update sandbox image builds to download `trevize-<version>-linux-<arch>.tar.gz` (with `t3-` fallback only if building against pre-transition pinned versions).
+
+### Retirement criteria for dropping `t3-` transition artifacts
+
+Only flip `scripts/build-cli-archive.ts` to `--no-legacy-alias` (and stop uploading `t3-*` archives from `release-desktop-app.yml`) once **all** of the following hold:
+
+1. **Downstream pipelines migrated:** `trevize-dev/trevize-cloud` (`.github/workflows/release-desktop-app.yml`) generates `SHA256SUMS` with `trevize-*`, passes `trevize-*` to `--wsl-runtime`, and validates `trevize-*` before publishing `@trevize-dev/code`; `trevize-dev/trevize` (`images/trevize-code/`) downloads `trevize-*` across every active branch/tag still rebuilt in CI.
+2. **Fleet self-update rollout complete:** At least 2 stable releases (and >= 30 days) have shipped with the `trevize-`-aware server self-updater (`pinnedRuntime.ts`), SSH runner (`packages/ssh/src/tunnel.ts`), and `@trevize-dev/code` launcher, and active remote servers/desktops on pre-transition versions have dropped below the supported upgrade floor (users still on pre-transition versions can always step through the last dual-asset release).
+3. **Zero active `t3-*` download reliance:** GitHub Release download telemetry for the latest stable release confirms legacy `t3-*` archive downloads are negligible compared to `trevize-*` (no active automation, sandbox image rebuilds, or enterprise mirrors still pinning the `t3-` filename).
+
+Keep the consumer-side `t3-` fallback in place even after dropping dual-asset emission if downgrading to or installing pre-transition `trevize-v*` releases remains supported; remove the fallback only once pre-transition releases are out of support.
+
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers

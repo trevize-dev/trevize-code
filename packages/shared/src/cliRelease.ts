@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 import {
+  LEGACY_CLI_ARCHIVE_PREFIX,
+  TREVIZE_CLI_ARCHIVE_PREFIX,
   TREVIZE_CLI_RELEASE_REPOSITORY,
   TREVIZE_CLI_RELEASE_TAG_PREFIX,
 } from "./trevizeDistribution.ts";
@@ -44,8 +46,45 @@ export function cliArchiveTarCommand(
   return `${systemRoot}\\System32\\tar.exe`;
 }
 
-export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
-  return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+export type CliArchivePrefix = typeof TREVIZE_CLI_ARCHIVE_PREFIX | typeof LEGACY_CLI_ARCHIVE_PREFIX;
+
+/** Preferred archive prefix first, legacy `t3` fallback second during the transition window. */
+export const CLI_ARCHIVE_PREFIXES: readonly [CliArchivePrefix, ...CliArchivePrefix[]] = [
+  TREVIZE_CLI_ARCHIVE_PREFIX,
+  LEGACY_CLI_ARCHIVE_PREFIX,
+];
+
+export function cliArchiveFileName(
+  version: string,
+  platformKey: CliArchivePlatformKey,
+  prefix: CliArchivePrefix = TREVIZE_CLI_ARCHIVE_PREFIX,
+): string {
+  return `${prefix}-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+}
+
+/**
+ * Resolve all candidate CLI archives for `(version, platformKey)` present in `checksums`,
+ * ordered with `trevize-` before the legacy `t3-` fallback. When `availableAssets` is provided
+ * (GitHub API release assets), candidates missing from the release are skipped.
+ */
+export function resolveCliArchiveCandidatesFromChecksums(
+  checksums: ReadonlyMap<string, string>,
+  version: string,
+  platformKey: CliArchivePlatformKey,
+  availableAssets?: ReadonlyMap<string, string>,
+): ReadonlyArray<{ readonly fileName: string; readonly expected: string }> {
+  const candidates: Array<{ readonly fileName: string; readonly expected: string }> = [];
+  for (const prefix of CLI_ARCHIVE_PREFIXES) {
+    const fileName = cliArchiveFileName(version, platformKey, prefix);
+    const expected = checksums.get(fileName);
+    if (
+      expected !== undefined &&
+      (availableAssets === undefined || availableAssets.has(fileName))
+    ) {
+      candidates.push({ fileName, expected });
+    }
+  }
+  return candidates;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;

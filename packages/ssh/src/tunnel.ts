@@ -543,25 +543,51 @@ if ! t3_runtime_ready; then
     "Linux x86_64" | "Linux amd64") T3_PLATFORM_KEY="linux-x64" ;;
     *) printf 'Remote host %s has no t3 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
-  T3_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
+  T3_PREFERRED_ARCHIVE="trevize-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
+  T3_LEGACY_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
+  T3_ARCHIVE="$T3_PREFERRED_ARCHIVE"
   if ! command -v tar >/dev/null 2>&1; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
   T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
-  t3_fetch() {
+  t3_try_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
-    fi || {
+    fi
+  }
+  t3_fetch() {
+    t3_try_fetch "$1" "$2" "$3" || {
       printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
   t3_fetch "$T3_RELEASE_BASE_URL$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  t3_fetch "$T3_RELEASE_BASE_URL$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
-  T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
+  T3_PREFERRED_EXPECTED="$(grep " \\*\\{0,1\\}$T3_PREFERRED_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1 | sed -n '1p')"
+  T3_LEGACY_EXPECTED="$(grep " \\*\\{0,1\\}$T3_LEGACY_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1 | sed -n '1p')"
+  if [ -n "$T3_PREFERRED_EXPECTED" ]; then
+    T3_ARCHIVE="$T3_PREFERRED_ARCHIVE"
+    T3_EXPECTED="$T3_PREFERRED_EXPECTED"
+    if ! t3_try_fetch "$T3_RELEASE_BASE_URL$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@; then
+      if [ -n "$T3_LEGACY_EXPECTED" ]; then
+        rm -f "$T3_STAGING/$T3_ARCHIVE"
+        T3_ARCHIVE="$T3_LEGACY_ARCHIVE"
+        T3_EXPECTED="$T3_LEGACY_EXPECTED"
+        t3_fetch "$T3_RELEASE_BASE_URL$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
+      else
+        printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+        exit 1
+      fi
+    fi
+  elif [ -n "$T3_LEGACY_EXPECTED" ]; then
+    T3_ARCHIVE="$T3_LEGACY_ARCHIVE"
+    T3_EXPECTED="$T3_LEGACY_EXPECTED"
+    t3_fetch "$T3_RELEASE_BASE_URL$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
+  else
+    printf 'Checksum mismatch for %s.\\n' "$T3_ARCHIVE" >&2; exit 1
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
     T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
   else

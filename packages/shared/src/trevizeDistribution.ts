@@ -11,3 +11,7 @@ export const TREVIZE_CLI_RELEASE_TAG_PREFIX = "trevize-v";
 export const TREVIZE_CLI_NPM_PACKAGE = "@trevize-dev/code";
 /** The command the npm launcher package exposes. */
 export const TREVIZE_CLI_COMMAND = "trevize-code";
+/** Preferred CLI release archive prefix (`trevize-<version>-<platform>-<arch>.{tar.gz,zip}`). */
+export const TREVIZE_CLI_ARCHIVE_PREFIX = "trevize";
+/** Legacy CLI release archive prefix kept as a transition alias and fallback for older releases. */
+export const LEGACY_CLI_ARCHIVE_PREFIX = "t3";
