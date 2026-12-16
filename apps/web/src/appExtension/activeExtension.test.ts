@@ -24,6 +24,7 @@ describe("resolveAppExtensionModule and AppHostServices", () => {
     const extension = resolveAppExtensionModule(defaultExtensionModule, createAppHostServices());
     expect(extension).toEqual({});
     expect(extension.WorkspaceRoute).toBeUndefined();
+    expect(extension.inboxSource).toBeUndefined();
     expect(extension.servicesLayer).toBeUndefined();
   });
 

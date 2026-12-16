@@ -83,6 +83,36 @@ export interface AppSettingsPage {
   readonly Component: ComponentType<AppSettingsPageProps>;
 }
 
+export type AppInboxItemReason = "review" | "question" | "approval" | "failed" | "mention";
+
+/** An item contributed to the host Inbox by an extension source (reviews, mentions, etc.). */
+export interface AppInboxItem {
+  readonly id: string;
+  /** Identifies this specific need; a newer revision brings a done item back. */
+  readonly revision: string;
+  readonly reason: AppInboxItemReason;
+  readonly title: string;
+  readonly projectName?: string | null;
+  readonly workspaceId: string | null;
+  /** ISO-8601 timestamp when the need started, used for ordering and wait time. */
+  readonly occurredAt: string;
+  /** Underlying thread reference, when opening this item lands on a Code thread. */
+  readonly threadRef?: ScopedThreadRef | null;
+  readonly open: (host: AppHostContext) => void | Promise<void>;
+  /** Optional source-owned mark-as-done handler; falls back to the host's local done store. */
+  readonly markDone?: () => void | Promise<void>;
+}
+
+/** Reactive state of an extension's Inbox source. Loading or error never hides other items. */
+export type AppInboxSourceSnapshot =
+  | { readonly status: "loading"; readonly items?: ReadonlyArray<AppInboxItem> }
+  | { readonly status: "ready"; readonly items: ReadonlyArray<AppInboxItem> }
+  | { readonly status: "error"; readonly items?: ReadonlyArray<AppInboxItem> };
+
+export interface AppInboxSource {
+  readonly itemsAtom: Atom.Atom<AppInboxSourceSnapshot>;
+}
+
 /**
  * Narrow build-time application extension interface resolved from `#app-extension`.
  * The public build binds an empty object `{}` that contributes no UI or services.
@@ -92,6 +122,8 @@ export interface AppExtension {
   readonly WorkspaceRoute?: ComponentType<AppExtensionWorkspaceRouteProps>;
   /** Optional settings pages every workspace has, rendered inside Code's settings. */
   readonly workspaceSettings?: ReadonlyArray<AppSettingsPage>;
+  /** Optional platform Inbox source merged with items derived from local and cloud threads. */
+  readonly inboxSource?: AppInboxSource;
   /** Optional Effect service layer merged into the host connection runtime. */
   readonly servicesLayer?: Layer.Layer<never, never, ConnectionRuntimeServices>;
 }
