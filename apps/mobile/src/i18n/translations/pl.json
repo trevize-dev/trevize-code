@@ -9290,7 +9290,12 @@
   "7c2012f984145017": "Utwórz zadanie, aby rozpocząć nową sesję kodowania w jednym z Twoich połączonych projektów.",
   "4c844f784998669d": "Orchestrator",
   "3e282252fb4d6b8d": "Agent",
-  "1888a30e36ce91e9": "Trevize Cloud disconnected.",
+  "e070d74d089e00f6": "Ta piaskownica ma wersję Trevize Code, która nie może przejąć przeniesionego wątku.",
+  "ca6754aa9e6c2031": "Piaskownica nie pokazała swojego projektu na czas. Spróbuj ponownie.",
+  "165b9c995b25cd23": "Wybrany projekt nie pasuje do repozytorium tego wątku. Wybierz inny projekt.",
+  "10feed8f9ee61abc": "Nie masz uprawnień, aby przenieść ten wątek do wybranego workspace’u lub projektu.",
+  "c045e0f4669e8279": "Zaloguj się do Trevize Cloud, aby kontynuować ten wątek.",
+  "4b62a49167f27af4": "Nie udało się przenieść wątku do Trevize Cloud.",
   "693b52d94887fcc3": "Do wprowadzania głosowego wymagany jest dostęp do mikrofonu. Zezwól na dostęp w ustawieniach przeglądarki lub systemu i spróbuj ponownie.",
   "32797e6594b78e39": "Transkrypcja głosowa jeszcze się kończy. Spróbuj ponownie za chwilę.",
   "e0296e22375fb2af": "Transkrypcja głosowa jest niedostępna dla tego języka.",
@@ -12309,8 +12314,6 @@
       }
     ]
   ],
-  "e070d74d089e00f6": "Ta piaskownica ma wersję Trevize Code, która nie może przejąć przeniesionego wątku.",
-  "ca6754aa9e6c2031": "Piaskownica nie pokazała swojego projektu na czas. Spróbuj ponownie.",
   "b8d821fa9c43fad0": "Trevize Cloud",
   "2ce144492b5ad97c": ["Trevize Cloud · ", ["workspace"]],
   "7b0dd2f183dca799": ["Trevize nie może jeszcze sklonować ", ["repository"], "."],
