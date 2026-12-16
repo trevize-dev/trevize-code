@@ -168,10 +168,10 @@ function InboxRow({
         <div className="px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip">
-              {workspace !== null ? <NamedWorkspaceMark workspace={workspace} /> : null}
               {project !== null ? (
                 <ProjectFavicon project={project} className="size-3.5 shrink-0" />
               ) : null}
+              {workspace !== null ? <NamedWorkspaceMark workspace={workspace} /> : null}
               {projectName !== null ? (
                 <span className="min-w-0 truncate text-xs text-secondary-label">{projectName}</span>
               ) : null}
@@ -364,51 +364,39 @@ export function InboxSidebar({
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between px-2 pt-0.5">
-                <h2 className="text-xs font-medium text-sidebar-muted-foreground">
-                  <T>Inbox</T>
-                </h2>
-                {inbox.items.length > 0 ? (
-                  <span className="text-xs tabular-nums text-secondary-label">
-                    {inbox.items.length}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-                <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
-                <SidebarInput
-                  ref={searchInputRef}
-                  nativeInput
-                  type="search"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape" && searchQuery.length > 0) {
-                      event.preventDefault();
-                      setSearchQuery("");
-                    }
+            <div className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+              <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+              <SidebarInput
+                ref={searchInputRef}
+                nativeInput
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && searchQuery.length > 0) {
+                    event.preventDefault();
+                    setSearchQuery("");
+                  }
+                }}
+                placeholder={gt`Search inbox`}
+                aria-label={gt`Search inbox`}
+                className="min-w-0 flex-1"
+              />
+              {isSearching ? (
+                <Button
+                  type="button"
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  className="shrink-0"
+                  aria-label={gt`Clear inbox search`}
+                  onClick={() => {
+                    setSearchQuery("");
+                    searchInputRef.current?.focus();
                   }}
-                  placeholder={gt`Search inbox`}
-                  aria-label={gt`Search inbox`}
-                  className="min-w-0 flex-1"
-                />
-                {isSearching ? (
-                  <Button
-                    type="button"
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    className="shrink-0"
-                    aria-label={gt`Clear inbox search`}
-                    onClick={() => {
-                      setSearchQuery("");
-                      searchInputRef.current?.focus();
-                    }}
-                  >
-                    <XIcon className="size-3" />
-                  </Button>
-                ) : null}
-              </div>
+                >
+                  <XIcon className="size-3" />
+                </Button>
+              ) : null}
             </div>
           </SidebarGroup>
         }
