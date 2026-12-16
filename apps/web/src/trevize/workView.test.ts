@@ -75,20 +75,63 @@ describe("resolveWorkView", () => {
     expect(listed("all")).toBeNull();
   });
 
-  it("opens on All work when the stored workspace is gone or there is only one place to look", () => {
+  it("shows Inbox with one workspace, adds All work and Personal with multiple places, and hides the rail with no workspace", () => {
+    // Dropped workspace with multiple places falls back to All work.
     expect(
       resolveWorkView({
         stored: "workspace:acme-id",
         ownership: { ...ownership, workspaces: [beacon] },
         projects,
       }),
-    ).toMatchObject({ view: "all", workspace: null, pickable: true, projectKeys: null });
+    ).toMatchObject({
+      view: "all",
+      workspace: null,
+      pickable: true,
+      multiplePlaces: true,
+      projectKeys: null,
+    });
+
+    // One workspace and no personal projects: rail shows Inbox and that workspace only.
     expect(
       resolveWorkView({
-        stored: "workspace:acme-id",
+        stored: "all",
         ownership: { ...ownership, workspaces: [acme] },
         projects: projects.slice(0, 1),
       }),
-    ).toMatchObject({ view: "all", pickable: false, projectKeys: null });
+    ).toMatchObject({
+      view: "workspace:acme-id",
+      workspace: { id: acme.id },
+      pickable: true,
+      multiplePlaces: false,
+      projectKeys: null,
+    });
+    expect(
+      resolveWorkView({
+        stored: "inbox",
+        ownership: { ...ownership, workspaces: [acme] },
+        projects: projects.slice(0, 1),
+      }),
+    ).toMatchObject({
+      view: "inbox",
+      workspace: null,
+      pickable: true,
+      multiplePlaces: false,
+      projectKeys: null,
+    });
+
+    // No Trevize workspace: no rail, and stored Inbox falls back to All work.
+    expect(
+      resolveWorkView({
+        stored: "inbox",
+        ownership: { workspaces: [], cloudProjects: {}, sandboxes: {} },
+        projects: projects.slice(-2),
+      }),
+    ).toMatchObject({
+      view: "all",
+      workspace: null,
+      pickable: false,
+      multiplePlaces: false,
+      projectKeys: null,
+    });
   });
 });

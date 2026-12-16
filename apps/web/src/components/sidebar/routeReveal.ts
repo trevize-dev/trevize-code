@@ -39,6 +39,16 @@ export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
 }
 
+/** Records the route currently open without owing a reveal or widening another view later. */
+export function observeSidebarRouteReveal(
+  reveal: SidebarRouteReveal,
+  routeKey: string | null,
+): void {
+  if (routeKey === null) return;
+  reveal.observedKey = routeKey;
+  reveal.pendingKey = null;
+}
+
 // Each route change and each mount scroll to the open thread once. Render records
 // the route, so a thread left before its row mounted still counts as a change.
 // The row can mount after the route, once its shells arrive, so its ref scrolls.

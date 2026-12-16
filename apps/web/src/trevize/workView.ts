@@ -16,7 +16,7 @@ import { cloudProjectWorkspacesAtom, isTrevizeCloudEnvironment } from "./cloudEn
 import { hasCredentialAtom, syncStateValueAtom } from "./commands";
 
 /** Whose work the sidebar lists. It only filters: a thread's project decides where it runs. */
-export type WorkView = "all" | "personal" | `workspace:${string}`;
+export type WorkView = "inbox" | "all" | "personal" | `workspace:${string}`;
 
 type OwnerWorkspace = Pick<TrevizeApi.TrevizeWorkspace, "id" | "name" | "slug">;
 
@@ -46,7 +46,7 @@ const decodePersisted = Schema.decodeUnknownOption(
 );
 
 export function parseWorkView(value: string): WorkView {
-  if (value === "personal") return value;
+  if (value === "inbox" || value === "personal") return value;
   const workspaceId = value.startsWith("workspace:") ? value.slice("workspace:".length) : "";
   return workspaceId === "" ? "all" : workspaceView(workspaceId);
 }
@@ -179,7 +179,7 @@ function projectKeysInView(
   view: WorkView,
   owners: ReadonlyMap<string, ReadonlySet<string>>,
 ): ReadonlySet<string> | null {
-  if (view === "all") return null;
+  if (view === "all" || view === "inbox") return null;
   const keys = new Set<string>();
   for (const [key, workspaceIds] of owners) {
     const listed =
@@ -196,8 +196,10 @@ export interface WorkViewState {
   /** Set only in a workspace's own view. */
   readonly workspace: ViewWorkspace | null;
   readonly workspaces: ReadonlyArray<ViewWorkspace>;
-  /** Whether there is more than one place to look, and so a view to pick. */
+  /** Whether the work rail is shown: any account with at least one Trevize workspace. */
   readonly pickable: boolean;
+  /** Whether there is more than one place to look, showing All work and Personal on the rail. */
+  readonly multiplePlaces: boolean;
   /** `scopedProjectKey`s the view lists, or null when it lists everything. */
   readonly projectKeys: ReadonlySet<string> | null;
   readonly owners: ReadonlyMap<string, ReadonlySet<string>>;
@@ -211,17 +213,51 @@ export function resolveWorkView(input: {
   const owners = resolveProjectOwners(input);
   const workspaces = input.ownership.workspaces.map((workspace, tone) => ({ ...workspace, tone }));
   const hasPersonalWork = [...owners.values()].some((workspaceIds) => workspaceIds.size === 0);
-  const pickable = workspaces.length > 1 || (workspaces.length === 1 && hasPersonalWork);
-  const workspace = pickable
-    ? workspaces.find((candidate) => workspaceView(candidate.id) === input.stored)
-    : undefined;
+  const pickable = workspaces.length > 0;
+  const multiplePlaces = workspaces.length > 1 || (workspaces.length === 1 && hasPersonalWork);
+  if (!pickable) {
+    return {
+      view: "all",
+      workspace: null,
+      workspaces,
+      pickable: false,
+      multiplePlaces: false,
+      projectKeys: null,
+      owners,
+    };
+  }
+  if (input.stored === "inbox") {
+    return {
+      view: "inbox",
+      workspace: null,
+      workspaces,
+      pickable: true,
+      multiplePlaces,
+      projectKeys: null,
+      owners,
+    };
+  }
+  if (!multiplePlaces) {
+    const soleWorkspace = workspaces[0]!;
+    return {
+      view: workspaceView(soleWorkspace.id),
+      workspace: soleWorkspace,
+      workspaces,
+      pickable: true,
+      multiplePlaces: false,
+      projectKeys: null,
+      owners,
+    };
+  }
+  const workspace = workspaces.find((candidate) => workspaceView(candidate.id) === input.stored);
   // A workspace this account has left opens on All work.
-  const view = workspace || (pickable && input.stored === "personal") ? input.stored : "all";
+  const view = workspace || input.stored === "personal" ? input.stored : "all";
   return {
     view,
     workspace: workspace ?? null,
     workspaces,
-    pickable,
+    pickable: true,
+    multiplePlaces: true,
     projectKeys: projectKeysInView(view, owners),
     owners,
   };
@@ -258,7 +294,7 @@ const workViewStoreAtom = Atom.make((get) => {
   return useWorkViewStore.getState();
 });
 
-const workViewAtom = Atom.make((get): WorkViewState => {
+export const workViewAtom = Atom.make((get): WorkViewState => {
   const { view, ownership } = get(workViewStoreAtom);
   return resolveWorkView({
     stored: view,
@@ -283,7 +319,7 @@ export function useViewWorkspacesPending(): boolean {
 const projectWorkspaceMarkAtom = Atom.family((projectKey: string) =>
   Atom.make((get): ViewWorkspace | null => {
     const { view, workspaces, owners } = get(workViewAtom);
-    if (view !== "all" || workspaces.length < 2) return null;
+    if ((view !== "all" && view !== "inbox") || workspaces.length < 2) return null;
     const [workspaceId, ...others] = owners.get(projectKey) ?? [];
     if (workspaceId === undefined || others.length > 0) return null;
     return workspaces.find((workspace) => workspace.id === workspaceId) ?? null;
