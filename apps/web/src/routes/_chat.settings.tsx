@@ -152,7 +152,7 @@ function SettingsContentLayout() {
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
-    <AppRouteModal label={gt`Settings`}>
+    <AppRouteModal fullscreen label={gt`Settings`}>
       <div className="relative flex min-h-0 flex-1">
         <SettingsWorkRail pathname={navPathname} />
         <SettingsSidebarNav pathname={navPathname} />
