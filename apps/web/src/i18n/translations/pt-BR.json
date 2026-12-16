@@ -9362,6 +9362,7 @@
     ", which every agent in the space reads."
   ],
   "b6fa0f83d64976db": "Create and open chat",
+  "fa6f1f0eadec3694": "Entrar no Trevize",
   "a5cf9841e1a205a1": "Space color",
   "8b2d4443e1965a3d": "Space color hue",
   "61d79b5aff229057": "Custom hex color",
@@ -21910,7 +21911,7 @@
   "c9830652a255727f": "conexões servidor backend local remoto acesso administrativo permissões escopo links de pareamento código qr clientes autorizados sessões revogar endpoint",
   "7a08bf5ecf7df3eb": "vincular par outra máquina vps agentes trabalham lá transferir código de pareamento",
   "e20f0878193be8ee": "adicionar parear backend host código ssh config agente túnel salvo t3 connect",
-  "938b42f87f023fa7": "trevize cloud sandbox connect environment api key workspace automatic sync sleeping wake",
+  "c2326d89bc206744": "trevize cloud sandbox connect environment api key workspace automatic sync sleeping wake sign in log in login account",
   "4bfcc5874edbfbc4": "Balanceamento de carga",
   "71d313d6073a3f20": "automático máquina ambiente recursos cpu memória capacidade preferência peso projetos compartilhados",
   "27c0cd860622936f": "Compartilhamento de pull requests",
