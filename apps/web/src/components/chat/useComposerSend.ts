@@ -19,6 +19,7 @@ import {
   snapshotComposerSend,
   withMessageContext,
   makeThreadErrorSetter,
+  cloneComposerImageForRetry,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
@@ -122,8 +123,8 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import type { TrevizeSync } from "@t3tools/client-runtime/trevize";
-import { queueCloudLaunchMessage } from "../../trevize/cloudLaunches";
-import { useLaunchCloudSession } from "../../trevize/cloudSessions";
+import { hasCloudLaunch, queueCloudLaunchMessage } from "../../trevize/cloudLaunches";
+import { readCloudSessionAttachments, useLaunchCloudSession } from "../../trevize/cloudSessions";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -148,6 +149,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  replaceComposerContextReferences,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -457,9 +459,14 @@ export function useComposerSend(input: ComposerSendInput) {
    * thread. A failed start hands the prompts back to the draft.
    */
   const sendToCloud = async (
-    launch: TrevizeSync.LaunchSessionInput & { readonly draftPrompt: string },
+    launch: TrevizeSync.LaunchSessionInput & {
+      readonly draftPrompt: string;
+      /** What a failed start puts back in the draft with the prompt. */
+      readonly draftImages: ReadonlyArray<ComposerImageAttachment>;
+      readonly draftFiles: ReadonlyArray<ComposerFileAttachment>;
+    },
   ) => {
-    const { draftPrompt, ...input } = launch;
+    const { draftPrompt, draftImages, draftFiles, ...input } = launch;
     const launchKey = routeThreadKey;
     const draftTarget = composerDraftTarget;
     const clearComposer = () => {
@@ -481,6 +488,11 @@ export function useComposerSend(input: ComposerSendInput) {
       !useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt
     ) {
       setComposerDraftPrompt(draftTarget, [draftPrompt, ...queued].join("\n\n"));
+    }
+    if (queued !== null) {
+      const store = useComposerDraftStore.getState();
+      store.addImages(draftTarget, draftImages.map(cloneComposerImageForRetry));
+      store.addFiles(draftTarget, [...draftFiles]);
     }
   };
 
@@ -1047,31 +1059,78 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (sendEnvMode === "cloud" && cloudRepository !== null) {
-      if (!composerHoldsOnlyText) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Cloud sessions start from text only")),
-            description: m(msg("Remove attachments and context, or start on this machine.")),
-          }),
+      const warn = (title: string, description: string) =>
+        toastManager.add(stackedThreadToast({ type: "warning", title, description }));
+      const holdsAttachments = composerImages.length > 0 || composerFiles.length > 0;
+      if (
+        sendableComposerTerminalContexts.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0 ||
+        replyTo !== null
+      ) {
+        warn(
+          m(msg("Cloud sessions start without context")),
+          m(msg("Remove the context, or start on this machine.")),
         );
         return;
       }
+      // Messages sent while the sandbox starts reach the session as text.
+      if (holdsAttachments && hasCloudLaunch(routeThreadKey)) {
+        warn(
+          m(msg("Send attachments once the session opens")),
+          m(msg("Messages sent while the cloud session starts can only be text.")),
+        );
+        return;
+      }
+      const cloudAttachments: Array<{
+        readonly type: "image" | "file";
+        readonly name: string;
+        readonly mimeType: string;
+        readonly file: File;
+      }> = composerImages.map((image) => ({ ...image, type: "image" }));
+      for (const file of composerFiles) {
+        if (file.file === null) {
+          warn(
+            m(msg`Attach ${{ name: file.name }} again`),
+            m(msg("A cloud session needs the file itself, and this draft no longer has it.")),
+          );
+          return;
+        }
+        cloudAttachments.push({ ...file, type: "file", file: file.file });
+      }
+      // The sandbox gives attachments new ids, so their inline references become plain names.
+      const text = replaceComposerContextReferences(promptForSend, (reference) =>
+        reference.kind === "image" || reference.kind === "file"
+          ? reference.label
+          : reference.source,
+      ).trim();
       const prompt = formatOutgoingPrompt({
         provider: ctxSelectedProvider,
         model: ctxSelectedModel,
         models: ctxSelectedProviderModels,
         effort: ctxSelectedPromptEffort,
-        text: promptForSend.trim(),
+        text: text || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       });
       if (composerRef.current?.validateProviderInput(prompt) === false) return;
+      let attachments: Awaited<ReturnType<typeof readCloudSessionAttachments>>;
+      try {
+        attachments = await readCloudSessionAttachments(cloudAttachments);
+      } catch {
+        warn(m(msg("Could not read the attachments")), m(msg("Attach them again, then send.")));
+        return;
+      }
       await sendToCloud({
         repository: cloudRepository,
         prompt,
         providerInstanceId: ctxSelectedProvider,
         model: ctxSelectedModel,
         ...(activeThreadBranch ? { branch: activeThreadBranch } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
         draftPrompt: promptForSend,
+        draftImages: composerImages,
+        draftFiles: composerFiles,
       });
       return;
     }

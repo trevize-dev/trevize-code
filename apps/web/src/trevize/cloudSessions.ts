@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type TrevizeApi,
   TrevizeRepositoryNotConnectedError,
   TrevizeSpaces,
   TrevizeSync,
@@ -78,6 +79,36 @@ export function useCloudSessionRepository(
   return placement === null || placement.status === "not-connected"
     ? null
     : TrevizeSpaces.githubRepositorySlug(repositoryIdentity);
+}
+
+const readBase64 = (file: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      const dataUrl = String(reader.result);
+      resolve(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    });
+    reader.addEventListener("error", () => reject(reader.error));
+    reader.readAsDataURL(file);
+  });
+
+/** A cloud session's first-message attachments, read from the composer's files. */
+export function readCloudSessionAttachments(
+  attachments: ReadonlyArray<{
+    readonly type: "image" | "file";
+    readonly name: string;
+    readonly mimeType: string;
+    readonly file: File;
+  }>,
+): Promise<Array<TrevizeApi.TrevizeDispatchAttachment>> {
+  return Promise.all(
+    attachments.map(async ({ type, name, mimeType, file }) => ({
+      type,
+      name,
+      mimeType,
+      dataBase64: await readBase64(file),
+    })),
+  );
 }
 
 /** Opens a Trevize page in the system browser. */

@@ -835,6 +835,9 @@ describe("TrevizeCloudSync", () => {
           providerInstanceId: "codex",
           model: "gpt-5.5",
           branch: "fix/checkout",
+          attachments: [
+            { type: "image", name: "ci.png", mimeType: "image/png", dataBase64: "iVBORw0K" },
+          ],
         });
         expect(harness.createdEnvironments).toEqual([
           {
@@ -853,6 +856,9 @@ describe("TrevizeCloudSync", () => {
             model: "gpt-5.5",
             dispatchKey: "cloud-session:env_new",
             branch: "fix/checkout",
+            attachments: [
+              { type: "image", name: "ci.png", mimeType: "image/png", dataBase64: "iVBORw0K" },
+            ],
             // The session has the sandbox to itself, so no worktree.
             worktree: false,
           },

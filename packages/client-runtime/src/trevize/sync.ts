@@ -45,6 +45,7 @@ import {
   removeSpaceMember as removeTrevizeSpaceMember,
   setSpaceMember as setTrevizeSpaceMember,
   type TrevizeApiConfig,
+  type TrevizeDispatchAttachment,
   type TrevizeEnvironment,
   type TrevizeEnvironmentStatus,
   type TrevizeWakeProgress,
@@ -383,6 +384,8 @@ export interface LaunchSessionInput {
   readonly model?: string;
   /** The branch to work on; the repository's default branch otherwise. */
   readonly branch?: string;
+  /** Images and files of the first message. */
+  readonly attachments?: ReadonlyArray<TrevizeDispatchAttachment>;
   /** Told each phase as the launch reaches it. */
   readonly onPhase?: (phase: CloudLaunchPhase) => void;
   /**
@@ -1269,6 +1272,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       ...(input.model ? { model: input.model } : {}),
       dispatchKey: `cloud-session:${environment.id}`,
       ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.attachments ? { attachments: input.attachments } : {}),
       // The sandbox is this session's alone, so the agent works in the checkout itself.
       worktree: false,
     }).pipe(Effect.provideContext(context));
