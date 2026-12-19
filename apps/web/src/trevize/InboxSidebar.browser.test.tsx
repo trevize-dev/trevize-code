@@ -6,6 +6,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
@@ -307,17 +308,21 @@ describe("InboxSidebar and WorkRail", () => {
     expect(railScreen.getByRole("button", { name: "All work" }).query()).toBeNull();
     expect(railScreen.getByRole("button", { name: "Personal" }).query()).toBeNull();
 
+    // Settings opens as a modal, and its rail leads with the button that leaves it.
     await using settingsScreen = await render(
-      <SettingsWorkRail
-        pathname="/settings/general"
-        extension={{
-          workspaceSettings: [
-            { id: "members", label: "Members", icon: () => null, Component: () => null },
-          ],
-          inboxSource: { itemsAtom: Atom.make({ status: "ready", items: [] }) },
-        }}
-      />,
+      <DialogPrimitive.Root open>
+        <SettingsWorkRail
+          pathname="/settings/general"
+          extension={{
+            workspaceSettings: [
+              { id: "members", label: "Members", icon: () => null, Component: () => null },
+            ],
+            inboxSource: { itemsAtom: Atom.make({ status: "ready", items: [] }) },
+          }}
+        />
+      </DialogPrimitive.Root>,
     );
+    await expect.element(settingsScreen.getByRole("button", { name: "Back" })).toBeInTheDocument();
     await expect
       .element(settingsScreen.getByRole("button", { name: "Personal" }))
       .toBeInTheDocument();
