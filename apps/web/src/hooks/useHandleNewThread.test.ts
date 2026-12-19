@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, RuntimeMode, ThreadId } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -192,6 +193,8 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
     `${ref.environmentId}:${ref.projectId}`,
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
+  scopedThreadKey: (ref: { environmentId: string; threadId: string }) =>
+    `${ref.environmentId}:${ref.threadId}`,
 }));
 vi.mock("@t3tools/contracts", () => ({
   DEFAULT_RUNTIME_MODE: "default",
@@ -254,6 +257,7 @@ vi.mock("../lib/t3ProjectFileDefaults", () => ({
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",
   newThreadId: () => "thread-delayed",
+  newMessageId: () => "message-launch",
 }));
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "remote-project",
@@ -303,6 +307,7 @@ vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
+import { beginCloudLaunch, endCloudLaunch } from "../trevize/cloudLaunches";
 
 describe.each([
   ["new", null],
@@ -364,6 +369,31 @@ describe("useNewThreadHandler", () => {
       opened!.draftId,
       expect.anything(),
     );
+  });
+
+  it("opens a new draft while a cloud session starts from the project's draft", async () => {
+    testState.reset({
+      draftId: "draft-launching",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-launching",
+    });
+    const launchKey = scopedThreadKey(
+      scopeThreadRef("environment-ssh" as EnvironmentId, "thread-launching" as ThreadId),
+    );
+    beginCloudLaunch(launchKey, { repository: "acme/app", branch: null, prompt: "Fix it" });
+    try {
+      const pendingOpen = useNewThreadHandler()({
+        environmentId: "environment-ssh",
+        projectId: "project-remote",
+      } as never);
+      testState.completeProjectFileRead(null);
+      const opened = await pendingOpen;
+
+      expect(opened?.draftId).not.toBe("draft-launching");
+    } finally {
+      endCloudLaunch(launchKey);
+    }
   });
 
   it("seeds the prompt into the empty draft that is already open", async () => {

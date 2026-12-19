@@ -58,6 +58,7 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { isDraftCloudLaunching } from "./trevize/cloudLaunches";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -3024,7 +3025,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
-              !draftThreadHasOpenPreview(previousDraftThread)
+              !draftThreadHasOpenPreview(previousDraftThread) &&
+              !(previousDraftThread && isDraftCloudLaunching(previousDraftThread))
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
               if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {

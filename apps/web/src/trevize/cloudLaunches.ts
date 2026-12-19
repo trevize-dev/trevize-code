@@ -1,5 +1,6 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { TrevizeSync } from "@t3tools/client-runtime/trevize";
-import type { MessageId } from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { newMessageId } from "~/lib/utils";
@@ -55,6 +56,18 @@ export function hasCloudLaunch(key: string): boolean {
 /** The cloud session starting from the draft at `key`, if any. */
 export function useCloudLaunch(key: string): CloudLaunch | null {
   return useCloudLaunchStore((state) => state.launches[key] ?? null);
+}
+
+/**
+ * Whether a cloud session is starting from this draft. Its composer is empty,
+ * but it is taken: a new thread must not reopen it.
+ */
+export function isDraftCloudLaunching(draft: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): boolean {
+  const key = scopedThreadKey(scopeThreadRef(draft.environmentId, draft.threadId));
+  return useCloudLaunchStore.getState().launches[key] !== undefined;
 }
 
 export function beginCloudLaunch(
