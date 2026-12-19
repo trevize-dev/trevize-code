@@ -101,6 +101,7 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SourceControlIcon } from "./SourceControlIcon";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { uuidv4 } from "../../lib/uuid";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -507,8 +508,11 @@ function useEnvironmentOptions(
     return Arr.sort(
       options.filter(
         (environment) =>
-          canCreateProjectInEnvironment(environment.connectionState) ||
-          environment.environmentId === selectedEnvironmentId,
+          // Trevize Cloud has no folders to open or clone into: its projects are made from a
+          // workspace's repositories, which the desktop and web apps list.
+          environment.environmentId !== TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID &&
+          (canCreateProjectInEnvironment(environment.connectionState) ||
+            environment.environmentId === selectedEnvironmentId),
       ),
       environmentOptionOrder,
     );

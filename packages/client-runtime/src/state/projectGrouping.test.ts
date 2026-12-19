@@ -7,6 +7,7 @@ import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
+  resolveProjectDisplayTitle,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
@@ -300,6 +301,64 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.members).toHaveLength(1);
     expect(groups[0]?.representative.id).toBe("fresh");
     expect(groups[0]?.memberProjectRefs).toHaveLength(2);
+  });
+
+  it("lists a checkout of another project as that project, under its name", () => {
+    const cloudEnvironmentId = EnvironmentId.make("cloud");
+    const sandboxEnvironmentId = EnvironmentId.make("sandbox");
+    const local = makeProject("local", "/work/t3code");
+    const cloud = makeProject("cloud-project", "/trevize/cloud-project", {
+      environmentId: cloudEnvironmentId,
+      title: "T3 Code",
+      hasCustomTitle: true,
+    });
+    // A sandbox's project is no Git checkout and is titled by whoever started the session.
+    const sandbox = makeProject("sandbox-project", "/home/user/workspace", {
+      environmentId: sandboxEnvironmentId,
+      title: "Move sign-in for the v2 web app",
+      repositoryIdentity: null,
+      linkedProject: {
+        environmentId: cloud.environmentId,
+        id: cloud.id,
+        workspaceRoot: cloud.workspaceRoot,
+        repositoryIdentity: cloud.repositoryIdentity,
+      },
+    });
+
+    for (const mode of ["repository", "repository_path", "separate"] as const) {
+      const groups = buildProjectGroups({
+        projects: [sandbox, local, cloud],
+        settings: settings(mode),
+        preferredEnvironmentId: sandboxEnvironmentId,
+      });
+      const group = groups.find((candidate) =>
+        candidate.memberProjectRefs.some((ref) => ref.projectId === sandbox.id),
+      );
+      expect(group?.memberProjectRefs.map((ref) => ref.projectId)).toContain(cloud.id);
+      expect(group?.label).toBe("T3 Code");
+      expect(group?.representative.id).not.toBe(sandbox.id);
+      // It lists under the project without being one of its places: settings, removal and
+      // "run on" act on the members.
+      expect(group?.members.map((member) => member.project.id)).not.toContain(sandbox.id);
+      expect(groups).toHaveLength(mode === "separate" ? 2 : 1);
+      expect(resolveProjectDisplayTitle(sandbox, [sandbox, local, cloud], settings(mode))).toBe(
+        "T3 Code",
+      );
+    }
+
+    // The project is archived where it lives, whatever its checkouts say.
+    const archived = buildProjectGroups({
+      projects: [sandbox, { ...cloud, archivedAt: "2026-07-02T00:00:00.000Z" }],
+      settings: settings("repository"),
+    });
+    expect(archived).toHaveLength(1);
+    expect(archived[0]?.archived).toBe(true);
+
+    // Until the linked project is listed, the checkout is all there is to show.
+    const alone = buildProjectGroups({ projects: [sandbox], settings: settings("repository") });
+    expect(alone).toHaveLength(1);
+    expect(alone[0]?.representative.id).toBe(sandbox.id);
+    expect(alone[0]?.label).toBe(sandbox.title);
   });
 });
 

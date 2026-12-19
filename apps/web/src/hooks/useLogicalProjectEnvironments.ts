@@ -69,6 +69,10 @@ export function useLogicalProjectEnvironments(
     const seen = new Set<string>();
     for (const p of allProjects) {
       if (seen.has(p.environmentId)) continue;
+      // Trevize: a cloud session's sandbox is a checkout of the project for that session alone,
+      // not a machine to run its other threads on.
+      if (p.linkedProject !== undefined && p.environmentId !== activeProject.environmentId)
+        continue;
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       seen.add(p.environmentId);
       pushEnvironment(p.environmentId, p.id);

@@ -63,6 +63,10 @@ vi.mock("../trevize/Spaces", async (original) => ({
   ...(await original<typeof import("../trevize/Spaces")>()),
   useSpaces: () => ({ available: false, spaces: [], threads: [], environments: [], loaded: true }),
 }));
+vi.mock("../trevize/managedSandboxes", async (original) => ({
+  ...(await original<typeof import("../trevize/managedSandboxes")>()),
+  useNonManagedSandboxEnvironments: <T,>(environments: ReadonlyArray<T>) => environments,
+}));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),

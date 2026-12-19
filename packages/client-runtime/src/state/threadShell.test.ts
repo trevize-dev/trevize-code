@@ -19,13 +19,20 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import {
+  childThreadInputsTitle,
+  createEnvironmentThreadShellAtoms,
+  type MirroredThreads,
+} from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
-function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
+function makeHarness(
+  environmentIds: ReadonlyArray<EnvironmentId> = [environmentId],
+  mirrored: MirroredThreads | null = null,
+) {
   const connectionPhaseAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentConnectionPhase>("connected"),
   );
@@ -60,6 +67,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       snapshotAtom,
       connectionPhaseAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      mirroredThreadsAtom: Atom.make(mirrored),
     }),
   };
 }
@@ -112,6 +120,52 @@ describe("v2 thread shell lists", () => {
       ).toBe(other);
     }
     dispose();
+    registry.dispose();
+  });
+
+  it("lists a thread another environment mirrors once, where it runs", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness(
+      [environmentId, remoteEnvironmentId],
+      { mirror: environmentId, sources: new Set([remoteEnvironmentId]) },
+    );
+    const [shared, mirrorOnly, archivedAtSource] = ["shared", "mirror-only", "archived"].map(
+      (id) => ({ ...v2ThreadShell, id: ThreadId.make(id) }),
+    );
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [shared!, mirrorOnly!, archivedAtSource!],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [shared!, { ...archivedAtSource!, archivedAt: v2Now }],
+    });
+    const listed = (atom: typeof threads.quietThreadShellsAtom) =>
+      registry
+        .get(atom)
+        .map((thread) => `${thread.environmentId}:${thread.id}`)
+        .sort();
+    // The mirror's copy stays for a thread archived where it ran. Only navigation drops archives.
+    const once = [
+      `${environmentId}:archived`,
+      `${environmentId}:mirror-only`,
+      `${remoteEnvironmentId}:archived`,
+      `${remoteEnvironmentId}:shared`,
+    ];
+    expect(listed(threads.quietThreadShellsAtom)).toEqual(once);
+    expect(listed(threads.visibleThreadShellsAtom)).toEqual(once);
+    expect(listed(threads.navigationThreadShellsAtom)).toEqual(
+      once.filter((row) => row !== `${remoteEnvironmentId}:archived`),
+    );
+    // The mirror's copy still opens, so it is neither hidden nor missing.
+    const copy = { environmentId, threadId: shared!.id };
+    expect(registry.get(threads.threadShellAtom(copy))?.id).toBe("shared");
+    expect(registry.get(threads.hiddenThreadKeysAtom).size).toBe(0);
+    expect(registry.get(threads.mirroredThreadCopyKeysAtom).size).toBe(1);
+    expect(registry.get(threads.announcedElsewhereThreadKeysAtom).size).toBe(1);
+    // An environment that cannot be reached keeps its row and stops speaking for the thread.
+    registry.set(connectionPhaseAtom(remoteEnvironmentId), "offline");
+    expect(listed(threads.quietThreadShellsAtom)).toEqual(once);
+    expect(registry.get(threads.announcedElsewhereThreadKeysAtom).size).toBe(0);
     registry.dispose();
   });
 

@@ -58,6 +58,7 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
+  ProjectId,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -142,7 +143,7 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
-import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
+import { TrevizeCloudProjection, TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import { openSpaceMembers } from "../trevize/SpaceMembersDialog";
 import { openSpaceSettings } from "../trevize/SpaceSettingsDialog";
 import { SpaceBadge, openNewSpaceDialog, useSpaces } from "../trevize/Spaces";
@@ -175,6 +176,14 @@ import {
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { useCloudSessionRepository } from "../trevize/cloudSessions";
+import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
+import {
+  useAddLocalProjectToCloud,
+  useLocalProjectCloudOffer,
+} from "../trevize/cloudProjectActions";
+import { CLOUD_COMBINE_GROUP_PREFIX, useCloudProjectPalette } from "../trevize/cloudProjectPalette";
+import { addCloudProject as addCloudProjectCommand } from "../trevize/commands";
+import { useNonManagedSandboxEnvironments } from "../trevize/managedSandboxes";
 import {
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
@@ -731,6 +740,8 @@ function OpenCommandPaletteDialog(props: {
   const contextualCloudRepository = useCloudSessionRepository(
     contextualProject?.repositoryIdentity,
   );
+  const contextualCloudOffer = useLocalProjectCloudOffer(contextualProject);
+  const addLocalProjectToCloud = useAddLocalProjectToCloud();
   const { projectKeys: viewProjectKeys } = useWorkView();
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: projectGroupsByView(pickableProjectGroups(projectGroups), viewProjectKeys),
@@ -767,6 +778,8 @@ function OpenCommandPaletteDialog(props: {
       : null;
   };
 
+  // A sandbox Trevize started belongs to its session or space; projects are not added to it.
+  const addProjectEnvironments = useNonManagedSandboxEnvironments(environments);
   const compareAddProjectEnvironmentBaseOrder = (
     left: AddProjectEnvironmentOption,
     right: AddProjectEnvironmentOption,
@@ -780,7 +793,7 @@ function OpenCommandPaletteDialog(props: {
     );
   };
   const addProjectEnvironmentOptions = (() => {
-    const options = environments
+    const options = addProjectEnvironments
       .filter((environment) => canCreateProjectInEnvironment(environment.connection.phase))
       .map((environment): AddProjectEnvironmentOption => {
         const isPrimary = environment.entry.target._tag === "PrimaryConnectionTarget";
@@ -813,10 +826,16 @@ function OpenCommandPaletteDialog(props: {
 
     return options;
   })();
+  // A folder on a machine is the usual project; Trevize Cloud is the default only by itself.
   const defaultAddProjectEnvironmentId =
     addProjectEnvironmentOptions
       .filter((option) => option.isConnected)
-      .toSorted(compareAddProjectEnvironmentBaseOrder)[0]?.environmentId ?? null;
+      .toSorted(
+        (left, right) =>
+          Number(isTrevizeCloudEnvironment(left.environmentId)) -
+            Number(isTrevizeCloudEnvironment(right.environmentId)) ||
+          compareAddProjectEnvironmentBaseOrder(left, right),
+      )[0]?.environmentId ?? null;
   const wslAddProjectEnvironmentOption =
     addProjectEnvironmentOptions
       .filter((option) => {
@@ -853,8 +872,10 @@ function OpenCommandPaletteDialog(props: {
       desktopLocalBootstraps.find((bootstrap) => bootstrap.httpBaseUrl === displayUrl)?.id ?? null
     );
   })();
+  // Trevize Cloud has no folders to browse: its projects come from connected repositories.
+  const browseEnvironmentIsCloud = isTrevizeCloudEnvironment(browseEnvironmentId);
   const sourceControlDiscovery = useEnvironmentQuery(
-    browseEnvironmentId === null
+    browseEnvironmentId === null || browseEnvironmentIsCloud
       ? null
       : sourceControlEnvironment.discovery({
           environmentId: browseEnvironmentId,
@@ -877,7 +898,17 @@ function OpenCommandPaletteDialog(props: {
         )
       : "";
   const canBrowsePaths =
-    browseEnvironmentId !== null && !isRemoteProjectRepositoryStep && newProjectFlow === null;
+    browseEnvironmentId !== null &&
+    !browseEnvironmentIsCloud &&
+    !isRemoteProjectRepositoryStep &&
+    newProjectFlow === null;
+  const cloudProjectViewShown =
+    isTrevizeCloudEnvironment(addProjectEnvironmentId) ||
+    currentView?.groups[0]?.value.startsWith(CLOUD_COMBINE_GROUP_PREFIX) === true ||
+    (currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP &&
+      addProjectEnvironmentOptions.length === 1 &&
+      isTrevizeCloudEnvironment(addProjectEnvironmentOptions[0]?.environmentId));
+  const runAddCloudProject = useAtomCommand(addCloudProjectCommand, { reportFailure: false });
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
   const browseDirectoryPath = browsePath.directoryPath;
@@ -1282,10 +1313,72 @@ function OpenCommandPaletteDialog(props: {
     void navigate({ to: "/settings/source-control" });
   };
 
+  const addCloudProject = async (input: {
+    readonly workspaceId: string;
+    readonly repositories: ReadonlyArray<string>;
+  }): Promise<void> => {
+    const closeProjectView = captureProjectViewClose();
+    using projectOpen = captureProjectOpen();
+    const added = await runAddCloudProject(input);
+    if (added._tag === "Failure") {
+      if (isAtomCommandInterrupted(added)) return;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to add project`,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(added), m) ?? gt`An error occurred.`,
+        }),
+      );
+      return;
+    }
+    const { project, created } = added.value;
+    const projectRef = scopeProjectRef(
+      TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+      ProjectId.make(project.id),
+    );
+    // Trevize Cloud lists a new project once Trevize tells it; that is usually at once.
+    const listed = await waitForProject(projectRef, 10_000).catch(() => null);
+    if (listed === null) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: created ? gt`Project added` : gt`Already a project`,
+          description: gt`${{ project: project.name }} appears in the sidebar once Trevize Cloud lists it.`,
+        }),
+      );
+      closeProjectView();
+      return;
+    }
+    const opened = await settlePromise(() => openSyncedProject(projectRef, listed, projectOpen));
+    if (opened._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to open project`,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(opened), m) ?? gt`An error occurred.`,
+        }),
+      );
+      return;
+    }
+    closeProjectView();
+  };
+  // Trevize Cloud projects are made from the repositories a workspace has connected.
+  const cloudProjectPalette = useCloudProjectPalette({
+    shown: cloudProjectViewShown,
+    setQuery,
+    pushView: pushPaletteView,
+    addProject: addCloudProject,
+  });
+
   const buildAddProjectSourceGroups = (
     environmentId: EnvironmentId,
     readinessBySource: AddProjectRemoteSourceReadiness,
   ): CommandPaletteView["groups"] => {
+    if (isTrevizeCloudEnvironment(environmentId)) {
+      return cloudProjectPalette.sourceGroups(environmentId);
+    }
     const sourceItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [
       {
         kind: "action",
@@ -1423,12 +1516,19 @@ function OpenCommandPaletteDialog(props: {
   ): CommandPaletteActionItem => ({
     kind: "action",
     value,
-    searchTerms: [option.label, option.environmentId, option.isPrimary ? "this device" : ""],
+    searchTerms: [
+      option.label,
+      option.environmentId,
+      option.isPrimary ? "this device" : "",
+      ...(isTrevizeCloudEnvironment(option.environmentId) ? ["repository", "github"] : []),
+    ],
     title: option.label,
     description: option.isConnected
       ? option.isPrimary
         ? gt`This device`
-        : option.environmentId
+        : isTrevizeCloudEnvironment(option.environmentId)
+          ? gt`Repositories of your workspaces`
+          : option.environmentId
       : option.status,
     disabled: !option.isConnected,
     icon: <EnvironmentMachineIcon kind={option.machine} className={ITEM_ICON_CLASS} />,
@@ -1592,6 +1692,30 @@ function OpenCommandPaletteDialog(props: {
           // A cloud draft runs in a fresh sandbox, never in a local worktree.
           await handleNewThread(contextualProjectRef, { envMode: "cloud", worktreePath: null });
         },
+      });
+    }
+
+    if (contextualProject && contextualCloudOffer !== null) {
+      actionItems.push({
+        kind: "action",
+        value: "action:add-project-to-cloud",
+        searchTerms: ["add to trevize cloud", "cloud project", "cloud", "trevize", "sync", "link"],
+        title: (
+          <T>
+            Add{" "}
+            <span className="font-semibold">
+              <Var>{contextualProject.title}</Var>
+            </span>{" "}
+            to Trevize Cloud
+          </T>
+        ),
+        searchTitle: gt`Add ${{ project: contextualProject.title }} to Trevize Cloud`,
+        description:
+          contextualCloudOffer._tag === "Connect"
+            ? gt`Connect ${{ repository: contextualCloudOffer.repository }} on Trevize first`
+            : contextualCloudOffer.repository,
+        icon: <CloudIcon className={ITEM_ICON_CLASS} />,
+        run: () => addLocalProjectToCloud(contextualCloudOffer),
       });
     }
 
@@ -2244,26 +2368,29 @@ function OpenCommandPaletteDialog(props: {
           addProjectEnvironmentId,
           buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
         )
-      : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
-        ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
-          ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-            ? [
-                {
-                  value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-                },
-              ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-              ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+      : currentView?.groups[0]?.value.startsWith(CLOUD_COMBINE_GROUP_PREFIX)
+        ? cloudProjectPalette.combineGroups(currentView.groups[0].value)
+        : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
+          ? addProjectEntryGroups()
+          : currentView?.groups[0]?.value === "environments"
+            ? addProjectEnvironmentGroups
+            : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+              ? [
+                  {
+                    value: NEW_THREAD_IN_GROUP,
+                    label: gt`Projects`,
+                    // Every project archived and no "No project" home leaves only adding one.
+                    items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  },
+                ]
+              : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) &&
+                  portForwardItem
+                ? portForwardItem.groups
+                : currentView?.groups[0]?.value === "themes"
+                  ? changeThemeItem.groups
+                  : currentView?.groups[0]?.value === "appearance"
+                    ? changeAppearanceItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

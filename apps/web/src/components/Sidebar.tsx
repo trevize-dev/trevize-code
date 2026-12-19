@@ -277,6 +277,10 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SpacesSidebarSection, useSpaceEnvironmentIds } from "../trevize/Spaces";
 import { readCloudSessionEnvironmentIds } from "../trevize/cloudSessions";
+import {
+  readLocalProjectCloudOffer,
+  useAddLocalProjectToCloud,
+} from "../trevize/cloudProjectActions";
 import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1348,6 +1352,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const addLocalProjectToCloud = useAddLocalProjectToCloud();
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1356,6 +1361,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      // Trevize: a project on a machine can be added to Trevize Cloud from its repository.
+      const cloudOffer = readLocalProjectCloudOffer(group);
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1369,6 +1376,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
+              ...(cloudOffer === null
+                ? []
+                : [{ id: "add-to-cloud", label: gt`Add to Trevize Cloud` }]),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
             ],
             position,
@@ -1379,6 +1389,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "add-to-cloud":
+            if (cloudOffer !== null) void addLocalProjectToCloud(cloudOffer);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });

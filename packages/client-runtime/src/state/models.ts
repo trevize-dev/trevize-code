@@ -24,9 +24,23 @@ import type { M } from "gt-i18n";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
+/** What grouping needs of the project another one is linked to. */
+export interface LinkedProject {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  readonly workspaceRoot: OrchestrationProjectShell["workspaceRoot"];
+  readonly repositoryIdentity: OrchestrationProjectShell["repositoryIdentity"];
+}
+
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
   readonly isScratch?: true;
+  /**
+   * The project this one is a checkout of. A Trevize cloud session's sandbox holds the checkout
+   * in a plain folder, so its own server cannot tell which project that is; Trevize can. A linked
+   * project is listed as the project it links to and never names it.
+   */
+  readonly linkedProject?: LinkedProject;
 }
 
 /**

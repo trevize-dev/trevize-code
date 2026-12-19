@@ -2,6 +2,7 @@ export * as TrevizeApi from "./api.ts";
 // Flat so consumers' inferred command types can name it.
 export { TrevizeApiError, TrevizeRepositoryNotConnectedError } from "./api.ts";
 export * as TrevizeCloudProjection from "./cloudProjection.ts";
+export * as TrevizeCloudProjects from "./cloudProjects.ts";
 export * as TrevizeCloudHandoff from "./cloudHandoff.ts";
 export { CloudHandoffSandboxError } from "./cloudHandoff.ts";
 export * as TrevizeCloudSession from "./cloudSession.ts";
