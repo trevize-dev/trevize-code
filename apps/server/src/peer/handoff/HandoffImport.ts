@@ -25,6 +25,24 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
+/** Where a bundle lands and how its checkout is made. */
+interface BundleTarget {
+  readonly projectId: ProjectId;
+  readonly project: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
+  };
+  readonly handoffId: string;
+  readonly fenced: boolean;
+}
+
+interface BundleRefs {
+  readonly branch: string | null;
+  readonly tip: string;
+  readonly snapshot: string;
+  readonly repository?: string | undefined;
+}
+
 /**
  * The checkout a handed-off thread works in here: its uploaded bundle, applied in a
  * new worktree of the project's repository with the bundle's key (the project folder
@@ -33,23 +51,16 @@ import * as HandoffGit from "./HandoffGit.ts";
 export class HandoffImport extends Context.Service<
   HandoffImport,
   {
-    readonly applyBundle: (input: {
-      readonly projectId: ProjectId;
-      readonly project: {
-        readonly workspaceRoot: string;
-        readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
-      };
-      readonly handoffId: string;
-      readonly uploadOwner: string;
-      readonly fenced: boolean;
-      readonly bundle: {
-        readonly attachmentId: string;
-        readonly branch: string | null;
-        readonly tip: string;
-        readonly snapshot: string;
-        readonly repository?: string | undefined;
-      };
-    }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    readonly applyBundle: (
+      input: BundleTarget & {
+        readonly uploadOwner: string;
+        readonly bundle: BundleRefs & { readonly attachmentId: string };
+      },
+    ) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    /** The same, from a bundle file this environment fetched itself, as a pulled move does. */
+    readonly applyBundleFile: (
+      input: BundleTarget & { readonly bundlePath: string; readonly bundle: BundleRefs },
+    ) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
@@ -64,7 +75,7 @@ const make = Effect.gen(function* () {
 
   /** The project's repository with `key`, else the project folder as before keys were sent. */
   const repositoryRoot = Effect.fn("HandoffImport.repositoryRoot")(function* (
-    project: Parameters<HandoffImport["Service"]["applyBundle"]>[0]["project"],
+    project: BundleTarget["project"],
     key: string | undefined,
   ) {
     const matches = (folder: string) =>
@@ -81,6 +92,76 @@ const make = Effect.gen(function* () {
       if (yield* matches(folder.path)) return folder.path;
     }
     return project.workspaceRoot;
+  });
+
+  const applyBundleFile: HandoffImport["Service"]["applyBundleFile"] = Effect.fn(
+    "HandoffImport.applyBundleFile",
+  )(function* (input) {
+    const currentSettings = yield* settings.getSettings.pipe(
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            // Known pre-import failure: let the source thread fail cleanly instead of retrying forever.
+            code: "invalid_request",
+            message: "Could not read server settings for this project. Try moving again.",
+          }),
+      ),
+    );
+    const worktreesSetting = currentSettings.worktreesDirectory;
+    const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
+      .worktreeSubmodules;
+    const parent = resolveWorktreesDirectory(
+      worktreesSetting,
+      config.worktreesDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (parent === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This environment's worktree location is not usable. Fix it in Settings → Storage.",
+      });
+    }
+    // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
+    // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
+    const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
+    const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
+    const repoRoot = yield* repositoryRoot(input.project, input.bundle.repository);
+    const preferred = path.join(parent, path.basename(repoRoot), name);
+    // An earlier move of the same branch may still have its checkout there.
+    const worktreePath = (yield* fileSystem
+      .exists(preferred)
+      .pipe(Effect.orElseSucceed(() => true)))
+      ? `${preferred}-${input.handoffId.slice(0, 8)}`
+      : preferred;
+    const applied = yield* git
+      .apply({
+        repoRoot,
+        worktreePath,
+        handoffId: input.handoffId,
+        bundlePath: input.bundlePath,
+        branch: input.bundle.branch,
+        tip: input.bundle.tip,
+        snapshot: input.bundle.snapshot,
+        submodules,
+        fenced: input.fenced,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              // Git setup failures occur before the imported thread is written.
+              code: "invalid_request",
+              message: error.message,
+            }),
+        ),
+      );
+    return {
+      worktreePath,
+      branch: applied.branch,
+      undo: applied.undo,
+    } satisfies ThreadImportService.ImportedWorkspace;
   });
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
@@ -114,76 +195,12 @@ const make = Effect.gen(function* () {
       Effect.ignore,
       Effect.andThen(uploadOwners.forget(input.bundle.attachmentId)),
     );
-    return yield* Effect.gen(function* () {
-      const currentSettings = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              // Known pre-import failure: let the source thread fail cleanly instead of retrying forever.
-              code: "invalid_request",
-              message: "Could not read server settings for this project. Try moving again.",
-            }),
-        ),
-      );
-      const worktreesSetting = currentSettings.worktreesDirectory;
-      const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
-        .worktreeSubmodules;
-      const parent = resolveWorktreesDirectory(
-        worktreesSetting,
-        config.worktreesDir,
-        path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (parent === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "This environment's worktree location is not usable. Fix it in Settings → Storage.",
-        });
-      }
-      // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
-      // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
-      const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
-      const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const repoRoot = yield* repositoryRoot(input.project, input.bundle.repository);
-      const preferred = path.join(parent, path.basename(repoRoot), name);
-      // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
-      const applied = yield* git
-        .apply({
-          repoRoot,
-          worktreePath,
-          handoffId: input.handoffId,
-          bundlePath,
-          branch: input.bundle.branch,
-          tip: input.bundle.tip,
-          snapshot: input.bundle.snapshot,
-          submodules,
-          fenced: input.fenced,
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({
-                // Git setup failures occur before the imported thread is written.
-                code: "invalid_request",
-                message: error.message,
-              }),
-          ),
-        );
-      return {
-        worktreePath,
-        branch: applied.branch,
-        undo: applied.undo,
-      } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    return yield* applyBundleFile({ ...input, bundlePath }).pipe(
+      Effect.ensuring(cleanupPendingUpload),
+    );
   });
 
-  return HandoffImport.of({ applyBundle });
+  return HandoffImport.of({ applyBundle, applyBundleFile });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

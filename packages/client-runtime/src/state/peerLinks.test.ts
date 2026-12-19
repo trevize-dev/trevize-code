@@ -22,7 +22,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadPullOptions,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -188,5 +192,57 @@ describe("linkThroughRoutes", () => {
         urls: ["https://open.example"],
       },
     ]);
+  });
+});
+
+describe("threadPullOptions", () => {
+  const hosts = [
+    { environmentId: id("laptop"), label: "Laptop", links: [link("sandbox")] },
+    {
+      environmentId: id("desk"),
+      label: "Desk",
+      links: [link("sandbox", { access: "approval-required" })],
+    },
+    { environmentId: id("tablet"), label: "Tablet", links: [link("elsewhere")] },
+    { environmentId: id("server"), label: "Server", links: [link("sandbox")] },
+  ];
+
+  it("offers machines linked to the thread's machine that it cannot reach itself", () => {
+    expect(
+      threadPullOptions({
+        sourceEnvironmentId: id("sandbox"),
+        sourceExports: true,
+        // The sandbox links to the server itself, so it moves threads there on its own.
+        sourceLinks: new Set([id("server")]),
+        hosts,
+        now,
+      }),
+    ).toEqual([
+      {
+        environmentId: id("laptop"),
+        label: "Laptop",
+        projectId: null,
+        reason: null,
+        projectSelectionRequired: true,
+      },
+      {
+        environmentId: id("desk"),
+        label: "Desk",
+        projectId: null,
+        reason: "Its link to this machine is not full access, so it cannot take threads from here.",
+      },
+    ]);
+  });
+
+  it("offers none from a machine that cannot hand threads over yet", () => {
+    expect(
+      threadPullOptions({
+        sourceEnvironmentId: id("sandbox"),
+        sourceExports: false,
+        sourceLinks: new Set(),
+        hosts,
+        now,
+      }),
+    ).toEqual([]);
   });
 });

@@ -2,6 +2,10 @@ import {
   type EnvironmentId,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
+  OrchestratorMcpThreadExportInput,
+  OrchestratorMcpThreadExportResult,
+  OrchestratorMcpThreadExportSettleInput,
+  OrchestratorMcpThreadExportSettleResult,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
@@ -60,6 +64,18 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadReadInput,
     ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
+    /** `t3_thread_export` there: starts moving one of its threads here. */
+    readonly exportThread: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      input: OrchestratorMcpThreadExportInput,
+    ) => Effect.Effect<OrchestratorMcpThreadExportResult, OrchestratorMcpFailure>;
+    /** `t3_thread_export_settle` there: how the move `exportThread` started ended here. */
+    readonly settleExport: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      input: OrchestratorMcpThreadExportSettleInput,
+    ) => Effect.Effect<OrchestratorMcpThreadExportSettleResult, OrchestratorMcpFailure>;
     /** `t3_thread_interrupt` there. */
     readonly interruptThread: (
       scope: Scope,
@@ -216,6 +232,26 @@ const make = Effect.gen(function* () {
       input,
     );
 
+  const exportThread: PeerForwarding["Service"]["exportThread"] = (scope, environmentId, input) =>
+    forward<OrchestratorMcpThreadExportResult>(
+      scope,
+      "t3_thread_export",
+      OrchestratorMcpThreadExportInput,
+      OrchestratorMcpThreadExportResult,
+      environmentId,
+      input,
+    );
+
+  const settleExport: PeerForwarding["Service"]["settleExport"] = (scope, environmentId, input) =>
+    forward<OrchestratorMcpThreadExportSettleResult>(
+      scope,
+      "t3_thread_export_settle",
+      OrchestratorMcpThreadExportSettleInput,
+      OrchestratorMcpThreadExportSettleResult,
+      environmentId,
+      input,
+    );
+
   const interruptThread: PeerForwarding["Service"]["interruptThread"] = (
     scope,
     environmentId,
@@ -312,6 +348,8 @@ const make = Effect.gen(function* () {
   return PeerForwarding.of({
     call,
     readThread,
+    exportThread,
+    settleExport,
     interruptThread,
     waitForThread,
     links: listLinks,

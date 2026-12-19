@@ -7,6 +7,10 @@ import {
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpEnvironmentUnlinkInput,
   OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpThreadExportInput,
+  OrchestratorMcpThreadExportResult,
+  OrchestratorMcpThreadExportSettleInput,
+  OrchestratorMcpThreadExportSettleResult,
   OrchestratorMcpThreadHandoffInput,
   OrchestratorMcpThreadHandoffResult,
   OrchestratorMcpCreateThreadsInput,
@@ -339,6 +343,35 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const ThreadExportTool = Tool.make("t3_thread_export", {
+  description:
+    "Start moving a thread here to the calling linked environment, which pulls it. Returns its conversation and a URL for its git bundle. The thread takes no turns until t3_thread_export_settle.",
+  parameters: OrchestratorMcpThreadExportInput,
+  success: OrchestratorMcpThreadExportResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, ThreadHandoff.ThreadHandoff],
+})
+  .annotate(Tool.Title, "Hand a thread to the linked environment that pulls it")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  // A linked environment's pull calls this; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+const ThreadExportSettleTool = Tool.make("t3_thread_export_settle", {
+  description:
+    "Report how a pull that t3_thread_export started ended: the thread arrived as `arrived`, or failed with `error` and stays here.",
+  parameters: OrchestratorMcpThreadExportSettleInput,
+  success: OrchestratorMcpThreadExportSettleResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, ThreadHandoff.ThreadHandoff],
+})
+  .annotate(Tool.Title, "Finish a pulled thread move")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
     "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
@@ -403,4 +436,6 @@ export const OrchestratorToolkit = Toolkit.make(
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,
   ThreadHandoffTool,
+  ThreadExportTool,
+  ThreadExportSettleTool,
 );

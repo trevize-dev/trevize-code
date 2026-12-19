@@ -8,8 +8,14 @@ import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-
 import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
+  threadPullOptions,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  type ThreadHandoffOption,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -203,4 +209,46 @@ export function useLinkBackOffers(
     offerFor: (targetId: EnvironmentId | null): LinkBackOffer =>
       (targetId === null ? undefined : offers.get(targetId)) ?? NOT_OFFERED,
   };
+}
+
+/**
+ * The client's other machines that can take a thread of `sourceId` by pulling it over their own
+ * full-access link to it: how a thread leaves a machine that cannot reach them, like a cloud
+ * sandbox. `pushTargets` are the machines the source offers itself. Reads those machines' links
+ * only while `enabled`: listing asks every machine they link to whether it answers.
+ */
+export function useThreadPullOptions(
+  sourceId: EnvironmentId,
+  pushTargets: ReadonlyArray<ThreadHandoffOption>,
+  enabled: boolean,
+): ReadonlyArray<ThreadHandoffOption> {
+  const { environments } = useEnvironments();
+  const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const nowMinute = useNowMinute();
+  const source = environments.find((environment) => environment.environmentId === sourceId);
+  const hosts = environments.filter(
+    (environment) =>
+      enabled &&
+      environment.environmentId !== sourceId &&
+      environment.connection.phase === "connected" &&
+      offersLinkedEnvironments(environment.serverConfig) &&
+      writable.has(environment.environmentId),
+  );
+  const lists = useAtomValue(
+    peerLinkListsAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
+  );
+  return threadPullOptions({
+    sourceEnvironmentId: sourceId,
+    sourceExports: source?.serverConfig?.environment.capabilities.threadExport === true,
+    sourceLinks: new Set(pushTargets.map((option) => option.environmentId)),
+    hosts: hosts.map((host, index) => {
+      const list = lists[index];
+      return {
+        environmentId: host.environmentId,
+        label: host.entry.target.label,
+        links: list?._tag === "Success" ? list.value.links : [],
+      };
+    }),
+    now: DateTime.makeUnsafe(nowMinute),
+  });
 }

@@ -647,6 +647,7 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  threadHandoffPull: "threadHandoff.pull",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1068,6 +1069,20 @@ const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
   /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
   payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
   success: Schema.Struct({}),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+/**
+ * Moves `threadId` of the linked environment `environmentId` here, into `projectId`, over this
+ * environment's link to it: for a thread whose environment cannot reach this one.
+ */
+const WsThreadHandoffPullRpc = Rpc.make(WS_METHODS.threadHandoffPull, {
+  payload: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+  }),
+  success: Schema.Struct({ threadId: ThreadId }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -2751,6 +2766,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
+  WsThreadHandoffPullRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

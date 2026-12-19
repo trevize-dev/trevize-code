@@ -201,6 +201,11 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * When the destination asked for the thread, as ISO text. It pulls the thread over its own
+     * link and reports the outcome, since this environment may have no route to it.
+     */
+    pulledAt: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),

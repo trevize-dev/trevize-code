@@ -756,6 +756,56 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
+/**
+ * Asks for a thread here to move to the caller's environment, which pulls it: for a caller this
+ * environment cannot reach. The thread stops taking turns until `t3_thread_export_settle`.
+ */
+export const OrchestratorMcpThreadExportInput = Schema.Struct({
+  threadId: ThreadId,
+  /** The caller's own environment, where the thread lands. */
+  destinationEnvironmentId: EnvironmentId,
+});
+export type OrchestratorMcpThreadExportInput = typeof OrchestratorMcpThreadExportInput.Type;
+
+/** What the caller imports: the same fields a push sends to `t3_thread_import`. */
+export const OrchestratorMcpThreadExportResult = Schema.Struct({
+  handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+  continuationPrompt: OrchestratorMcpPrompt,
+  /** The thread's git work. `relativeUrl` downloads the bundle from this environment. */
+  bundle: Schema.optional(
+    Schema.Struct({
+      relativeUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      sizeBytes: Schema.Number,
+      branch: Schema.NullOr(GitRefName),
+      tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      repository: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+    }),
+  ),
+});
+export type OrchestratorMcpThreadExportResult = typeof OrchestratorMcpThreadExportResult.Type;
+
+/** Ends an export: the thread continues there as `threadId`, or stays here after `error`. */
+export const OrchestratorMcpThreadExportSettleInput = Schema.Struct({
+  threadId: ThreadId,
+  handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  outcome: Schema.Union([
+    Schema.Struct({ arrived: ThreadId }),
+    Schema.Struct({ error: Schema.String.check(Schema.isMaxLength(2_000)) }),
+  ]),
+});
+export type OrchestratorMcpThreadExportSettleInput =
+  typeof OrchestratorMcpThreadExportSettleInput.Type;
+
+export const OrchestratorMcpThreadExportSettleResult = Schema.Struct({});
+export type OrchestratorMcpThreadExportSettleResult =
+  typeof OrchestratorMcpThreadExportSettleResult.Type;
+
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({

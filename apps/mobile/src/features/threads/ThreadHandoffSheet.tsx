@@ -20,6 +20,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { continueThreadInCloud, useCloudHandoffOption } from "../cloud/cloudHandoff";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { useThreadPullOptions } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,6 +44,9 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const pull = useAtomCommand(threadHandoffEnvironment.pull, { reportFailure: false });
+  // Machines this one cannot reach, such as yours from a cloud sandbox, take the thread themselves.
+  const pulls = useThreadPullOptions(environmentId, targets.data?.options ?? []);
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,10 +66,18 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     void Haptics.selectionAsync();
     setStarting(target);
     setError(null);
-    const result = await start({
-      environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
-    });
+    const pulling = pulls.some((option) => option.environmentId === target);
+    const result =
+      pulling && projectId !== undefined
+        ? await pull({ environmentId: target, input: { environmentId, threadId, projectId } })
+        : await start({
+            environmentId,
+            input: {
+              threadId,
+              environmentId: target,
+              ...(projectId === undefined ? {} : { projectId }),
+            },
+          });
     setStarting(null);
     if (result._tag === "Success") {
       // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
@@ -77,7 +89,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
   };
 
-  const options = targets.data?.options ?? [];
+  const options = [...(targets.data?.options ?? []), ...pulls];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
@@ -130,7 +142,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           </Text>
         </Pressable>
       ) : null}
-      {targets.data === null ? (
+      {targets.data === null && pulls.length === 0 ? (
         <Text className="pt-4 text-sm text-foreground-muted">
           {targets.error ?? gt`Asking linked machines…`}
         </Text>

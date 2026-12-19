@@ -12,6 +12,7 @@ import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentMachines } from "~/state/environments";
+import { useThreadPullOptions } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -62,6 +63,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const pull = useAtomCommand(threadHandoffEnvironment.pull, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [cloudWorkspaceId, setCloudWorkspaceId] = useState<string | null>(null);
   const [cloudProjectId, setCloudProjectId] = useState<string | null>(null);
@@ -71,9 +73,16 @@ function ThreadHandoffDialog({
     );
   const cloudCreating = cloudDialogState.status === "creating";
   const cloud = useCloudHandoffOption(threadRef);
-  const options = [...(cloud === null ? [] : [cloud.option]), ...(targets.data?.options ?? [])];
+  // Machines this one cannot reach, such as yours from a cloud sandbox, take the thread themselves.
+  const pulls = useThreadPullOptions(threadRef.environmentId, targets.data?.options ?? [], true);
+  const options = [
+    ...(cloud === null ? [] : [cloud.option]),
+    ...(targets.data?.options ?? []),
+    ...pulls,
+  ];
   const chosen = defaultHandoffTarget(options, picked);
   const toCloud = cloud !== null && chosen?.environmentId === cloud.option.environmentId;
+  const toPuller = pulls.some((option) => option.environmentId === chosen?.environmentId);
   const needsProject = !toCloud && chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
@@ -134,14 +143,25 @@ function ThreadHandoffDialog({
       return;
     }
     onClose();
-    void start({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        environmentId: chosen.environmentId,
-        ...(projectId === undefined ? {} : { projectId }),
-      },
-    }).then((result) => {
+    const moving =
+      toPuller && projectId !== undefined
+        ? pull({
+            environmentId: chosen.environmentId,
+            input: {
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+              projectId,
+            },
+          })
+        : start({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              environmentId: chosen.environmentId,
+              ...(projectId === undefined ? {} : { projectId }),
+            },
+          });
+    void moving.then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       toastManager.add(
@@ -174,12 +194,15 @@ function ThreadHandoffDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {targets.data === null && targets.error === null && cloud === null ? (
+          {targets.data === null &&
+          targets.error === null &&
+          cloud === null &&
+          pulls.length === 0 ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />
               <T>Asking linked machines…</T>
             </p>
-          ) : targets.data === null && cloud === null ? (
+          ) : targets.data === null && cloud === null && pulls.length === 0 ? (
             <p role="alert" className="text-destructive text-sm">
               {targets.error}
             </p>

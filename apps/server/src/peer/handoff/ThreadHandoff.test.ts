@@ -29,6 +29,8 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
+import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -57,10 +59,13 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as SourceControlDriversModule from "../../sourceControl/builtInDrivers.ts";
+import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
@@ -219,8 +224,6 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(PeerForwarding.PeerForwarding)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
-  // The box takes moves; it never starts one.
-  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
 
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
@@ -229,6 +232,8 @@ const serveBox = (
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
+  /** Whether the box hands its own threads to a linked environment that pulls them. */
+  exports = false,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -260,15 +265,35 @@ const serveBox = (
         Layer.build,
       ),
     );
+    const layerProjectsHere = layerProjects(projects).pipe(
+      Layer.provideMerge(RepositoryIdentityResolver.layer),
+    );
+    // Its own moves need no links: a pull only answers the environment that asked.
+    const layerHandoff = exports
+      ? ThreadHandoff.layer.pipe(
+          Layer.provide(ThreadImportService.layer),
+          Layer.provide(HandoffImport.layer),
+          Layer.provide(HandoffGit.layer),
+          Layer.provide(Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) })),
+          Layer.provide(layerProjectsHere),
+          Layer.provide(
+            Layer.succeed(ServerEnvironment.ServerEnvironment, {
+              getEnvironmentId: Effect.succeed(box.environmentId),
+              getDescriptor: Effect.succeed(box),
+            }),
+          ),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(FetchHttpClient.layer),
+        )
+      : Layer.mock(ThreadHandoff.ThreadHandoff)({});
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
+      Layer.provide(layerHandoff),
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
-      Layer.provide(
-        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
-      ),
+      Layer.provide(layerProjectsHere),
       Layer.provide(
         Layer.mock(GitVcsDriver.GitVcsDriver)({
           listWorktreePaths: () => Effect.succeed([]),
@@ -279,8 +304,27 @@ const serveBox = (
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
     );
-    const served = yield* servePeer(box, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
-      Effect.provide(Layer.merge(layerCore, layerUploads)),
+    const served = yield* servePeer(
+      box,
+      tools,
+      // Uploads come in for moves here; bundles go out for pulls from here.
+      Layer.mergeAll(ServerHttp.layerAttachmentUploadRoute, ServerHttp.layerAssetRoute),
+    ).pipe(
+      Effect.provide(
+        RepositoryIdentityResolver.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerCore,
+              layerUploads,
+              // The asset route serves more than attachments; a bundle needs none of the rest.
+              Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({}),
+              Layer.succeed(SourceControlDrivers, SourceControlDriversModule.fromInstances([])),
+              Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+              Layer.mock(WorkspacePreviewRevisions.WorkspacePreviewRevisions)({}),
+            ),
+          ),
+        ),
+      ),
     );
     return {
       ...served,
@@ -365,6 +409,10 @@ const makeLaptop = (
           ).pipe(Layer.provide(HandoffGit.layer));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
+      // What a pull here needs to import and an export here to offer its bundle.
+      Layer.provide(
+        Layer.mergeAll(ThreadImportService.layer, HandoffImport.layer, AssetSigner.layer),
+      ),
       Layer.provide(handoffGit),
       Layer.provide(
         Layer.mock(TaskFolders.TaskFolders)({
@@ -614,6 +662,93 @@ it.live.each([0, 2])(
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread on an environment with no route back is pulled over the link to it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        boxTurns,
+        [projectAt("project:box", boxRepo)],
+        true,
+      );
+      const a = yield* makeLaptop(laptopRepo, laptopTurns);
+      yield* linkTo(a.links, b, "full-access");
+
+      // The thread lives on the box, which has no link to the laptop.
+      const boxThread = ThreadId.make("thread:box-login");
+      yield* b.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:box-login"),
+        threadId: boxThread,
+        projectId: ProjectId.make("project:box"),
+        title: "Flaky login test",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: boxRepo,
+      });
+      yield* b.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:box-login"),
+        threadId: boxThread,
+        messageId: MessageId.make("message:box-login:1"),
+        text: "BOX_QUESTION: why does the login test flake?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(b.orchestrator, boxThread);
+      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(boxRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(boxRepo, ["commit", "--quiet", "-am", "unpushed fix"]);
+      yield* fileSystem.writeFileString(
+        path.join(boxRepo, "app.ts"),
+        "export const version = 3;\n",
+      );
+
+      const pulled = yield* a.handoff.pull({
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        projectId: ProjectId.make("project:laptop"),
+      });
+
+      // On the laptop: its own thread, with the history and the work.
+      const here = yield* idle(a.orchestrator, pulled.threadId);
+      expect(here.thread.linkOrigin).toBeUndefined();
+      expect(here.messages.some((message) => message.text.includes("BOX_QUESTION"))).toBe(true);
+      const [firstTurn] = yield* Ref.get(laptopTurns);
+      expect(firstTurn?.text).toContain("Continue where it left off.");
+      const worktree = here.thread.worktreePath!;
+      expect(here.thread.branch).toBe("fix/login");
+      expect((yield* git(worktree, ["log", "-1", "--format=%s"])).trim()).toBe("unpushed fix");
+      expect(yield* fileSystem.readFileString(path.join(worktree, "app.ts"))).toBe(
+        "export const version = 3;\n",
+      );
+
+      // On the box: read-only, pointing at the laptop.
+      const there = yield* b.orchestrator.getThreadProjection(boxThread);
+      expect(there.thread.handoff).toMatchObject({
+        state: "departed",
+        environmentId: laptop.environmentId,
+        threadId: pulled.threadId,
+      });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moved into a project of several repositories lands in its own", () =>

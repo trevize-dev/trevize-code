@@ -4,12 +4,19 @@ import {
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
-import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  threadPullHosts,
+  threadPullOptions,
+} from "@t3tools/client-runtime/state/peerLinks";
+import type { EnvironmentId, ThreadHandoffOption } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments } from "./environments";
+import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
@@ -83,5 +90,35 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+  });
+}
+
+/**
+ * The user's other machines that can take a thread of `sourceId` by pulling it over their own
+ * full-access link to it: how a thread leaves a machine that cannot reach them, like a cloud
+ * sandbox. `pushTargets` are the machines the source offers itself.
+ */
+export function useThreadPullOptions(
+  sourceId: EnvironmentId,
+  pushTargets: ReadonlyArray<ThreadHandoffOption>,
+): ReadonlyArray<ThreadHandoffOption> {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const hosts = threadPullHosts(sourceId, presentations);
+  const lists = useAtomValue(
+    peerLinkEnvironment.listsOf(hosts.map((host) => host.environmentId).join("\n")),
+  );
+  return threadPullOptions({
+    sourceEnvironmentId: sourceId,
+    sourceExports:
+      presentations.get(sourceId)?.serverConfig?.environment.capabilities.threadExport === true,
+    sourceLinks: new Set(pushTargets.map((option) => option.environmentId)),
+    hosts: hosts.map((host, index) => {
+      const list = lists[index];
+      return {
+        ...host,
+        links: list !== undefined && AsyncResult.isSuccess(list) ? list.value.links : [],
+      };
+    }),
+    now: DateTime.nowUnsafe(),
   });
 }
