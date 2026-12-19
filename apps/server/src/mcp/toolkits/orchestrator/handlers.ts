@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadHandoffError } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -12,6 +12,32 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+
+/** A move's failure, as an agent or a linked environment hears it. */
+const handoffFailure = (error: ThreadHandoffError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "not_found"
+        ? "thread_not_found"
+        : error.reason === "refused"
+          ? "invalid_request"
+          : "orchestration_error",
+    message: error.message,
+  });
+
+/** The calling link, which must be full access: it takes the thread, code and all. */
+const requireFullAccessLink = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.client?.linked === true && scope.client.access === "full-access"
+      ? Effect.succeed(scope.client)
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment with full access can move a thread there.",
+          }),
+        ),
+  ),
+);
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -215,20 +241,7 @@ const handlers = {
             projectId: input.projectId,
             continuationPrompt: input.continuationPrompt,
           })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code:
-                    error.reason === "not_found"
-                      ? "thread_not_found"
-                      : error.reason === "refused"
-                        ? "invalid_request"
-                        : "orchestration_error",
-                  message: error.message,
-                }),
-            ),
-          );
+          .pipe(Effect.mapError(handoffFailure));
         return {
           state: "proposed" as const,
           environmentId: proposed.environmentId ?? null,
@@ -237,6 +250,31 @@ const handlers = {
             proposed.label === undefined ? "" : ` to ${proposed.label}`
           } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
+      }),
+  ),
+  // The giving half of a pull: only a full-access link may take a thread away.
+  t3_thread_export: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const client = yield* requireFullAccessLink;
+        const handoff = yield* ThreadHandoff.ThreadHandoff;
+        return yield* handoff
+          .exportThread({
+            threadId: input.threadId,
+            destination: { environmentId: input.destinationEnvironmentId, label: client.label },
+          })
+          .pipe(Effect.mapError(handoffFailure));
+      }),
+  ),
+  t3_thread_export_settle: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        yield* requireFullAccessLink;
+        const handoff = yield* ThreadHandoff.ThreadHandoff;
+        yield* handoff.settleExport(input).pipe(Effect.mapError(handoffFailure));
+        return {};
       }),
   ),
   t3_environment_links: McpToolAccess.reads(() =>

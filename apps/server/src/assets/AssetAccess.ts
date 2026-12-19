@@ -1027,6 +1027,32 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
+/**
+ * A download URL for a stored attachment, for a server that fetches it itself (a pulled move's
+ * bundle): no media checks, only the signature the asset route verifies.
+ */
+export const issueAttachmentDownloadUrl = Effect.fn("AssetAccess.issueAttachmentDownloadUrl")(
+  function* (input: {
+    readonly attachmentId: string;
+    readonly fileName: string;
+    readonly mimeType: string;
+  }) {
+    const claims: AssetClaims = {
+      version: 1,
+      kind: "attachment",
+      attachmentId: input.attachmentId,
+      download: true,
+      fileName: input.fileName,
+      mimeType: input.mimeType,
+      expiresAt: (yield* Clock.currentTimeMillis) + ASSET_TOKEN_TTL_MS,
+    };
+    const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+    const signer = yield* AssetSigner.AssetSigner;
+    const signature = yield* signer.sign(encodedPayload);
+    return `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signature}/${encodeURIComponent(input.fileName)}`;
+  },
+);
+
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,

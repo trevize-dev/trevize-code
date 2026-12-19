@@ -3651,6 +3651,10 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.adopt(threadId)),
             Effect.as({}),
           ),
+        [WS_METHODS.threadHandoffPull]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.pull(input)),
+          ),
         [WS_METHODS.threadHandoffCancel]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.cancel(input)),

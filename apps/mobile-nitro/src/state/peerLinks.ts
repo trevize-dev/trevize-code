@@ -11,13 +11,21 @@ import {
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
+  threadPullHosts,
+  threadPullOptions,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+  type ThreadHandoffOption,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
@@ -28,6 +36,7 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { useEnvironmentsWithScope } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -155,4 +164,39 @@ export async function mintPairingCodeOn(
   return result._tag === "Success"
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
+}
+
+/**
+ * The user's other machines that can take a thread of `sourceId` by pulling it over their own
+ * full-access link to it: how a thread leaves a machine that cannot reach them, like a cloud
+ * sandbox. `pushTargets` are the machines the source offers itself.
+ */
+export function useThreadPullOptions(
+  sourceId: EnvironmentId,
+  pushTargets: ReadonlyArray<ThreadHandoffOption>,
+): ReadonlyArray<ThreadHandoffOption> {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const candidates = useMemo(
+    () => threadPullHosts(sourceId, presentations),
+    [sourceId, presentations],
+  );
+  const operable = useEnvironmentsWithScope(candidates, AuthOrchestrationOperateScope);
+  const hosts = candidates.filter((host) => operable.has(host.environmentId));
+  const lists = useAtomValue(
+    peerLinkEnvironment.listsOf(hosts.map((host) => host.environmentId).join("\n")),
+  );
+  return threadPullOptions({
+    sourceEnvironmentId: sourceId,
+    sourceExports:
+      presentations.get(sourceId)?.serverConfig?.environment.capabilities.threadExport === true,
+    sourceLinks: new Set(pushTargets.map((option) => option.environmentId)),
+    hosts: hosts.map((host, index) => {
+      const list = lists[index];
+      return {
+        ...host,
+        links: list !== undefined && AsyncResult.isSuccess(list) ? list.value.links : [],
+      };
+    }),
+    now: DateTime.nowUnsafe(),
+  });
 }

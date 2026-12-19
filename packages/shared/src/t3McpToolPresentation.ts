@@ -452,6 +452,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",
   ),
+  t3_thread_export: tool(
+    ["Hand over", "Handing over", "Handed over", "a thread to another environment"],
+    "thread-update",
+  ),
+  t3_thread_export_settle: tool(
+    ["Finish", "Finishing", "Finished", "a thread move"],
+    "thread-update",
+  ),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
   t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),

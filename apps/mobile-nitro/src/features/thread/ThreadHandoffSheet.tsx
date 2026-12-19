@@ -16,7 +16,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { threadHandoffEnvironment, useThreadPullOptions } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -55,23 +55,35 @@ export function ThreadHandoffSheet() {
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
 
+  // Machines this one cannot reach, such as yours from a cloud sandbox, take the thread themselves.
+  const pulls = useThreadPullOptions(environmentId, targetsData?.options ?? []);
+
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
     impactHaptic();
     setStarting(target);
     setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadHandoffEnvironment.start,
-      {
-        environmentId,
-        input: {
-          threadId,
-          environmentId: target,
-          ...(projectId === undefined ? {} : { projectId }),
-        },
-      },
-      { reportFailure: false },
-    );
+    const pulling = pulls.some((option) => option.environmentId === target);
+    const result =
+      pulling && projectId !== undefined
+        ? await runAtomCommand(
+            appAtomRegistry,
+            threadHandoffEnvironment.pull,
+            { environmentId: target, input: { environmentId, threadId, projectId } },
+            { reportFailure: false },
+          )
+        : await runAtomCommand(
+            appAtomRegistry,
+            threadHandoffEnvironment.start,
+            {
+              environmentId,
+              input: {
+                threadId,
+                environmentId: target,
+                ...(projectId === undefined ? {} : { projectId }),
+              },
+            },
+            { reportFailure: false },
+          );
     setStarting(null);
     if (result._tag === "Success") {
       if (focused) navigation.goBack();
@@ -82,7 +94,7 @@ export function ThreadHandoffSheet() {
     setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
   };
 
-  const options = targetsData?.options ?? [];
+  const options = [...(targetsData?.options ?? []), ...pulls];
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
@@ -92,6 +104,8 @@ export function ThreadHandoffSheet() {
     starting !== null || outboxWaiting,
     chosen?.projectChoices,
   );
+  // A pulled thread lands in an existing project: cloning one first only knows how to push.
+  const clone = pulls.some((option) => option.environmentId === picked) ? undefined : project.clone;
 
   return (
     <ScrollPage
@@ -113,7 +127,7 @@ export function ThreadHandoffSheet() {
           {m(msg("A message is still waiting to send from this device. Send or discard it first."))}
         </Text>
       ) : null}
-      {targetsData === null ? (
+      {targetsData === null && pulls.length === 0 ? (
         <Text fontSize={14} color={theme.muted}>
           {targetsError ?? m(msg("Asking linked machines…"))}
         </Text>
@@ -168,14 +182,14 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && picked !== undefined && (clone || project.projectId) ? (
         <Button
-          label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
+          label={clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
           fullWidth
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
+            if (clone) clone();
             else void choose(picked, project.projectId);
           }}
         />

@@ -1,10 +1,11 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ThreadHandoffOption,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +14,9 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { offersLinkedEnvironments } from "../linkRequest.ts";
 import {
   followLinkedThread,
   keepLinkedThreadView,
@@ -107,6 +110,16 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   });
   return {
     list,
+    /** Several environments' link lists at once, keyed by their ids joined with newlines. */
+    listsOf: Atom.family((key: string) =>
+      Atom.make((get) =>
+        key === ""
+          ? []
+          : key
+              .split("\n")
+              .map((id) => get(list({ environmentId: EnvironmentId.make(id), input: {} }))),
+      ).pipe(Atom.withLabel(`environment-data:peer-links:lists:${key}`)),
+    ),
     names,
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
@@ -215,6 +228,15 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
               })
               .pipe(Effect.ignore)
           : Effect.void,
+    }),
+    /** Run on the destination: it pulls the thread over its own link to the thread's machine. */
+    pull: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:pull",
+      tag: WS_METHODS.threadHandoffPull,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ input }) => JSON.stringify([input.environmentId, input.threadId]),
+      },
     }),
     cancel: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:cancel",
@@ -334,4 +356,70 @@ export function linkThroughRoutes(input: {
     }
   }
   return routes;
+}
+
+/**
+ * The machines that can take a thread of `sourceEnvironmentId` by pulling it over their own
+ * link to it: for a source that cannot reach them, such as a cloud sandbox a laptop linked to.
+ * `hosts` are environments the client is connected to and may move threads on. Machines the
+ * source links to itself are left out: it moves its threads there on its own.
+ */
+export function threadPullOptions(input: {
+  readonly sourceEnvironmentId: EnvironmentId;
+  /** Whether the source hands threads to a machine that pulls them. */
+  readonly sourceExports: boolean;
+  readonly sourceLinks: ReadonlySet<EnvironmentId>;
+  readonly hosts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly links: ReadonlyArray<PeerLinkSummary>;
+  }>;
+  readonly now: DateTime.Utc;
+}): ReadonlyArray<ThreadHandoffOption> {
+  if (!input.sourceExports) return [];
+  const options: Array<ThreadHandoffOption> = [];
+  for (const host of input.hosts) {
+    if (
+      host.environmentId === input.sourceEnvironmentId ||
+      input.sourceLinks.has(host.environmentId)
+    ) {
+      continue;
+    }
+    const link = host.links.find(
+      (candidate) => candidate.environmentId === input.sourceEnvironmentId,
+    );
+    if (link === undefined) continue;
+    const health = peerLinkHealth(link, input.now).kind;
+    const reason =
+      health === "expired"
+        ? "Its link to this machine expired."
+        : health !== "reachable"
+          ? "Its link to this machine is not answering right now."
+          : link.access !== "full-access"
+            ? "Its link to this machine is not full access, so it cannot take threads from here."
+            : null;
+    options.push({
+      environmentId: host.environmentId,
+      label: host.label,
+      projectId: null,
+      reason,
+      // The project there is picked here: the destination imports into the one named.
+      ...(reason === null ? { projectSelectionRequired: true } : {}),
+    });
+  }
+  return options;
+}
+
+/** The client's connected machines that could pull a thread of `sourceEnvironmentId`. */
+export function threadPullHosts(
+  sourceEnvironmentId: EnvironmentId,
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }> {
+  return [...presentations.entries()].flatMap(([environmentId, presentation]) =>
+    environmentId !== sourceEnvironmentId &&
+    presentation.connection.phase === "connected" &&
+    offersLinkedEnvironments(presentation.serverConfig)
+      ? [{ environmentId, label: presentation.entry.target.label }]
+      : [],
+  );
 }
