@@ -346,6 +346,34 @@ export function sameQuietThread(
   );
 }
 
+/**
+ * An environment that lists threads of other saved environments again, under the same ids:
+ * Trevize Cloud lists every cloud thread, and a session's sandbox lists its own.
+ */
+export interface MirroredThreads {
+  readonly mirror: EnvironmentId;
+  /** The environments the threads run in. */
+  readonly sources: ReadonlySet<EnvironmentId>;
+}
+
+/**
+ * Keys of the mirror's copies of threads a source also lists unarchived. The two are one
+ * conversation, so lists show it once, where it runs. Opening the mirror's copy still works.
+ */
+function mirroredThreadCopyKeys(input: {
+  readonly mirrored: MirroredThreads;
+  readonly mirrorThreadIds: { has(threadId: ThreadId): boolean };
+  readonly sourceThreads: Iterable<Pick<OrchestrationV2ThreadShell, "id" | "archivedAt">>;
+}): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const thread of input.sourceThreads) {
+    if (thread.archivedAt === null && input.mirrorThreadIds.has(thread.id)) {
+      keys.add(threadKey({ environmentId: input.mirrored.mirror, threadId: thread.id }));
+    }
+  }
+  return keys;
+}
+
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (
@@ -358,6 +386,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** An environment that repeats threads of other saved ones; lists show each once. */
+  readonly mirroredThreadsAtom?: Atom.Atom<MirroredThreads | null>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -859,11 +889,75 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
+  // Lists keep a thread's row where it runs for as long as that environment is saved, so the row
+  // and what is kept per row hold through a reconnect. An unreachable environment cannot tell
+  // what its thread did, so only a connected one speaks for the mirror's copy.
+  const mirroredCopyKeysAtom = (label: string, connectedOnly: boolean) => {
+    let previous: ReadonlySet<string> = NO_HIDDEN_THREADS;
+    return Atom.make((get) => {
+      const mirrored = input.mirroredThreadsAtom ? get(input.mirroredThreadsAtom) : null;
+      const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+      const sources =
+        mirrored === null || !enabled.has(mirrored.mirror)
+          ? []
+          : [...mirrored.sources].filter(
+              (environmentId) =>
+                enabled.has(environmentId) &&
+                (!connectedOnly || get(input.connectionPhaseAtom(environmentId)) === "connected"),
+            );
+      // Read shells only while a source is saved, so streaming ticks cost nothing otherwise.
+      if (mirrored === null || sources.length === 0) {
+        previous = NO_HIDDEN_THREADS;
+        return NO_HIDDEN_THREADS;
+      }
+      const next = mirroredThreadCopyKeys({
+        mirrored,
+        mirrorThreadIds: get(environmentThreadIndexAtom(mirrored.mirror)),
+        sourceThreads: sources.flatMap((environmentId) =>
+          get(environmentThreadsAtom(environmentId)),
+        ),
+      });
+      if (next.size === previous.size && [...next].every((key) => previous.has(key))) {
+        return previous;
+      }
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(label));
+  };
+  const mirroredThreadCopyKeysAtom = mirroredCopyKeysAtom(
+    "environment-mirrored-thread-copy-keys",
+    false,
+  );
+  /** The mirror's copies of threads whose own environment is connected and announces them. */
+  const announcedElsewhereThreadKeysAtom = mirroredCopyKeysAtom(
+    "environment-announced-elsewhere-thread-keys",
+    true,
+  );
+
+  // What display lists leave out. A mirrored copy still opens, so it stays out of
+  // hiddenThreadKeysAtom, which also closes the thread's route.
+  let previousUnlistedThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
+  const unlistedThreadKeysAtom = Atom.make((get) => {
+    const hidden = get(hiddenThreadKeysAtom);
+    const mirroredCopies = get(mirroredThreadCopyKeysAtom);
+    if (mirroredCopies.size === 0) return hidden;
+    if (hidden.size === 0) return mirroredCopies;
+    const next = new Set([...hidden, ...mirroredCopies]);
+    if (
+      next.size === previousUnlistedThreadKeys.size &&
+      [...next].every((key) => previousUnlistedThreadKeys.has(key))
+    ) {
+      return previousUnlistedThreadKeys;
+    }
+    previousUnlistedThreadKeys = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
+
   /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     if (hidden.size === 0) return threads;
     const next = threads.filter(
       (thread) =>
@@ -879,7 +973,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   let previousQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const quietThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     for (const ref of get(threadRefsAtom)) {
       if (hidden.has(threadKey(ref))) continue;
       const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
@@ -924,7 +1018,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const liveNavigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
@@ -988,6 +1082,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsAtom,
     visibleThreadShellsAtom,
     hiddenThreadKeysAtom,
+    mirroredThreadCopyKeysAtom,
+    announcedElsewhereThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,

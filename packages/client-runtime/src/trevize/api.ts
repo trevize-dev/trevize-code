@@ -1118,6 +1118,34 @@ export const getProject = Effect.fn("clientRuntime.trevize.getProject")(function
   );
 });
 
+export interface TrevizeProjectInput {
+  readonly workspaceId: string;
+  readonly name: string;
+  /** Repositories connected to the workspace, by Trevize id or `owner/repo` name. */
+  readonly repositories: ReadonlyArray<string>;
+  /** `workspace` lets every member start threads in it; Trevize defaults to `private`. */
+  readonly visibility?: "private" | "workspace";
+}
+
+/** Creates a project; Trevize gives it a cloud environment with default settings. */
+export const createProject = Effect.fn("clientRuntime.trevize.createProject")(function* (
+  config: TrevizeApiConfig,
+  input: TrevizeProjectInput,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.post(apiUrl(config, "/projects")).pipe(
+      HttpClientRequest.bodyJsonUnsafe({
+        workspaceId: input.workspaceId,
+        name: input.name,
+        repositories: input.repositories.map((repositoryId) => ({ repositoryId, folder: null })),
+        ...(input.visibility ? { visibility: input.visibility } : {}),
+      }),
+    ),
+    TrevizeProject,
+  );
+});
+
 export interface TrevizeProjectPatch {
   readonly name?: string;
   /** A repository is referenced by its Trevize id or its `owner/repo` name. */

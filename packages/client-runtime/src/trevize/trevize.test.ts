@@ -12,6 +12,14 @@ import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/mod
 import * as ConnectionOnboarding from "../connection/onboarding.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
 import * as TrevizeApi from "./api.ts";
+import {
+  cloudProjectChoices,
+  cloudProjectName,
+  connectedRepositoryNames,
+  cloudRepositoryKey,
+  findCloudProject,
+  localProjectCloudOffer,
+} from "./cloudProjects.ts";
 import { connectTrevizeEnvironment, findSavedTrevizeEnvironment } from "./connect.ts";
 
 const config: TrevizeApi.TrevizeApiConfig = {
@@ -924,6 +932,141 @@ describe("Trevize cloud adapter API", () => {
       expect(calls[0]?.authorization).toBe("Bearer tvz_test");
     }),
   );
+
+  it.effect("creates a project from repositories and matches repositories to their project", () =>
+    Effect.gen(function* () {
+      const calls: Array<Call> = [];
+      const project = {
+        id: "proj_2",
+        workspaceId: "ws_1",
+        name: "acme/web",
+        repositories: [{ repositoryId: "repo_1", folder: null, fullName: "acme/web" }],
+        visibility: "workspace",
+        createdAt: "2026-10-01T00:00:00.000Z",
+        updatedAt: "2026-10-01T00:00:00.000Z",
+      };
+      const created = yield* TrevizeApi.createProject(config, {
+        workspaceId: "ws_1",
+        name: "acme/web",
+        repositories: ["acme/web"],
+        visibility: "workspace",
+      }).pipe(Effect.provide(layerTrevizeHttp(calls, [() => Response.json(project)])));
+
+      expect(created.id).toBe("proj_2");
+      expect(calls[0]?.method).toBe("POST");
+      expect(calls[0]?.url).toBe("https://trevize.example.test/api/v1/projects");
+      expect(JSON.parse(calls[0]?.body ?? "null")).toEqual({
+        workspaceId: "ws_1",
+        name: "acme/web",
+        repositories: [{ repositoryId: "acme/web", folder: null }],
+        visibility: "workspace",
+      });
+
+      const workspace = { id: "ws_1", name: "Acme", slug: "acme" };
+      const other = { id: "ws_2", name: "Other", slug: "other" };
+      const named = (
+        id: string,
+        names: ReadonlyArray<string>,
+        archivedAt: string | null = null,
+      ) => ({
+        ...project,
+        id,
+        repositories: names.map((fullName) => ({ repositoryId: fullName, fullName })),
+        archivedAt,
+      });
+      const projects = [
+        named("archived", ["acme/web"], "2026-10-02T00:00:00.000Z"),
+        named("pair", ["acme/web", "acme/api"]),
+        // An older Trevize names no repositories, so its projects are never taken for a match.
+        { ...project, id: "unnamed", repositories: [{ repositoryId: "repo_1" }] },
+        named("proj_2", ["acme/web"]),
+      ];
+      expect(
+        cloudProjectChoices([
+          {
+            workspace,
+            repositories: [
+              { id: 2, name: "web", fullName: "Acme/Web", private: true },
+              { id: 1, name: "api", fullName: "acme/api", private: false },
+            ],
+            projects,
+          },
+          { workspace: other, repositories: null, projects: [] },
+        ]),
+      ).toEqual([
+        {
+          workspace,
+          repositories: [
+            { fullName: "acme/api", private: false, projectId: null },
+            { fullName: "Acme/Web", private: true, projectId: "proj_2" },
+          ],
+        },
+        { workspace: other, repositories: null },
+      ]);
+      // Several repositories make one project, whatever their order or case.
+      expect(findCloudProject(projects, ["Acme/API", "acme/web"])?.id).toBe("pair");
+      expect(findCloudProject(projects, ["acme/api"])).toBeNull();
+      expect(cloudProjectName(["acme/web", " acme/api "])).toBe("acme/api, acme/web");
+      // A Git remote names a repository in lower case; the project is named as GitHub spells it.
+      expect(
+        connectedRepositoryNames(["acme/web", "acme/gone"], [{ fullName: "Acme/Web" }]),
+      ).toEqual(["Acme/Web", "acme/gone"]);
+    }),
+  );
+
+  it("offers a project on a machine to the workspace that has its repository", () => {
+    const acme = { id: "ws_1", name: "Acme", slug: "acme" };
+    const other = { id: "ws_2", name: "Other", slug: "other" };
+    const offer = (
+      overrides: Partial<Parameters<typeof localProjectCloudOffer>[0]["sync"]> = {},
+      cloudRepositoryKeys: ReadonlyArray<string> = [],
+      canonicalKey = "github.com/acme/web",
+    ) =>
+      localProjectCloudOffer({
+        sync: {
+          signedIn: true,
+          workspaces: [acme, other],
+          spaceWorkspaceIds: ["ws_1", "ws_2"],
+          connectedRepositories: new Map([
+            ["ws_1", new Set<string>()],
+            ["ws_2", new Set(["acme/web"])],
+          ]),
+          ...overrides,
+        },
+        settings: { baseUrl: "https://trevize.example.test", workspaceId: "ws_1" },
+        repositoryIdentity: {
+          canonicalKey,
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: "x" },
+        },
+        cloudRepositoryKeys: new Set(cloudRepositoryKeys),
+      });
+
+    expect(offer()).toEqual({
+      _tag: "Add",
+      repository: "acme/web",
+      workspaceId: "ws_2",
+      workspaceName: "Other",
+    });
+    expect(offer({ spaceWorkspaceIds: ["ws_2"] })).toMatchObject({ workspaceName: null });
+    // A workspace whose repositories could not be listed may be the one that has it.
+    expect(offer({ connectedRepositories: new Map([["ws_1", new Set<string>()]]) })).toBeNull();
+    expect(
+      offer({
+        connectedRepositories: new Map([
+          ["ws_1", new Set<string>()],
+          ["ws_2", new Set<string>()],
+        ]),
+      }),
+    ).toEqual({
+      _tag: "Connect",
+      repository: "acme/web",
+      connectUrl: "https://trevize.example.test/acme/settings/integrations/github",
+    });
+    // Nothing to offer: signed out, already a cloud project, or not on GitHub.
+    expect(offer({ signedIn: false })).toBeNull();
+    expect(offer({}, [cloudRepositoryKey("Acme/Web")])).toBeNull();
+    expect(offer({}, [], "gitlab.com/acme/web")).toBeNull();
+  });
 
   it.effect("starts a cloud thread, reads history, sends message, responds, and stops", () =>
     Effect.gen(function* () {

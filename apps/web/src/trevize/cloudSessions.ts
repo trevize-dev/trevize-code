@@ -31,6 +31,7 @@ import {
   setCloudLaunchPhase,
   takeCloudLaunchQueue,
 } from "./cloudLaunches";
+import { cloudSessionEnvironmentIdsAtom } from "./cloudSessionProjects";
 import {
   TREVIZE_SETTINGS_STORAGE_KEY,
   TrevizeClientSettings,
@@ -201,14 +202,6 @@ export function useLaunchCloudSession() {
     return queued;
   };
 }
-
-const sameIds = (a: ReadonlySet<EnvironmentId>, b: ReadonlySet<EnvironmentId>) =>
-  a.size === b.size && [...a].every((environmentId) => b.has(environmentId));
-
-const cloudSessionEnvironmentIdsAtom = Atom.map(
-  syncStateValueAtom,
-  (sync): ReadonlySet<EnvironmentId> => new Set(sync.sessionEnvironments.keys()),
-).pipe(Atom.withEquality(sameIds));
 
 /** `readCloudSessionEnvironmentIds`, re-rendering only when the set changes. */
 export function useCloudSessionEnvironmentIds(): ReadonlySet<EnvironmentId> {

@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
-import type { EnvironmentProject } from "./models.ts";
+import type { EnvironmentProject, LinkedProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -25,6 +25,8 @@ export function createEnvironmentProjectAtoms(input: {
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
+  /** The project an environment's projects are checkouts of (`EnvironmentProject.linkedProject`). */
+  readonly linkedProjectAtom?: (environmentId: EnvironmentId) => Atom.Atom<LinkedProject | null>;
 }) {
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
@@ -62,6 +64,7 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousLinked: LinkedProject | null = null;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -73,17 +76,24 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      // A scratch project is nobody's checkout.
+      const linked =
+        source !== null && !scratch && input.linkedProjectAtom
+          ? get(input.linkedProjectAtom(ref.environmentId))
+          : null;
+      if (source === previousSource && scratch === previousIsScratch && linked === previousLinked) {
         return previousValue;
       }
       previousSource = source;
       previousIsScratch = scratch;
+      previousLinked = linked;
       previousValue =
         source === null
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
               ...(scratch ? { isScratch: true as const } : {}),
+              ...(linked ? { linkedProject: linked } : {}),
             };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-project:${key}`));

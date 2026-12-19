@@ -7,6 +7,7 @@ import {
   fetchTrevizeRelayToken,
   loadTrevizeApiKey,
   saveTrevizeApiKey,
+  TrevizeCloudProjects,
   TrevizeSync,
   awaitTrevizeDeviceSignIn,
   revokeTrevizeSession,
@@ -252,6 +253,78 @@ export const updateCloudProjectRepositories = createRuntimeCommand(connectionAto
         folder: repository.folder ?? null,
       })),
     });
+  }),
+});
+
+/**
+ * Every workspace with the repositories connected to it, which a cloud project is added from,
+ * and the projects it has. A workspace whose repositories could not be listed has `null`.
+ * Loaded while something reads it.
+ */
+export const cloudProjectSourcesAtom = connectionAtomRuntime
+  .atom(
+    Effect.gen(function* () {
+      const config = yield* storedApiConfig;
+      const workspaces = yield* TrevizeApi.listWorkspaces(config);
+      return yield* Effect.forEach(
+        workspaces,
+        (workspace) =>
+          Effect.all({
+            repositories: TrevizeApi.listRepositories(config, workspace.id).pipe(
+              Effect.orElseSucceed(() => null),
+            ),
+            // Only tells which repositories are a project already; adding checks again.
+            projects: TrevizeApi.listProjects(config, workspace.id).pipe(
+              Effect.orElseSucceed(() => []),
+            ),
+          }).pipe(
+            Effect.map((listed): TrevizeCloudProjects.CloudWorkspaceSources => ({
+              workspace,
+              ...listed,
+            })),
+          ),
+        { concurrency: 4 },
+      );
+    }),
+  )
+  .pipe(Atom.withLabel("trevize-cloud-project-sources"));
+
+/**
+ * The Trevize Cloud project of these connected repositories (`owner/repo`): the one the
+ * workspace already has, else a new one named after them like the projects Trevize makes itself,
+ * which every workspace member can start threads in.
+ */
+export const addCloudProject = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:add-cloud-project",
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: { readonly workspaceId: string; readonly repositories: ReadonlyArray<string> }) =>
+      `${input.workspaceId}\0${input.repositories
+        .map((name) => name.toLowerCase())
+        .toSorted()
+        .join("\0")}`,
+  },
+  execute: Effect.fn("Trevize.addCloudProject")(function* (input) {
+    const config = yield* storedApiConfig;
+    const existing = TrevizeCloudProjects.findCloudProject(
+      yield* TrevizeApi.listProjects(config, input.workspaceId),
+      input.repositories,
+    );
+    if (existing !== null) return { project: existing, created: false };
+    // A project on a machine names its repository as its Git remote does, in lower case.
+    const repositories = TrevizeCloudProjects.connectedRepositoryNames(
+      input.repositories,
+      yield* TrevizeApi.listRepositories(config, input.workspaceId).pipe(
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    const project = yield* TrevizeApi.createProject(config, {
+      workspaceId: input.workspaceId,
+      name: TrevizeCloudProjects.cloudProjectName(repositories),
+      repositories,
+      visibility: "workspace",
+    });
+    return { project, created: true };
   }),
 });
 

@@ -205,13 +205,15 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch" | "linkedProject"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
 ): string {
-  return deriveLogicalProjectKey(project, {
-    groupingMode: resolveProjectGroupingMode(project, settings),
+  // A checkout of another project is listed as that project, however projects are grouped.
+  const subject = project.linkedProject ?? project;
+  return deriveLogicalProjectKey(subject, {
+    groupingMode: resolveProjectGroupingMode(subject, settings),
     groupScratchProjects: options?.groupScratchProjects ?? false,
   });
 }
@@ -238,7 +240,12 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      | "environmentId"
+      | "id"
+      | "workspaceRoot"
+      | "repositoryIdentity"
+      | "isScratch"
+      | "linkedProject"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -448,8 +455,9 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
       shouldReplacePhysicalProjectWinner(current, candidate) ? candidate : current,
     );
     const identitySource = selectProjectIdentitySource(physicalProjects, winner);
-    const logicalKey = deriveLogicalProjectKey(identitySource, {
-      groupingMode: resolveProjectGroupingMode(winner, settings),
+    const linked = winner.linkedProject;
+    const logicalKey = deriveLogicalProjectKey(linked ?? identitySource, {
+      groupingMode: resolveProjectGroupingMode(linked ?? winner, settings),
       groupScratchProjects,
     });
     resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
@@ -466,6 +474,18 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
     repositoryIdentity: entry.identitySource.repositoryIdentity,
     workspaceRoot: entry.winner.workspaceRoot,
   };
+}
+
+/**
+ * The entries that make up a group. A project linked to another is that project's checkout: its
+ * threads are listed with the group, but it is no member to pick, name, settle or remove, unless
+ * the project it links to is not listed and it is all there is.
+ */
+function ownEntries<TProject extends EnvironmentProject>(
+  entries: ReadonlyArray<ResolvedPhysicalProject<TProject>>,
+): ReadonlyArray<ResolvedPhysicalProject<TProject>> {
+  const own = entries.filter((entry) => entry.winner.linkedProject === undefined);
+  return own.length > 0 ? own : entries;
 }
 
 export function buildProjectGroups<TProject extends EnvironmentProject>(
@@ -514,7 +534,8 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   }
 
   const preferredEnvironmentId = input.preferredEnvironmentId ?? null;
-  return Array.from(groupedMembers, ([key, entries]) => {
+  return Array.from(groupedMembers, ([key, grouped]) => {
+    const entries = ownEntries(grouped);
     const members: ProjectGroupMember<TProject>[] = entries.map(
       ({ physicalProjectKey, winner }) => ({
         physicalProjectKey,
@@ -578,6 +599,16 @@ export function resolveProjectDisplayTitle(
   projects: ReadonlyArray<EnvironmentProject>,
   settings: ProjectGroupingSettings,
 ): string {
+  const linked = project.linkedProject;
+  if (linked !== undefined) {
+    const target = projects.find(
+      (candidate) =>
+        candidate.environmentId === linked.environmentId &&
+        candidate.id === linked.id &&
+        candidate.linkedProject === undefined,
+    );
+    if (target !== undefined) return resolveProjectDisplayTitle(target, projects, settings);
+  }
   if (project.hasCustomTitle === true || project.isScratch || projects.length <= 1) {
     return project.title;
   }
@@ -590,7 +621,8 @@ export function resolveProjectDisplayTitle(
     Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
   > = [];
   for (const entry of resolved.values()) {
-    if (entry.logicalKey !== target.logicalKey) continue;
+    if (entry.logicalKey !== target.logicalKey || entry.winner.linkedProject !== undefined)
+      continue;
     groupMembers.push(memberWithResolvedIdentity(entry));
   }
   if (groupMembers.length <= 1) {

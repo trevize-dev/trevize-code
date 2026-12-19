@@ -162,10 +162,12 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
+    const presentedKey = threadKey({ environmentId, threadId: thread.id });
+    // A thread another environment mirrors is announced once: by the one it runs in while that
+    // is connected, else by the mirror.
     if (
-      registry
-        .get(environmentThreadShells.hiddenThreadKeysAtom)
-        .has(threadKey({ environmentId, threadId: thread.id }))
+      registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(presentedKey) ||
+      registry.get(environmentThreadShells.announcedElsewhereThreadKeysAtom).has(presentedKey)
     )
       return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
