@@ -11,7 +11,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
-import { EyeIcon } from "lucide-react";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -83,7 +82,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
-  AuthFilesystemReadScope,
   AuthTerminalOperateScope,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
@@ -152,7 +150,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   type SetStateAction,
   use,
   useEffect,
@@ -298,7 +295,6 @@ import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query"
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
-import { remoteDesktopEnvironment } from "~/state/remoteDesktop";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -315,7 +311,6 @@ import {
 } from "../state/environments";
 import {
   resolveThreadDetailRef,
-  useEnvironmentSupportsRemoteDesktop,
   useEnvironmentSupportsServerBrowser,
   useProject,
   useQuietThreadProjection,
@@ -335,8 +330,6 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { CloudLaunchCard } from "./chat/CloudLaunchCard";
-import { useCloudLaunch } from "../trevize/cloudLaunches";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -354,9 +347,17 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
-import { ChatHeader } from "./chat/ChatHeader";
-import { useWakeSleepingTrevizeEnvironment } from "../trevize/TrevizeWake";
-import { useCloudSessionRepository } from "../trevize/cloudSessions";
+// Trevize:
+import {
+  resolveTrevizeSendEnvMode,
+  TrevizeAccessRemoved,
+  trevizeAccessRemovedError,
+  TrevizeChatHeader,
+  type TrevizeChatViewProps,
+  trevizeProvidersCwd,
+  trevizeRightPanelWidth,
+  useTrevizeChatView,
+} from "../trevize/ChatViewTrevize";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -420,7 +421,6 @@ import {
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
   resolveThreadMetadataUpdateForNextTurn,
-  resolveSendEnvMode,
   startNewThreadForProject,
   codexArtifactTemplatePromptToAppend,
   shouldRefocusComposerOnWindowFocus,
@@ -440,10 +440,6 @@ import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
-import {
-  BROWSER_PANEL_DEFAULT_WIDTH,
-  BROWSER_PANEL_WIDTH_STORAGE_KEY,
-} from "../hooks/usePreviewPanelInlineSize";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
@@ -475,8 +471,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-import { TrevizeWorkspaceIsolation } from "@t3tools/client-runtime/trevize";
-import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -496,10 +490,6 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
-      /** Replaces the thread title row, e.g. with a space's tab bar. */
-      titleRow?: ReactNode;
-      /** Read-only here whatever the connection allows, e.g. for a space viewer; shown over the composer. */
-      readOnlyReason?: string;
       routeKind: "server";
       draftId?: never;
     }
@@ -510,8 +500,6 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
-      titleRow?: ReactNode;
-      readOnlyReason?: never;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -581,7 +569,7 @@ function createPromptHistoryReader(input: {
   };
 }
 
-export default function ChatView(props: ChatViewProps) {
+export default function ChatView(props: ChatViewProps & TrevizeChatViewProps /* Trevize: */) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -592,16 +580,15 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
-    titleRow,
+    titleRow, // Trevize: a space view's title row and read-only reason
     readOnlyReason,
   } = props;
   const embedded = parentPanel !== undefined;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread =
     useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
-    readOnlyReason === undefined;
+    readOnlyReason === undefined; // Trevize: a space viewer is read-only
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
-  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
@@ -1259,13 +1246,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef?.environmentId ?? null,
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
-  const activeEnvironmentRemoteDesktop = useEnvironmentSupportsRemoteDesktop(
-    activeThreadRef?.environmentId ?? null,
-  );
-  const canOperateDesktop = useAtomValue(
-    remoteDesktopEnvironment.prepare.permissionAtom(activeThreadRef?.environmentId ?? null),
-  );
-  const desktopAvailable = activeEnvironmentRemoteDesktop && canOperateDesktop;
   const activeThreadShell = serverThread;
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
@@ -1477,12 +1457,17 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
-  // Opening a thread of a stopped Trevize Cloud environment wakes it.
-  useWakeSleepingTrevizeEnvironment(
-    activeEnvironment?.environmentId ?? null,
-    activeEnvironment?.connection.phase ?? null,
-    activeEnvironment?.connection.awaitingApproval,
-  );
+  // Trevize: cloud launches and sandboxes, the remote desktop, read-only pairings.
+  const trevize = useTrevizeChatView({
+    environmentId,
+    routeThreadKey,
+    activeThreadEnvironmentId: activeThreadRef?.environmentId ?? null,
+    activeEnvironment,
+    activeProjectRepositoryIdentity: activeProject?.repositoryIdentity,
+    isServerThread,
+    isLocalDraftThread,
+    readOnlyReason,
+  });
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
@@ -1547,7 +1532,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const activeProjectProviders = useProjectProviders(
     providerEnvironmentId,
-    activeProject?.workspaceRoot.startsWith("/trevize/") ? activeProject.workspaceRoot : gitCwd,
+    trevizeProvidersCwd(activeProject?.workspaceRoot, gitCwd), // Trevize:
   );
   const providerStatuses = activeProjectProviders.providers;
   const composerModelSelectionApplies = draftModelSelectionApplies(
@@ -1578,10 +1563,8 @@ export default function ChatView(props: ChatViewProps) {
     advertisedFileAttachmentBytes === null
       ? null
       : clampFileAttachmentUploadBytes(advertisedFileAttachmentBytes);
-  // A cloud session starting from this draft: the draft shows it until the thread opens.
-  const cloudLaunch = useCloudLaunch(routeThreadKey);
   const envLocked =
-    cloudLaunch !== null ||
+    trevize.cloudLaunch !== null || // Trevize: a starting cloud launch keeps its environment
     (Boolean(activeThread) &&
       isThreadEnvironmentLocked({
         messageCount: activeMessageCount,
@@ -1907,19 +1890,8 @@ export default function ChatView(props: ChatViewProps) {
     ...timelineEntriesInput,
     visibleTurnItems: serverTimelineRows,
   });
-  const draftMessages: ReadonlyArray<ChatMessage> =
-    cloudLaunch === null
-      ? optimisticUserMessages
-      : cloudLaunch.messages.map((message) => ({
-          id: message.id,
-          role: "user",
-          text: message.text,
-          runId: null,
-          streaming: false,
-          createdAt: message.createdAt,
-          updatedAt: message.createdAt,
-        }));
-  const draftTimelineEntries = draftMessages.map(
+  // Trevize: a starting cloud launch shows its own messages.
+  const draftTimelineEntries = (trevize.cloudLaunchMessages ?? optimisticUserMessages).map(
     (message) =>
       ({
         id: message.id,
@@ -1982,8 +1954,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
   );
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
-  // Trevize: cloud threads cannot rewind to a checkpoint yet.
-  const rewindProjection = isTrevizeCloudEnvironment(environmentId) ? null : serverProjection;
+  const rewindProjection = trevize.canRewind ? serverProjection : null; // Trevize:
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(rewindProjection);
   // A paged history window cannot identify the first loaded run as the thread start.
   const threadStartCheckpointAvailable =
@@ -2619,12 +2590,7 @@ export default function ChatView(props: ChatViewProps) {
   const requestedEnvMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
-  const cloudRepository = useCloudSessionRepository(activeProject?.repositoryIdentity);
-  // Only a draft can start in the cloud, and only while Trevize Cloud can run its project.
-  const envMode: DraftThreadEnvMode =
-    requestedEnvMode === "cloud" && (!isLocalDraftThread || cloudRepository === null)
-      ? "local"
-      : requestedEnvMode;
+  const envMode = trevize.resolveEnvMode(requestedEnvMode); // Trevize: cloud only for some drafts
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
@@ -2644,15 +2610,12 @@ export default function ChatView(props: ChatViewProps) {
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
-  // A cloud draft already has a GitHub repository; the shared helper only knows server modes.
-  const sendEnvMode: DraftThreadEnvMode =
-    envMode === "cloud"
-      ? "cloud"
-      : resolveSendEnvMode({
-          requestedEnvMode: envMode,
-          isGitRepo,
-          tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
-        });
+  // Trevize: passes a cloud draft's mode through.
+  const sendEnvMode = resolveTrevizeSendEnvMode({
+    requestedEnvMode: envMode,
+    isGitRepo,
+    tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
+  });
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,
@@ -2782,7 +2745,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
-    addDesktopSurfaceStable,
+    addDesktopSurfaceStable, // Trevize:
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -2815,7 +2778,7 @@ export default function ChatView(props: ChatViewProps) {
     diffAvailable,
     browserAvailable,
     canOperatePreview,
-    desktopAvailable,
+    desktopAvailable: trevize.desktopAvailable, // Trevize:
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
@@ -3087,10 +3050,6 @@ export default function ChatView(props: ChatViewProps) {
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
         : [];
-    const readOnlyItems: ComposerBannerStackItem[] =
-      readOnlyReason === undefined
-        ? []
-        : [{ id: "read-only", variant: "info", icon: <EyeIcon />, title: readOnlyReason }];
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
@@ -3101,7 +3060,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
-        ...readOnlyItems,
+        ...trevize.readOnlyBannerItems, // Trevize:
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -3115,7 +3074,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
-      ...readOnlyItems,
+      ...trevize.readOnlyBannerItems, // Trevize:
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
@@ -3239,7 +3198,7 @@ export default function ChatView(props: ChatViewProps) {
           (env) => env.environmentId === currentId,
         );
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        // Cloud is a "Run on" choice too: cycling to a machine leaves it.
+        // Trevize: cloud is a "Run on" choice too, so cycling to a machine leaves it.
         if (envMode === "cloud") onEnvModeChangeStable("local");
         if (next) onEnvironmentChangeStable(next.environmentId);
       },
@@ -3441,7 +3400,7 @@ export default function ChatView(props: ChatViewProps) {
     phase,
     runtimeMode,
     sendEnvMode,
-    cloudRepository,
+    cloudRepository: trevize.cloudRepository, // Trevize:
     worktreeRepositories,
     startFromOrigin,
     localCheckoutBranchMismatch,
@@ -3724,14 +3683,14 @@ export default function ChatView(props: ChatViewProps) {
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
     pendingHandoff === null &&
-    cloudLaunch === null &&
+    trevize.cloudLaunch === null && // Trevize:
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
     missingWorkspace === null ? null : (
       <>
-        {cloudLaunch === null || isServerThread ? null : <CloudLaunchCard launch={cloudLaunch} />}
+        {trevize.cloudLaunchCard /* Trevize: */}
         {pendingHandoff === null ? null : (
           <div className="chat-content-lane">
             <HandoffRow
@@ -3859,7 +3818,6 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      remoteDesktopSupported={activeEnvironmentRemoteDesktop}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
@@ -3974,37 +3932,27 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            {titleRow ? (
-              <div
-                className={cn(
-                  "flex min-w-0 flex-1 items-center",
-                  inlineRightPanelOwnsTitleBar ? "pr-10" : "pr-24",
-                )}
-              >
-                {titleRow}
-              </div>
-            ) : (
-              <ChatHeader
-                activeThreadEnvironmentId={activeThread.environmentId}
-                activeThreadId={activeThread.id}
-                isServerThread={isServerThread}
-                activeThreadTitle={activeThread.title}
-                activeThreadLinkOrigin={
-                  activeThreadShell?.linkOrigin == null
-                    ? null
-                    : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
-                }
-                activeProject={activeProject ?? null}
-                parentThreadLink={headerParentThreadLink}
-                onOpenThread={onOpenRelatedThreadStable}
-                rightPanelOpen={inlineRightPanelOwnsTitleBar}
-                onNewThreadInProject={handleNewThreadInActiveProjectStable}
-                {...(activeDraftLogicalProjectKey
-                  ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
-                  : {})}
-                {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-              />
-            )}
+            <TrevizeChatHeader
+              titleRow={titleRow} // Trevize: a space's tab bar replaces the title
+              activeThreadEnvironmentId={activeThread.environmentId}
+              activeThreadId={activeThread.id}
+              isServerThread={isServerThread}
+              activeThreadTitle={activeThread.title}
+              activeThreadLinkOrigin={
+                activeThreadShell?.linkOrigin == null
+                  ? null
+                  : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
+              }
+              activeProject={activeProject ?? null}
+              parentThreadLink={headerParentThreadLink}
+              onOpenThread={onOpenRelatedThreadStable}
+              rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              onNewThreadInProject={handleNewThreadInActiveProjectStable}
+              {...(activeDraftLogicalProjectKey
+                ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
+                : {})}
+              {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+            />
           </header>
         )}
 
@@ -4308,7 +4256,7 @@ export default function ChatView(props: ChatViewProps) {
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
-                                    ? (readOnlyReason ?? gt`This connection cannot change threads.`)
+                                    ? (readOnlyReason ?? gt`This connection cannot change threads.`) // Trevize:
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
@@ -4658,14 +4606,9 @@ export default function ChatView(props: ChatViewProps) {
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
-          // The browser needs room to be usable, so it keeps its own width
-          // across threads; other surfaces share the per-thread width.
-          {...(activeRightPanelKind === "preview"
-            ? {
-                widthStorageKey: BROWSER_PANEL_WIDTH_STORAGE_KEY,
-                defaultWidth: BROWSER_PANEL_DEFAULT_WIDTH,
-              }
-            : { widthStorageKey: `t3code:preview-panel-width:${activeThreadKey}` })}
+          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+          // Trevize: the browser keeps its own width across threads.
+          {...trevizeRightPanelWidth(activeRightPanelKind)}
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
           open={rightPanelOpen}
@@ -4710,7 +4653,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
-          onAddDesktop={desktopAvailable ? addDesktopSurfaceStable : undefined}
+          onAddDesktop={trevize.desktopAvailable ? addDesktopSurfaceStable : undefined} // Trevize:
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
@@ -4720,8 +4663,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable && canReadFiles}
-          filesAvailable={activeProject !== null && canReadFiles}
+          diffAvailable={diffAvailable && trevize.canReadFiles} // Trevize: read-only pairings
+          filesAvailable={activeProject !== null && trevize.canReadFiles}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
@@ -4749,22 +4692,12 @@ export default function ChatView(props: ChatViewProps) {
       />
     </div>
   );
-  const accessRemovedError =
-    (TrevizeWorkspaceIsolation.isAccessRemovedErrorMessage(threadSyncError)
-      ? threadSyncError
-      : null) ??
-    activeProjectProviders.revokedError ??
-    (draftThread ? draftProjectProviders.revokedError : null);
-  if (accessRemovedError !== null) {
-    return (
-      <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-background p-6">
-        <div className="flex max-w-md flex-col items-center gap-3 text-center">
-          <h2 className="text-base font-medium text-foreground">{gt`Access removed`}</h2>
-          <p className="text-sm text-muted-foreground">{accessRemovedError}</p>
-        </div>
-      </div>
-    );
-  }
+  // Trevize: a member whose access was removed sees why instead of the thread.
+  const accessRemovedError = trevizeAccessRemovedError(threadSyncError, [
+    activeProjectProviders,
+    draftThread ? draftProjectProviders : null,
+  ]);
+  if (accessRemovedError !== null) return <TrevizeAccessRemoved error={accessRemovedError} />;
   return (
     <FileMetadataThreadProvider
       threadRef={activeThreadRef}
