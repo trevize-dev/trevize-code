@@ -815,6 +815,16 @@ export interface TrevizeThreadDispatchInput {
   readonly branch?: string;
   /** Run in its own git worktree (Trevize's default) or in the checkout itself. */
   readonly worktree?: boolean;
+  /** Images and files of the first message. */
+  readonly attachments?: ReadonlyArray<TrevizeDispatchAttachment>;
+}
+
+/** An attachment of a dispatched thread's first message, its bytes as base64. */
+export interface TrevizeDispatchAttachment {
+  readonly type: "image" | "file";
+  readonly name: string;
+  readonly mimeType: string;
+  readonly dataBase64: string;
 }
 
 /** How long a just-connected environment may keep answering 409 before launching gives up. */
@@ -842,6 +852,7 @@ export const dispatchThread = Effect.fn("clientRuntime.trevize.dispatchThread")(
       ...(input.dispatchKey ? { dispatchKey: input.dispatchKey } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.worktree !== undefined ? { worktree: input.worktree } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     }),
   );
   return yield* retryWhileStarting(execute(config, request, DispatchedThread));

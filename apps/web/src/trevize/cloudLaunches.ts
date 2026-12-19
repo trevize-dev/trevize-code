@@ -47,6 +47,11 @@ const message = (text: string, createdAt: string): CloudLaunchMessage => ({
   createdAt,
 });
 
+/** Whether a cloud session is starting from the draft at `key`. */
+export function hasCloudLaunch(key: string): boolean {
+  return useCloudLaunchStore.getState().launches[key] !== undefined;
+}
+
 /** The cloud session starting from the draft at `key`, if any. */
 export function useCloudLaunch(key: string): CloudLaunch | null {
   return useCloudLaunchStore((state) => state.launches[key] ?? null);
