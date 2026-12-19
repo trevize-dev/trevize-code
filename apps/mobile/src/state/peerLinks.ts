@@ -9,7 +9,11 @@ import {
   threadPullHosts,
   threadPullOptions,
 } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId, ThreadHandoffOption } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ThreadHandoffOption,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -19,6 +23,7 @@ import { useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -103,7 +108,12 @@ export function useThreadPullOptions(
   pushTargets: ReadonlyArray<ThreadHandoffOption>,
 ): ReadonlyArray<ThreadHandoffOption> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const hosts = threadPullHosts(sourceId, presentations);
+  const candidates = useMemo(
+    () => threadPullHosts(sourceId, presentations),
+    [sourceId, presentations],
+  );
+  const operable = useEnvironmentsWithScope(candidates, AuthOrchestrationOperateScope);
+  const hosts = candidates.filter((host) => operable.has(host.environmentId));
   const lists = useAtomValue(
     peerLinkEnvironment.listsOf(hosts.map((host) => host.environmentId).join("\n")),
   );

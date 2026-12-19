@@ -16,11 +16,16 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId, ThreadHandoffOption } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+  type ThreadHandoffOption,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
@@ -31,6 +36,7 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { useEnvironmentsWithScope } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -170,7 +176,12 @@ export function useThreadPullOptions(
   pushTargets: ReadonlyArray<ThreadHandoffOption>,
 ): ReadonlyArray<ThreadHandoffOption> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const hosts = threadPullHosts(sourceId, presentations);
+  const candidates = useMemo(
+    () => threadPullHosts(sourceId, presentations),
+    [sourceId, presentations],
+  );
+  const operable = useEnvironmentsWithScope(candidates, AuthOrchestrationOperateScope);
+  const hosts = candidates.filter((host) => operable.has(host.environmentId));
   const lists = useAtomValue(
     peerLinkEnvironment.listsOf(hosts.map((host) => host.environmentId).join("\n")),
   );

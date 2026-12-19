@@ -104,6 +104,8 @@ export function ThreadHandoffSheet() {
     starting !== null || outboxWaiting,
     chosen?.projectChoices,
   );
+  // A pulled thread lands in an existing project: cloning one first only knows how to push.
+  const clone = pulls.some((option) => option.environmentId === picked) ? undefined : project.clone;
 
   return (
     <ScrollPage
@@ -180,14 +182,14 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && picked !== undefined && (clone || project.projectId) ? (
         <Button
-          label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
+          label={clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
           fullWidth
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
+            if (clone) clone();
             else void choose(picked, project.projectId);
           }}
         />

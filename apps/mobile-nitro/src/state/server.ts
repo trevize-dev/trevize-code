@@ -12,6 +12,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo } from "react";
 
 import { connectionAtomRuntime, serverConfigOptions } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -65,4 +66,25 @@ export function useEnvironmentScope(
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionHasScope(result, scope),
   );
+}
+
+/** The environments in `environments` where this session holds `scope`. */
+export function useEnvironmentsWithScope(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  const permitted = useMemo(
+    () =>
+      Atom.make((get) => {
+        const granted = new Set<EnvironmentId>();
+        for (const { environmentId } of environments) {
+          if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
+            granted.add(environmentId);
+          }
+        }
+        return granted;
+      }),
+    [environments, scope],
+  );
+  return useAtomValue(permitted);
 }

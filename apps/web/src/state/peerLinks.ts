@@ -13,6 +13,7 @@ import {
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ThreadHandoffOption,
 } from "@t3tools/contracts";
@@ -223,7 +224,7 @@ export function useThreadPullOptions(
   enabled: boolean,
 ): ReadonlyArray<ThreadHandoffOption> {
   const { environments } = useEnvironments();
-  const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  const operable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const nowMinute = useNowMinute();
   const source = environments.find((environment) => environment.environmentId === sourceId);
   const hosts = environments.filter(
@@ -232,7 +233,7 @@ export function useThreadPullOptions(
       environment.environmentId !== sourceId &&
       environment.connection.phase === "connected" &&
       offersLinkedEnvironments(environment.serverConfig) &&
-      writable.has(environment.environmentId),
+      operable.has(environment.environmentId),
   );
   const lists = useAtomValue(
     peerLinkListsAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),

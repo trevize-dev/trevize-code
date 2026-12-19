@@ -1099,7 +1099,12 @@ const make = Effect.gen(function* () {
         ? current
         : undefined;
     const handoff = yield* Effect.gen(function* () {
-      if (retried !== undefined) return retried;
+      if (retried !== undefined) {
+        // The clock restarts so a retry near the end does not run out mid-download.
+        const refreshed = { ...retried, pulledAt: DateTime.formatIso(yield* DateTime.now) };
+        yield* setHandoff(input.threadId, "departing", refreshed, `pulled:${refreshed.pulledAt}`);
+        return refreshed;
+      }
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -1369,25 +1374,41 @@ const make = Effect.gen(function* () {
           destinationEnvironmentId: hereId,
         })
         .pipe(Effect.mapError(fromRemote));
+      const settleThere = (outcome: OrchestratorMcpThreadExportSettleInput["outcome"]) =>
+        forwarding.settleExport(scope, input.environmentId, {
+          threadId: input.threadId,
+          handoffId: exported.handoffId,
+          outcome,
+        });
+      // Until the source hears the outcome, the thread is live on both sides. A quick retry
+      // covers a blip; after that, keep trying in the background for as long as the source
+      // holds the move open, so a source that comes back still learns where it went.
       const report = (outcome: OrchestratorMcpThreadExportSettleInput["outcome"]) =>
-        forwarding
-          .settleExport(scope, input.environmentId, {
-            threadId: input.threadId,
-            handoffId: exported.handoffId,
-            outcome,
-          })
-          .pipe(
-            Effect.retry({
-              schedule: Schedule.exponential("1 second"),
-              times: 5,
-              while: (failure) => failure.code === "orchestration_error",
-            }),
-            Effect.tapError((cause) =>
-              Effect.logWarning("thread-handoff.pull.report-failed", { cause }),
+        settleThere(outcome).pipe(
+          Effect.retry({
+            schedule: Schedule.exponential("1 second"),
+            times: 4,
+            while: (failure) => failure.code === "orchestration_error",
+          }),
+          Effect.catch(() =>
+            settleThere(outcome).pipe(
+              Effect.retry({ schedule: Schedule.spaced("30 seconds"), times: 120 }),
+              Effect.tapError((cause) =>
+                Effect.logWarning("thread-handoff.pull.report-failed", { cause }),
+              ),
+              Effect.ignore,
+              Effect.forkIn(handoffs),
             ),
-            Effect.ignore,
-          );
+          ),
+          Effect.asVoid,
+        );
       const imported = yield* Effect.gen(function* () {
+        if (exported.messages.some((message) => Option.isNone(DateTime.make(message.createdAt)))) {
+          return yield* new ThreadHandoffError({
+            reason: "failed",
+            message: "The linked environment sent a message without a valid date.",
+          });
+        }
         const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
           Effect.mapError(
             () =>
@@ -1433,6 +1454,12 @@ const make = Effect.gen(function* () {
             ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
+            Effect.map(({ threadId }) => threadId),
+            // A retried pull whose earlier attempt landed: the thread is already here.
+            Effect.catchTags({
+              ThreadImportProjectMismatchError: (error) => Effect.succeed(error.threadId),
+              ThreadImportOtherLinkError: (error) => Effect.succeed(error.threadId),
+            }),
             Effect.mapError(
               (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
             ),
@@ -1442,8 +1469,8 @@ const make = Effect.gen(function* () {
         yield* report({ error: imported.failure.message });
         return yield* imported.failure;
       }
-      yield* report({ arrived: imported.success.threadId });
-      return { threadId: imported.success.threadId };
+      yield* report({ arrived: imported.success });
+      return { threadId: imported.success };
     }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
   });
 

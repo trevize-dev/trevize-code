@@ -99,6 +99,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     starting !== null || outboxWaiting,
     chosen?.projectChoices,
   );
+  // A pulled thread lands in an existing project: cloning one first only knows how to push.
+  const clone = pulls.some((option) => option.environmentId === picked) ? undefined : project.clone;
   const content = (
     <ScrollView
       className="flex-1"
@@ -181,13 +183,13 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         })
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && picked !== undefined && (clone || project.projectId) ? (
         <Button
-          label={project.clone ? gt`Add project and move` : gt`Move`}
+          label={clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
-            if (project.clone) project.clone();
+            if (clone) clone();
             else void choose(picked, project.projectId);
           }}
         />
