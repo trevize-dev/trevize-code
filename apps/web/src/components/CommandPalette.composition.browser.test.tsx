@@ -70,6 +70,19 @@ vi.mock("../trevize/managedSandboxes", async (original) => ({
   ...(await original<typeof import("../trevize/managedSandboxes")>()),
   useNonManagedSandboxEnvironments: <T,>(environments: ReadonlyArray<T>) => environments,
 }));
+// The atom mock above would hand the work view an array; a personal-only account lists everything.
+vi.mock("../trevize/workView", async (original) => ({
+  ...(await original<typeof import("../trevize/workView")>()),
+  useWorkView: () => ({
+    view: "all",
+    workspace: null,
+    workspaces: [],
+    pickable: false,
+    multiplePlaces: false,
+    projectKeys: null,
+    owners: new Map(),
+  }),
+}));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),

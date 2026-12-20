@@ -6,7 +6,7 @@ import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import { useNavigate } from "@tanstack/react-router";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { Button } from "~/components/ui/button";
@@ -34,9 +34,13 @@ import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
-import { SpaceIconPicker } from "./SpaceIconPicker";
 import { SpaceVisibilityToggle } from "./SpaceMembersDialog";
 import { useSpaces, type Space } from "./Spaces";
+
+// The host mounts with the app; the picker brings Lucide's whole icon index.
+const SpaceIconPicker = lazy(() =>
+  import("./SpaceIconPicker").then((module) => ({ default: module.SpaceIconPicker })),
+);
 
 /** Opens a space's settings from anywhere (space menu, command palette). */
 const useSpaceSettingsDialogStore = create<{
@@ -172,12 +176,14 @@ function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: (
                 htmlFor={nameId}
                 control={
                   <div className="flex items-center gap-2">
-                    <SpaceIconPicker
-                      space={{ id: space.id, name: draft.name.trim() || space.name }}
-                      value={{ icon: draft.icon, color: draft.color }}
-                      disabled={saving}
-                      onChange={(value) => setDraft((current) => ({ ...current, ...value }))}
-                    />
+                    <Suspense fallback={<div className="size-9 shrink-0 sm:size-8" />}>
+                      <SpaceIconPicker
+                        space={{ id: space.id, name: draft.name.trim() || space.name }}
+                        value={{ icon: draft.icon, color: draft.color }}
+                        disabled={saving}
+                        onChange={(value) => setDraft((current) => ({ ...current, ...value }))}
+                      />
+                    </Suspense>
                     <Input
                       id={nameId}
                       autoFocus
