@@ -74,19 +74,38 @@ export function addSpaceBootMessage(spaceId: string, text: string): MessageId {
 export function updateSpaceBootMessage(
   spaceId: string,
   id: MessageId,
-  patch: { readonly status: SpaceBootMessageStatus; readonly error?: string },
+  patch: { readonly status: SpaceBootMessageStatus; readonly error?: string | undefined },
 ): void {
   updateEntry(spaceId, (entry) => ({
     ...entry,
-    messages: entry.messages.map((message) =>
-      message.id === id ? { ...message, ...patch } : message,
-    ),
+    messages: entry.messages.map((message) => {
+      if (message.id !== id) return message;
+      const { error: _prevError, ...rest } = message;
+      const nextError = patch.error !== undefined ? patch.error : undefined;
+      return {
+        ...rest,
+        status: patch.status,
+        ...(nextError !== undefined ? { error: nextError } : {}),
+      };
+    }),
   }));
+}
+
+export function removeSpaceBootMessage(spaceId: string, id: MessageId): void {
+  const current = useSpaceBootStore.getState().entries[spaceId];
+  if (!current) return;
+  const remaining = current.messages.filter((message) => message.id !== id);
+  if (remaining.length === 0) {
+    clearSpaceBoot(spaceId);
+    return;
+  }
+  updateEntry(spaceId, (entry) => ({ ...entry, messages: remaining }));
 }
 
 /**
  * Claims messages that still need client-side delivery once the orchestrator
- * thread connects (e.g. against older servers without `/first-message`).
+ * thread connects (e.g. against older servers without `/first-message`, or on
+ * 409 waking responses).
  */
 export function takeClientQueuedSpaceMessages(spaceId: string): ReadonlyArray<SpaceBootMessage> {
   const current = useSpaceBootStore.getState().entries[spaceId];
@@ -103,8 +122,27 @@ export function takeClientQueuedSpaceMessages(spaceId: string): ReadonlyArray<Sp
   return queued;
 }
 
-/** Clears optimistic boot state once the live orchestrator chat takes over. */
-export function clearSpaceBoot(spaceId: string): void {
+/**
+ * Clears optimistic boot state once the live orchestrator chat takes over,
+ * preserving any messages that failed to flush or are still pending retry.
+ */
+export function clearCompletedSpaceBoot(spaceId: string): void {
+  const current = useSpaceBootStore.getState().entries[spaceId];
+  if (!current) return;
+  const retained = current.messages.filter(
+    (message) =>
+      message.status === "failed" ||
+      message.status === "queued-client" ||
+      message.status === "sending",
+  );
+  if (retained.length === 0) {
+    clearSpaceBoot(spaceId);
+    return;
+  }
+  updateEntry(spaceId, (entry) => ({ ...entry, messages: retained }));
+}
+
+function clearSpaceBoot(spaceId: string): void {
   const state = useSpaceBootStore.getState();
   if (state.entries[spaceId] === undefined) return;
   const { [spaceId]: _removed, ...rest } = state.entries;

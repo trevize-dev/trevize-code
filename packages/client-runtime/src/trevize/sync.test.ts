@@ -1432,6 +1432,120 @@ describe("TrevizeCloudSync", () => {
         const result = yield* sync.queueSpaceFirstMessage("spc_1", "Audit invoices");
         expect(result).toEqual({ status: "client-queued" });
       }).pipe(Effect.provide(legacyHarness.layer));
+
+      // 409 directly from /first-message (e.g. waking space) also falls back to client-queued.
+      const wakingHarness = yield* makeHarness({
+        saved: [],
+        environments: [],
+        managedOrigins: [],
+        spaces: [spaceJson("spc_1", "Billing", null)],
+        threads: [],
+        firstMessageResponse: () =>
+          Response.json({ message: "Space environment is starting" }, { status: 409 }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.spaces.length === 1);
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        const result = yield* sync.queueSpaceFirstMessage("spc_1", "Audit invoices");
+        expect(result).toEqual({ status: "client-queued" });
+      }).pipe(Effect.provide(wakingHarness.layer));
+    }),
+  );
+
+  it.effect(
+    "skips SubscriptionRef updates when unchanged and stops polling after bounded window or repeated failures",
+    () =>
+      Effect.gen(function* () {
+        const runningNoOrch: TrevizeEnvironment = {
+          ...trevizeEnvironment("env_run", "running"),
+          spaceId: "spc_wait",
+        };
+        const space = spaceJson("spc_wait", "Waiting Space", null);
+        const harness = yield* makeHarness({
+          saved: [],
+          environments: [runningNoOrch],
+          managedOrigins: [],
+          spaces: [space],
+          threads: [],
+          spaceResponse: () => Response.json(space),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaces.length === 1);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+
+          const beforeRef = yield* SubscriptionRef.get(sync.state);
+          // Poll once with identical data: state object identity must stay unchanged.
+          yield* TestClock.adjust("1 second");
+          yield* Effect.yieldNow;
+          const afterNoChange = yield* SubscriptionRef.get(sync.state);
+          expect(afterNoChange).toBe(beforeRef);
+
+          // Advance past the 60s bounded orchestrator window; polling must give up.
+          for (let i = 0; i < 62; i += 1) {
+            yield* TestClock.adjust("1 second");
+          }
+          const spacePollsAtGiveUp = harness.requests.filter(
+            (r) => r === "GET /api/v1/spaces/spc_wait",
+          ).length;
+          expect(spacePollsAtGiveUp).toBeLessThanOrEqual(61);
+
+          // Additional ticks after give-up must NOT poll /spaces/spc_wait again.
+          for (let i = 0; i < 5; i += 1) {
+            yield* TestClock.adjust("1 second");
+          }
+          expect(harness.requests.filter((r) => r === "GET /api/v1/spaces/spc_wait").length).toBe(
+            spacePollsAtGiveUp,
+          );
+        }).pipe(Effect.provide(harness.layer));
+
+        // Consecutive poll failures also stop polling.
+        const failingHarness = yield* makeHarness({
+          saved: [],
+          environments: [runningNoOrch],
+          managedOrigins: [],
+          spaces: [space],
+          threads: [],
+          spaceResponse: () => Response.json({ message: "boom" }, { status: 500 }),
+          environmentResponse: () => Response.json({ message: "boom" }, { status: 500 }),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaces.length === 1);
+          for (let i = 0; i < 6; i += 1) {
+            yield* TestClock.adjust("1 second");
+          }
+          const failurePolls = failingHarness.requests.filter(
+            (r) => r === "GET /api/v1/spaces/spc_wait",
+          ).length;
+          expect(failurePolls).toBe(3);
+        }).pipe(Effect.provide(failingHarness.layer));
+      }),
+  );
+
+  it.effect("retrySpaceEnvironment does not cancel an in-flight start", () =>
+    Effect.gen(function* () {
+      const startingEnv: TrevizeEnvironment = {
+        ...trevizeEnvironment("env_starting", "starting"),
+        spaceId: "spc_1",
+      };
+      const harness = yield* makeHarness({
+        saved: [],
+        environments: [startingEnv],
+        managedOrigins: [],
+        spaces: [spaceJson("spc_1", "Billing", null)],
+        threads: [],
+      });
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.spaces.length === 1);
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        yield* sync.retrySpaceEnvironment("spc_1");
+        expect(
+          harness.requests.filter((r) => r.includes("/environments/env_starting/restart")),
+        ).toEqual([]);
+      }).pipe(Effect.provide(harness.layer));
     }),
   );
 });

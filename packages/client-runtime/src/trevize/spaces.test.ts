@@ -579,21 +579,37 @@ describe("space boot progress", () => {
     });
   });
 
-  it("lists only spaces still booting", () => {
+  it("lists only spaces actively starting or waiting on an orchestrator with repositories", () => {
     const spaces: ReadonlyArray<TrevizeSpace> = [
-      { ...space, id: "spc_new", orchestratorThreadId: null },
+      { ...space, id: "spc_new", orchestratorThreadId: null, repositoryIds: ["acme/billing"] },
+      { ...space, id: "spc_empty", orchestratorThreadId: null, repositoryIds: [] },
       { ...space, id: "spc_starting", orchestratorThreadId: "thr_1" },
+      { ...space, id: "spc_running_no_orch", orchestratorThreadId: null },
+      { ...space, id: "spc_stopped", orchestratorThreadId: null },
       { ...space, id: "spc_ready", orchestratorThreadId: "thr_2" },
       { ...space, id: "spc_failed", orchestratorThreadId: null },
     ];
     const envs = [
       env({ id: "env_start", spaceId: "spc_starting", status: "starting" }),
+      env({ id: "env_run", spaceId: "spc_running_no_orch", status: "running" }),
+      env({ id: "env_stop", spaceId: "spc_stopped", status: "stopped" }),
       env({ id: "env_ready", spaceId: "spc_ready", status: "running" }),
       env({ id: "env_failed", spaceId: "spc_failed", status: "failed" }),
     ];
     expect(bootingSpaces(spaces, envs)).toEqual([
-      { spaceId: "spc_new", workspaceId: "ws_1", environmentId: null },
-      { spaceId: "spc_starting", workspaceId: "ws_1", environmentId: "env_start" },
+      { spaceId: "spc_new", workspaceId: "ws_1", environmentId: null, reason: "orchestrator" },
+      {
+        spaceId: "spc_starting",
+        workspaceId: "ws_1",
+        environmentId: "env_start",
+        reason: "starting",
+      },
+      {
+        spaceId: "spc_running_no_orch",
+        workspaceId: "ws_1",
+        environmentId: "env_run",
+        reason: "orchestrator",
+      },
     ]);
   });
 });

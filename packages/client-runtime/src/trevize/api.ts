@@ -1058,8 +1058,9 @@ export type TrevizeSpaceFirstMessageResult =
 
 /**
  * Queues a first user message while a space boots so the server launches the
- * orchestrator directly with it. Falls back to `POST /spaces/{id}/messages` on
- * older servers without `/first-message` (treating 409 as client-queued).
+ * orchestrator directly with it. Treats 409 (waking space, queue full, or
+ * unavailable launch workflow) as client-queued, and falls back to
+ * `POST /spaces/{id}/messages` on older servers without `/first-message` (404).
  */
 export const queueSpaceFirstMessage = Effect.fn("clientRuntime.trevize.queueSpaceFirstMessage")(
   function* (config: TrevizeApiConfig, spaceId: string, message: string) {
@@ -1070,6 +1071,10 @@ export const queueSpaceFirstMessage = Effect.fn("clientRuntime.trevize.queueSpac
       ).pipe(HttpClientRequest.bodyJsonUnsafe({ message })),
       TrevizeSpaceFirstMessageWireResult,
     ).pipe(
+      Effect.catchIf(
+        (error) => error.status === 409,
+        () => Effect.succeed<TrevizeSpaceFirstMessageResult>({ status: "client-queued" }),
+      ),
       Effect.catchIf(
         (error) => error.status === 404,
         () =>

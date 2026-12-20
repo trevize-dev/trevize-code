@@ -196,35 +196,57 @@ export function resolveSpaceBootProgress(input: {
   };
 }
 
-/**
- * Spaces that are actively booting (still waiting for their orchestrator
- * thread or whose primary environment is provisioning/starting), so the sync
- * service can poll them every second instead of waiting for the 30s sweep.
- */
-export function bootingSpaces(
-  spaces: ReadonlyArray<Pick<TrevizeSpace, "id" | "workspaceId" | "orchestratorThreadId">>,
-  environments: ReadonlyArray<Pick<TrevizeEnvironment, "id" | "spaceId" | "status" | "createdAt">>,
-): ReadonlyArray<{
+/** Maximum time to poll at 1 Hz after a space's primary env is `running` without an orchestrator. */
+export const SPACE_ORCHESTRATOR_POLL_WINDOW_MS = 60_000;
+
+/** Maximum time to poll at 1 Hz for a newly created space whose primary env has not appeared yet. */
+export const SPACE_PRIMARY_ENV_POLL_WINDOW_MS = 30_000;
+
+export interface BootingSpace {
   readonly spaceId: string;
   readonly workspaceId: string;
   readonly environmentId: string | null;
-}> {
-  const result: Array<{
-    readonly spaceId: string;
-    readonly workspaceId: string;
-    readonly environmentId: string | null;
-  }> = [];
+  readonly reason: "starting" | "orchestrator";
+}
+
+/**
+ * Spaces eligible for fast 1 Hz polling: starting primary env, or running/newly
+ * created without an orchestrator (bounded by the sync poller's time window).
+ */
+export function bootingSpaces(
+  spaces: ReadonlyArray<
+    Pick<TrevizeSpace, "id" | "workspaceId" | "orchestratorThreadId" | "repositoryIds">
+  >,
+  environments: ReadonlyArray<Pick<TrevizeEnvironment, "id" | "spaceId" | "status" | "createdAt">>,
+): ReadonlyArray<BootingSpace> {
+  const result: Array<BootingSpace> = [];
   for (const space of spaces) {
     const primary = primarySpaceEnvironment(space.id, environments);
-    const envStarting =
-      primary !== null && (primary.status === "provisioning" || primary.status === "starting");
-    const waitingForOrchestrator =
-      space.orchestratorThreadId === null && primary?.status !== "failed";
-    if (envStarting || waitingForOrchestrator) {
+    if (primary !== null && (primary.status === "provisioning" || primary.status === "starting")) {
       result.push({
         spaceId: space.id,
         workspaceId: space.workspaceId,
-        environmentId: primary?.id ?? null,
+        environmentId: primary.id,
+        reason: "starting",
+      });
+      continue;
+    }
+    if (space.orchestratorThreadId !== null) continue;
+    if (primary?.status === "running") {
+      result.push({
+        spaceId: space.id,
+        workspaceId: space.workspaceId,
+        environmentId: primary.id,
+        reason: "orchestrator",
+      });
+      continue;
+    }
+    if (primary === null && space.repositoryIds.length > 0) {
+      result.push({
+        spaceId: space.id,
+        workspaceId: space.workspaceId,
+        environmentId: null,
+        reason: "orchestrator",
       });
     }
   }

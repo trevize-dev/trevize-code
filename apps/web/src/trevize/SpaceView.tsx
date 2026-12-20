@@ -55,8 +55,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
 import {
   addSpaceBootMessage,
-  clearSpaceBoot,
+  clearCompletedSpaceBoot,
   recordSpaceBootStage,
+  removeSpaceBootMessage,
   takeClientQueuedSpaceMessages,
   updateSpaceBootMessage,
   useSpaceBoot,
@@ -187,6 +188,7 @@ function SpaceContent({
   const shell = useThreadShell(ref);
   const connectError = useConnectSpaceThread(activeThread, target?._tag === "Connect");
   const sendQueuedMessage = useAtomCommand(Trevize.sendSpaceMessage, { reportFailure: false });
+  const boot = useSpaceBoot(space.id);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the space panel in the right-panel store the first time each thread shows
   useEffect(() => {
@@ -197,21 +199,50 @@ function SpaceContent({
     useRightPanelStore.getState().openSpace(ref, space.id, true);
   }, [ref, space.id]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes client-queued boot messages and clears optimistic boot state once the orchestrator chat is live
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes client-queued boot messages once the orchestrator chat is live, keeping failed ones visible for retry
   useEffect(() => {
     if (tab !== null || ref === null || shell === null) return;
     const pending = takeClientQueuedSpaceMessages(space.id);
     if (pending.length === 0) {
-      clearSpaceBoot(space.id);
+      clearCompletedSpaceBoot(space.id);
       return;
     }
     void (async () => {
       for (const message of pending) {
-        await sendQueuedMessage({ spaceId: space.id, message: message.text });
+        const result = await sendQueuedMessage({ spaceId: space.id, message: message.text });
+        if (result._tag === "Success") {
+          removeSpaceBootMessage(space.id, message.id);
+          continue;
+        }
+        if (isAtomCommandInterrupted(result)) {
+          updateSpaceBootMessage(space.id, message.id, { status: "queued-client" });
+          return;
+        }
+        const cause = squashAtomCommandFailure(result);
+        updateSpaceBootMessage(space.id, message.id, {
+          status: "failed",
+          ...(cause instanceof Error ? { error: cause.message } : {}),
+        });
       }
-      clearSpaceBoot(space.id);
+      clearCompletedSpaceBoot(space.id);
     })();
   }, [ref, sendQueuedMessage, shell, space.id, tab]);
+
+  const retryFailedBootMessage = async (message: SpaceBootMessage) => {
+    updateSpaceBootMessage(space.id, message.id, { status: "sending", error: undefined });
+    const result = await sendQueuedMessage({ spaceId: space.id, message: message.text });
+    if (result._tag === "Success") {
+      removeSpaceBootMessage(space.id, message.id);
+      clearCompletedSpaceBoot(space.id);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    updateSpaceBootMessage(space.id, message.id, {
+      status: "failed",
+      ...(cause instanceof Error ? { error: cause.message } : {}),
+    });
+  };
 
   const handleNewThread = useNewThreadHandler();
   const orchestratorTarget = useSpaceThreadTarget(orchestrator);
@@ -239,9 +270,48 @@ function SpaceContent({
     />
   );
 
+  const failedBootMessages =
+    tab === null ? boot.messages.filter((message) => message.status === "failed") : [];
+
   if (ref !== null && shell !== null) {
     return (
       <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
+        {failedBootMessages.length > 0 ? (
+          <div className="border-b border-border bg-destructive/10 px-4 py-2">
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
+              {failedBootMessages.map((message) => (
+                <div
+                  key={message.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-foreground">{message.text}</p>
+                    <p className="text-destructive-foreground">
+                      {message.error ?? gt`Could not send queued message`}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => void retryFailedBootMessage(message)}
+                    >
+                      <RotateCwIcon />
+                      <T>Retry</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => removeSpaceBootMessage(space.id, message.id)}
+                    >
+                      <T>Dismiss</T>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <ChatView
           environmentId={ref.environmentId}
           threadId={ref.threadId}
@@ -367,7 +437,13 @@ function SpaceBootStageRow(props: {
   );
 }
 
-function SpaceBootMessageItem({ message }: { readonly message: SpaceBootMessage }) {
+function SpaceBootMessageItem({
+  message,
+  onRetry,
+}: {
+  readonly message: SpaceBootMessage;
+  readonly onRetry?: () => void;
+}) {
   const gt = useGT();
   const statusLabel =
     message.status === "sending"
@@ -382,14 +458,22 @@ function SpaceBootMessageItem({ message }: { readonly message: SpaceBootMessage 
       <div className="max-w-[85%] rounded-2xl border border-border bg-secondary/60 px-3.5 py-2 text-sm whitespace-pre-wrap text-foreground">
         {message.text}
       </div>
-      <span
-        className={cn(
-          "px-1 text-2xs",
-          message.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
-        )}
-      >
-        {statusLabel}
-      </span>
+      <div className="flex items-center gap-2 px-1">
+        <span
+          className={cn(
+            "text-2xs",
+            message.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
+          )}
+        >
+          {statusLabel}
+        </span>
+        {message.status === "failed" && onRetry ? (
+          <Button size="xs" variant="outline" onClick={onRetry}>
+            <RotateCwIcon />
+            <T>Retry</T>
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -414,7 +498,8 @@ function SpaceBootView(props: {
     recordSpaceBootStage(props.space.id, props.progress.stage, props.progress.phaseStartedAt);
   }, [props.progress.phaseStartedAt, props.progress.stage, props.space.id]);
 
-  const failed = props.progress.failed || props.connectError !== null;
+  const startFailed = props.progress.failed;
+  const failed = startFailed || props.connectError !== null;
   const errorText = props.connectError ?? props.progress.error;
   const repoCount = props.space.repositoryIds.length;
   const instructionsPreview = props.space.instructions?.trim() || props.space.description?.trim();
@@ -422,12 +507,9 @@ function SpaceBootView(props: {
     (message) => message.status === "queued-server" || message.status === "queued-client",
   ).length;
 
-  const submitMessage = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    setDraft("");
-    const id = addSpaceBootMessage(props.space.id, trimmed);
-    const result = await queueFirstMessage({ spaceId: props.space.id, message: trimmed });
+  const deliverBootMessage = async (id: SpaceBootMessage["id"], text: string) => {
+    updateSpaceBootMessage(props.space.id, id, { status: "sending", error: undefined });
+    const result = await queueFirstMessage({ spaceId: props.space.id, message: text });
     if (result._tag === "Success") {
       if (result.value.status === "queued") {
         updateSpaceBootMessage(props.space.id, id, { status: "queued-server" });
@@ -444,6 +526,14 @@ function SpaceBootView(props: {
       status: "failed",
       ...(cause instanceof Error ? { error: cause.message } : {}),
     });
+  };
+
+  const submitMessage = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    setDraft("");
+    const id = addSpaceBootMessage(props.space.id, trimmed);
+    await deliverBootMessage(id, trimmed);
   };
 
   const handleRetry = async () => {
@@ -489,7 +579,13 @@ function SpaceBootView(props: {
           {boot.messages.length > 0 ? (
             <div className="space-y-3">
               {boot.messages.map((message) => (
-                <SpaceBootMessageItem key={message.id} message={message} />
+                <SpaceBootMessageItem
+                  key={message.id}
+                  message={message}
+                  {...(message.status === "failed"
+                    ? { onRetry: () => void deliverBootMessage(message.id, message.text) }
+                    : {})}
+                />
               ))}
             </div>
           ) : null}
@@ -503,7 +599,7 @@ function SpaceBootView(props: {
                 <p className="text-xs text-destructive-foreground">
                   {errorText ?? gt`The space's sandbox did not start.`}
                 </p>
-                {props.canOperate ? (
+                {startFailed && props.canOperate ? (
                   <Button
                     size="sm"
                     variant="outline"
