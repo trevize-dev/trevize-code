@@ -1,8 +1,8 @@
 import type { TrevizeSync } from "@t3tools/client-runtime/trevize";
 import type { WorktreeSetupStage } from "@t3tools/contracts";
-import { msg, part, plural, useGT, useMessages } from "gt-react";
+import { mSource, msg, part, plural, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import type { CloudLaunch } from "~/trevize/cloudLaunches";
@@ -18,7 +18,7 @@ const PHASES: ReadonlyArray<TrevizeSync.CloudLaunchPhase> = [
 function phaseLabel(
   phase: TrevizeSync.CloudLaunchPhase,
   launch: CloudLaunch,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (phase) {
     case "creating":

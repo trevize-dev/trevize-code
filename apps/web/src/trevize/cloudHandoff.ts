@@ -10,10 +10,9 @@ import {
   TrevizeSpaces,
 } from "@t3tools/client-runtime/trevize";
 import type { ScopedThreadRef, ThreadHandoffOption, TurnItemId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { getMessages, type M, msg, useGT } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProject, useThreadShell } from "~/state/entities";
 import { peerLinkEnvironment } from "~/state/peerLinks";
@@ -33,7 +32,7 @@ const continueInCloud = TrevizeCloudHandoff.createContinueInCloudCommand(connect
   projectsAtom: environmentProjects.projectsAtom,
 });
 
-const failureMessage = (error: unknown) =>
+const failureMessage = (error: unknown, m: M) =>
   TrevizeCloudHandoff.resolveCloudHandoffError(error, m).message;
 
 export type CloudHandoffMove = Omit<TrevizeCloudHandoff.ContinueInCloudInput, "onStage">;
@@ -120,6 +119,7 @@ export async function continueThreadInCloud(
   move: CloudHandoffMove & { readonly turnItemId?: TurnItemId },
   options?: ContinueThreadInCloudOptions,
 ): Promise<void> {
+  const m = await getMessages();
   const showCreatingToast = options?.onRejected === undefined;
   let accepted = false;
   let toastId: string | null = showCreatingToast
@@ -195,7 +195,7 @@ export async function continueThreadInCloud(
     options.onRejected(failure);
     return;
   }
-  const description = failureMessage(failure);
+  const description = failureMessage(failure, m);
   const failed = stackedThreadToast({
     type: "error",
     title: m(msg("Could not move the thread to Trevize Cloud")),

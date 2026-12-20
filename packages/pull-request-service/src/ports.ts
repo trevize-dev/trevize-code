@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import {
   DEFAULT_SERVER_SETTINGS,
   SourceControlProviderKind,
@@ -44,10 +46,12 @@ export class PullRequestSettingsSource extends Context.Service<
   PullRequestSettingsSource,
   {
     readonly getSettings: Effect.Effect<ServerSettings, PullRequestPortError>;
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
 >()("@t3tools/pull-request-service/ports/PullRequestSettingsSource") {
   static readonly layerDefault = Layer.succeed(PullRequestSettingsSource, {
     getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+    subscribeChanges: Effect.succeed(Stream.never),
   });
 }
 

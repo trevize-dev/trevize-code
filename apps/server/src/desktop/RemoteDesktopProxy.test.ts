@@ -1,17 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Test drives the proxy with a real loopback HTTP server.
 import * as NodeHttp from "node:http";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
-  AuthSessionId,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -28,8 +29,12 @@ import {
 } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as RemoteDesktopProxy from "./RemoteDesktopProxy.ts";
 import * as RemoteDesktopService from "./RemoteDesktopService.ts";
@@ -95,14 +100,34 @@ const makeFakeVoxl = Effect.acquireRelease(
   (voxl) => Effect.promise(() => voxl.close()),
 );
 
-function makeWebProxyFixture(input: {
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly authError?:
-    | EnvironmentAuth.ServerAuthCredentialError
-    | EnvironmentAuth.ServerAuthInternalError;
+const makeAuthLayer = (prefix: string) =>
+  EnvironmentAuth.layer.pipe(
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+const withAuth = Effect.provide(makeAuthLayer("t3-remote-desktop-proxy-"));
+
+const layerRemoteDesktop = (endpoint: Option.Option<RemoteDesktopService.RemoteDesktopEndpoint>) =>
+  Layer.succeed(
+    RemoteDesktopService.RemoteDesktopService,
+    RemoteDesktopService.RemoteDesktopService.of({
+      prepare: Effect.succeed({ ready: true }),
+      currentEndpoint: Effect.succeed(endpoint),
+    }),
+  );
+
+const makeWebProxyFixture = Effect.fn("makeWebProxyFixture")(function* (input?: {
   readonly endpoint?: Option.Option<RemoteDesktopService.RemoteDesktopEndpoint>;
-  readonly invalidated?: Promise<void>;
 }) {
+  // The handler runs outside the test's runtime; sessions are issued on the test clock.
+  const clock = yield* Clock.Clock;
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
   const requests: Array<{
     readonly url: string;
     readonly headers: Readonly<Record<string, string>>;
@@ -121,227 +146,192 @@ function makeWebProxyFixture(input: {
       );
     }),
   );
-  const { handler, dispose } = HttpRouter.toWebHandler(
-    RemoteDesktopProxy.layer.pipe(
-      Layer.provideMerge(
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateWebSocketUpgrade: () =>
-            input.authError
-              ? Effect.fail(input.authError)
-              : Effect.succeed({
-                  sessionId: AuthSessionId.make("session-1"),
-                  subject: "user-1",
-                  method: "bearer-access-token",
-                  scopes: input.scopes,
-                }),
-        }),
-      ),
-      Layer.provideMerge(
-        Layer.mock(RemoteDesktopService.RemoteDesktopService)({
-          currentEndpoint: Effect.succeed(
-            input.endpoint ??
-              Option.some({
-                port: 6901,
-                password: Redacted.make("voxl-secret-pw"),
-              }),
+  const { handler } = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        RemoteDesktopProxy.layer.pipe(
+          Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
+          Layer.provideMerge(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+          Layer.provideMerge(Layer.succeed(SessionStore.SessionStore, sessions)),
+          Layer.provideMerge(
+            layerRemoteDesktop(
+              input?.endpoint ??
+                Option.some({ port: 6901, password: Redacted.make("voxl-secret-pw") }),
+            ),
           ),
-        }),
-      ),
-      Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, client)),
-      Layer.provideMerge(
-        Layer.mock(SessionStore.SessionStore, {
-          cookieName: "test",
-          legacyCookieName: undefined,
-          awaitInvalidation: () =>
-            input.invalidated ? Effect.promise(() => input.invalidated!) : Effect.never,
-        }),
+          Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, client)),
+        ),
+        { disableLogger: true },
       ),
     ),
-    { disableLogger: true },
+    ({ dispose }) => Effect.promise(dispose),
   );
-  return { handler, dispose, requests };
-}
+  const fetch = (url: string, init?: RequestInit) =>
+    Effect.promise(() => handler(new Request(url, init)));
+  const bearer = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+    auth.issueSession({ scopes }).pipe(Effect.map((session) => `Bearer ${session.token}`));
+  return { fetch, bearer, auth, requests };
+});
 
 describe("RemoteDesktopProxy", () => {
-  it("returns 401 when unauthenticated and never reaches upstream", async () => {
-    const fixture = makeWebProxyFixture({
-      scopes: [],
-      authError: new EnvironmentAuth.ServerAuthMissingCredentialError({}),
-    });
-    try {
-      const response = await fixture.handler(new Request("http://t3.test/api/desktop/"));
+  it.effect("returns 401 when unauthenticated and never reaches upstream", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeWebProxyFixture();
+      const response = yield* fixture.fetch("http://t3.test/api/desktop/");
       expect(response.status).toBe(401);
       expect(fixture.requests).toEqual([]);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-
-  it("serves voxl's public assets without credentials, since the page requests them without its wsTicket", async () => {
-    const fixture = makeWebProxyFixture({
-      scopes: [],
-      authError: new EnvironmentAuth.ServerAuthMissingCredentialError({}),
-    });
-    try {
-      for (const asset of ["/client.js", "/inter.woff2", "/favicon.ico", "/worker.js"]) {
-        const response = await fixture.handler(new Request(`http://t3.test/api/desktop${asset}`));
-        expect(response.status).toBe(200);
-        await response.text();
-      }
-      expect(fixture.requests.map((request) => request.url)).toEqual([
-        "http://127.0.0.1:6901/client.js",
-        "http://127.0.0.1:6901/inter.woff2",
-        "http://127.0.0.1:6901/favicon.ico",
-        "http://127.0.0.1:6901/worker.js",
-      ]);
-
-      for (const path of ["/api/desktop/index.html", "/api/desktop/files/list"]) {
-        expect((await fixture.handler(new Request(`http://t3.test${path}`))).status).toBe(401);
-      }
-      const upgrade = await fixture.handler(
-        new Request("http://t3.test/api/desktop/ws", {
-          headers: { upgrade: "websocket", connection: "Upgrade" },
-        }),
-      );
-      expect(upgrade.status).toBe(401);
-      expect(fixture.requests).toHaveLength(4);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-
-  it.each([AuthOrchestrationReadScope, AuthTerminalReadScope])(
-    "refuses sessions lacking terminal operate scope (%s)",
-    async (scope) => {
-      const fixture = makeWebProxyFixture({ scopes: [scope] });
-      try {
-        const response = await fixture.handler(
-          new Request("http://t3.test/api/desktop/?wsTicket=valid-ticket"),
-        );
-        expect(response.status).toBe(403);
-        expect(fixture.requests).toEqual([]);
-      } finally {
-        await fixture.dispose();
-      }
-    },
+    }).pipe(withAuth),
   );
 
-  it.each([
-    "/api/desktop/files/list",
-    "/api/desktop/files/home/.env",
-    "/api/desktop/record/start",
-    "/api/desktop/record/stop?id=1",
-    "/api/desktop/screenshot",
-    "/api/desktop/wait",
-    "/api/desktop/stats",
-  ])("refuses agent-only or unlisted path %s without proxying", async (path) => {
-    const fixture = makeWebProxyFixture({ scopes: [AuthTerminalOperateScope] });
-    try {
-      const response = await fixture.handler(new Request(`http://t3.test${path}`));
-      expect(response.status).toBe(404);
-      expect(fixture.requests).toEqual([]);
-    } finally {
-      await fixture.dispose();
-    }
-  });
+  it.effect(
+    "serves voxl's public assets without credentials, since the page requests them without its wsTicket",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeWebProxyFixture();
+        for (const asset of ["/client.js", "/inter.woff2", "/favicon.ico", "/worker.js"]) {
+          const response = yield* fixture.fetch(`http://t3.test/api/desktop${asset}`);
+          expect(response.status).toBe(200);
+          yield* Effect.promise(() => response.text());
+        }
+        expect(fixture.requests.map((request) => request.url)).toEqual([
+          "http://127.0.0.1:6901/client.js",
+          "http://127.0.0.1:6901/inter.woff2",
+          "http://127.0.0.1:6901/favicon.ico",
+          "http://127.0.0.1:6901/worker.js",
+        ]);
 
-  it("proxies allowlisted HTTP paths, strips sensitive headers, wsTicket and dpop, and adds Bearer upstream", async () => {
-    const fixture = makeWebProxyFixture({ scopes: [AuthTerminalOperateScope] });
-    try {
-      const response = await fixture.handler(
-        new Request(
-          "https://t3.example.test/api/desktop/?wsTicket=secret-ticket&dpop=query-proof&foo=1",
+        for (const path of ["/api/desktop/index.html", "/api/desktop/files/list"]) {
+          expect((yield* fixture.fetch(`http://t3.test${path}`)).status).toBe(401);
+        }
+        const upgrade = yield* fixture.fetch("http://t3.test/api/desktop/ws", {
+          headers: { upgrade: "websocket", connection: "Upgrade" },
+        });
+        expect(upgrade.status).toBe(401);
+        expect(fixture.requests).toHaveLength(4);
+      }).pipe(withAuth),
+  );
+
+  it.effect("refuses sessions lacking terminal operate scope", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeWebProxyFixture();
+      for (const scope of [AuthOrchestrationReadScope, AuthTerminalReadScope]) {
+        const response = yield* fixture.fetch("http://t3.test/api/desktop/", {
+          headers: { authorization: yield* fixture.bearer([scope]) },
+        });
+        expect(response.status).toBe(403);
+      }
+      expect(fixture.requests).toEqual([]);
+    }).pipe(withAuth),
+  );
+
+  it.effect("refuses agent-only or unlisted paths without proxying", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeWebProxyFixture();
+      const authorization = yield* fixture.bearer([AuthTerminalOperateScope]);
+      for (const path of [
+        "/api/desktop/files/list",
+        "/api/desktop/files/home/.env",
+        "/api/desktop/record/start",
+        "/api/desktop/record/stop?id=1",
+        "/api/desktop/screenshot",
+        "/api/desktop/wait",
+        "/api/desktop/stats",
+      ]) {
+        const response = yield* fixture.fetch(`http://t3.test${path}`, {
+          headers: { authorization },
+        });
+        expect(response.status, path).toBe(404);
+      }
+      expect(fixture.requests).toEqual([]);
+    }).pipe(withAuth),
+  );
+
+  it.effect(
+    "proxies allowlisted HTTP paths, strips sensitive headers, wsTicket and dpop, and adds Bearer upstream",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeWebProxyFixture();
+        const session = yield* fixture.auth.issueSession({ scopes: [AuthTerminalOperateScope] });
+        const { ticket } = yield* fixture.auth.issueWebSocketTicket(session, { use: "media" });
+        const response = yield* fixture.fetch(
+          `https://t3.example.test/api/desktop/?wsTicket=${encodeURIComponent(Redacted.value(ticket))}&dpop=query-proof&foo=1`,
           {
             headers: {
               cookie: "t3_session=secret",
-              authorization: "Bearer client-token",
               dpop: "dpop-proof",
               origin: "https://t3.example.test",
             },
           },
-        ),
-      );
-      expect(response.status).toBe(200);
-      expect(response.headers.get("set-cookie")).toBeNull();
-      expect(await response.text()).toBe("ok");
-      expect(fixture.requests).toHaveLength(1);
-      expect(fixture.requests[0]?.url).toBe("http://127.0.0.1:6901/?foo=1");
-      expect(fixture.requests[0]?.headers.authorization).toBe("Bearer voxl-secret-pw");
-      expect(fixture.requests[0]?.headers.origin).toBe("http://127.0.0.1:6901");
-      expect(fixture.requests[0]?.headers.cookie).toBeUndefined();
-      expect(fixture.requests[0]?.headers.dpop).toBeUndefined();
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("set-cookie")).toBeNull();
+        expect(yield* Effect.promise(() => response.text())).toBe("ok");
+        expect(fixture.requests).toHaveLength(1);
+        expect(fixture.requests[0]?.url).toBe("http://127.0.0.1:6901/?foo=1");
+        expect(fixture.requests[0]?.headers.authorization).toBe("Bearer voxl-secret-pw");
+        expect(fixture.requests[0]?.headers.origin).toBe("http://127.0.0.1:6901");
+        expect(fixture.requests[0]?.headers.cookie).toBeUndefined();
+        expect(fixture.requests[0]?.headers.dpop).toBeUndefined();
 
-      for (const asset of [
-        "/api/desktop/index.html",
-        "/api/desktop/client.js",
-        "/api/desktop/worker.js",
-        "/api/desktop/audio.js",
-        "/api/desktop/mic.js",
-        "/api/desktop/favicon.ico",
-        "/api/desktop/inter.woff2",
-        "/api/desktop/healthz",
-      ]) {
-        const assetResponse = await fixture.handler(new Request(`http://t3.test${asset}`));
-        expect(assetResponse.status).toBe(200);
-        await assetResponse.text();
-      }
-    } finally {
-      await fixture.dispose();
-    }
-  });
+        const authorization = `Bearer ${session.token}`;
+        for (const asset of [
+          "/api/desktop/index.html",
+          "/api/desktop/client.js",
+          "/api/desktop/worker.js",
+          "/api/desktop/audio.js",
+          "/api/desktop/mic.js",
+          "/api/desktop/favicon.ico",
+          "/api/desktop/inter.woff2",
+          "/api/desktop/healthz",
+        ]) {
+          const assetResponse = yield* fixture.fetch(`http://t3.test${asset}`, {
+            headers: { authorization },
+          });
+          expect(assetResponse.status, asset).toBe(200);
+          yield* Effect.promise(() => assetResponse.text());
+        }
+        // The client's own bearer token never reaches voxl.
+        for (const request of fixture.requests) {
+          expect(request.headers.authorization).toBe("Bearer voxl-secret-pw");
+        }
+      }).pipe(withAuth),
+  );
 
-  it("rejects non-GET HTTP methods and returns 503 when not yet prepared", async () => {
-    const fixture = makeWebProxyFixture({
-      scopes: [AuthTerminalOperateScope],
-      endpoint: Option.none(),
-    });
-    try {
-      const postRes = await fixture.handler(
-        new Request("http://t3.test/api/desktop/", { method: "POST" }),
-      );
+  it.effect("rejects non-GET HTTP methods and returns 503 when not yet prepared", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeWebProxyFixture({ endpoint: Option.none() });
+      const authorization = yield* fixture.bearer([AuthTerminalOperateScope]);
+      const postRes = yield* fixture.fetch("http://t3.test/api/desktop/", {
+        method: "POST",
+        headers: { authorization },
+      });
       expect(postRes.status).toBe(405);
-      const getRes = await fixture.handler(new Request("http://t3.test/api/desktop/"));
+      const getRes = yield* fixture.fetch("http://t3.test/api/desktop/", {
+        headers: { authorization },
+      });
       expect(getRes.status).toBe(503);
       expect(fixture.requests).toEqual([]);
-    } finally {
-      await fixture.dispose();
-    }
-  });
+    }).pipe(withAuth),
+  );
 
   it.live(
     "proxies WebSocket upgrades with Bearer password, no wsTicket or cookie, and closes on session invalidation",
     () =>
       Effect.gen(function* () {
         const voxl = yield* makeFakeVoxl;
-        const invalidated = yield* Deferred.make<void>();
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const session = yield* auth.issueSession({ scopes: [AuthTerminalOperateScope] });
+        const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
         const services = yield* Layer.build(
           HttpRouter.serve(RemoteDesktopProxy.layer, { disableListenLog: true }).pipe(
             Layer.provideMerge(NodeHttpServer.layerTest),
+            Layer.provide(Layer.succeed(SessionStore.SessionStore, sessions)),
+            Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
             Layer.provide(
-              Layer.mock(SessionStore.SessionStore, {
-                cookieName: "test",
-                legacyCookieName: undefined,
-                awaitInvalidation: () => Deferred.await(invalidated),
-              }),
-            ),
-            Layer.provide(
-              Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
-                authenticateWebSocketUpgrade: () =>
-                  Effect.succeed({
-                    sessionId: AuthSessionId.make("session-ws"),
-                    subject: "user-1",
-                    method: "bearer-access-token",
-                    scopes: [AuthTerminalOperateScope],
-                  }),
-              } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
-            ),
-            Layer.provide(
-              Layer.mock(RemoteDesktopService.RemoteDesktopService)({
-                currentEndpoint: Effect.succeedSome({
-                  port: voxl.port,
-                  password: Redacted.make("voxl-ws-secret"),
-                }),
-              }),
+              layerRemoteDesktop(
+                Option.some({ port: voxl.port, password: Redacted.make("voxl-ws-secret") }),
+              ),
             ),
           ),
         );
@@ -352,13 +342,10 @@ describe("RemoteDesktopProxy", () => {
         const client = yield* Effect.acquireRelease(
           Effect.sync(
             () =>
-              new NodeWS.WebSocket(`${origin}/api/desktop/ws?wsTicket=client-ticket`, {
-                headers: {
-                  cookie: "t3_session=leaked",
-                  authorization: "Bearer client-token",
-                  dpop: "client-dpop",
-                },
-              }),
+              new NodeWS.WebSocket(
+                `${origin}/api/desktop/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+                { headers: { cookie: "t3_session=leaked", dpop: "client-dpop" } },
+              ),
           ),
           (socket) => Effect.sync(() => socket.close()),
         );
@@ -389,9 +376,9 @@ describe("RemoteDesktopProxy", () => {
         const closed = new Promise<void>((resolve) =>
           client.addEventListener("close", () => resolve(), { once: true }),
         );
-        yield* Deferred.succeed(invalidated, undefined);
+        yield* sessions.revoke(session.sessionId);
         yield* Effect.promise(() => Promise.all([closed, voxl.upstreamClosed]));
-      }),
+      }).pipe(withAuth),
   );
 });
 

@@ -1,7 +1,7 @@
 import { TrevizeStartNotice } from "@t3tools/client-runtime/trevize";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { msg, T } from "gt-react";
+import { getMessages, msg, T } from "gt-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,7 +13,6 @@ import { useEffect, useRef } from "react";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
 
@@ -54,11 +53,13 @@ export function useTrevizeEnvironmentNotice(
 export function reportWakeFailure(result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
-  toastManager.add({
-    type: "error",
-    title: m(msg("Could not wake environment")),
-    description: error instanceof Error ? error.message : m(msg("Trevize did not wake it.")),
-  });
+  void getMessages().then((m) =>
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not wake environment")),
+      description: error instanceof Error ? error.message : m(msg("Trevize did not wake it.")),
+    }),
+  );
 }
 
 /**

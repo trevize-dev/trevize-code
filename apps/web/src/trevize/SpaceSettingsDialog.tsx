@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { TrevizeSpaces } from "@t3tools/client-runtime/trevize";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { create } from "zustand";
@@ -32,7 +32,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { requestConfirmDialog } from "~/confirmDialog";
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
 import { SpaceIconPicker } from "./SpaceIconPicker";
@@ -50,15 +49,18 @@ export function openSpaceSettings(spaceId: string) {
 }
 
 function reportFailure(title: string, error: unknown) {
-  toastManager.add({
-    type: "error",
-    title,
-    description: error instanceof Error ? error.message : m(msg("Trevize did not answer.")),
-  });
+  void getMessages().then((m) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: error instanceof Error ? error.message : m(msg("Trevize did not answer.")),
+    }),
+  );
 }
 
 /** Asks, archives the space and leaves its page. Resolves to whether it was archived. */
 export function useArchiveSpace(): (space: Pick<Space, "id" | "name">) => Promise<boolean> {
+  const m = useMessages();
   const navigate = useNavigate();
   const archive = useAtomCommand(Trevize.archiveSpace, { reportFailure: false });
   return async (space) => {
@@ -111,6 +113,7 @@ function Row(props: {
 }
 
 function SpaceSettingsDialog(props: { readonly space: Space; readonly onClose: () => void }) {
+  const m = useMessages();
   const { space, onClose } = props;
   const gt = useGT();
   const update = useAtomCommand(Trevize.updateSpace, { reportFailure: false });

@@ -5,7 +5,7 @@ import {
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { TrevizeSpaces, type TrevizeApi } from "@t3tools/client-runtime/trevize";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, UsersIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
@@ -29,7 +29,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useThreadShell } from "~/state/entities";
@@ -244,9 +243,10 @@ function useConnectSpaceThread(thread: TrevizeApi.TrevizeThread | null, needed: 
   useEffect(() => {
     if (!needed || thread === null || attempted.current.has(thread.id)) return;
     attempted.current.add(thread.id);
-    void connect(thread).then((result) => {
+    void connect(thread).then(async (result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const cause = squashAtomCommandFailure(result);
+      const m = await getMessages();
       setError({
         threadId: thread.id,
         message: cause instanceof Error ? cause.message : m(msg("Trevize could not connect it.")),

@@ -647,10 +647,9 @@ describe("connectTrevizeEnvironment", () => {
               pairings.push(input);
               return EnvironmentId.make("t3-environment");
             }),
-          registerSsh: () => Effect.die("unused"),
-          reaches: () => Effect.die("unused"),
-          updateBearer: () => Effect.die("unused"),
-        }),
+        } satisfies Partial<
+          ConnectionOnboarding.ConnectionOnboarding["Service"]
+        > as unknown as ConnectionOnboarding.ConnectionOnboarding["Service"]),
       );
 
       const environmentId = yield* connectTrevizeEnvironment({

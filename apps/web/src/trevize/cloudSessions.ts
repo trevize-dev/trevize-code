@@ -12,13 +12,12 @@ import {
 import type { EnvironmentId, RepositoryIdentity, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShells } from "~/state/entities";
@@ -124,6 +123,7 @@ export function openTrevizePage(url: string): void {
  * prompts the draft gets back when it fails.
  */
 export function useLaunchCloudSession() {
+  const m = useMessages();
   const navigate = useNavigate();
   const run = useAtomCommand(launchSession, { reportFailure: false });
   return async (
@@ -222,6 +222,7 @@ export function readCloudSessionEnvironmentIds(): ReadonlySet<EnvironmentId> {
  * sandbox; a declined confirm resolves as interrupted.
  */
 export function useArchiveCloudSession() {
+  const m = useMessages();
   const run = useAtomCommand(archiveSession, { reportFailure: false });
   return async (target: ScopedThreadRef) => {
     const title = readThreadShells().find(

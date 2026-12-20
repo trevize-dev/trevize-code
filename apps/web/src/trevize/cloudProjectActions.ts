@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { TrevizeCloudProjects } from "@t3tools/client-runtime/trevize";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { isTrevizeCloudEnvironment } from "./cloudEnvironment";
 import { openTrevizePage, useTrevizeClientSettings } from "./cloudSessions";
@@ -14,7 +14,6 @@ import { addCloudProject, syncStateValueAtom } from "./commands";
 import { readStoredTrevizeSettings } from "./settingsStore";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProjects, useProjects } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -87,6 +86,7 @@ export function useLocalProjectCloudOffer(
  * connects the repository first.
  */
 export function useAddLocalProjectToCloud(): (offer: LocalProjectCloudOffer) => Promise<void> {
+  const m = useMessages();
   const gt = useGT();
   const add = useAtomCommand(addCloudProject, { reportFailure: false });
   return async (taken) => {

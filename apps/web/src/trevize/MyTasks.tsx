@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -11,7 +11,6 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Trevize from "./commands";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 type MyTask = TrevizeApi.TrevizeThread;
@@ -22,6 +21,7 @@ type MyTask = TrevizeApi.TrevizeThread;
  * this caller is opening.
  */
 export function useOpenMyTask() {
+  const m = useMessages();
   const navigate = useNavigate();
   const run = useAtomCommand(Trevize.openTask, { reportFailure: false });
   const [openingTaskId, setOpeningTaskId] = useState<string | null>(null);

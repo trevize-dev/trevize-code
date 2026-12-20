@@ -149,7 +149,7 @@ Clean merges still break. Seen so far:
 - Upstream keeps adding lint rules (v0.1.6: React Compiler `no-manual-memo`,
   `no-unreasoned-state-sync`, `no-low-value-comments`, `prefer-effect-fn`) and CI lints the
   whole repo, so every fork file must meet them, not just the ones the merge touched. Run
-  `vp lint` at the root and fix all errors in this PR. Kept effects get
+  `vp run check` at the root and fix all errors in this PR. Kept effects get
   `// oxlint-disable-next-line t3code/no-unreasoned-state-sync -- <what it syncs and why>`.
 - Upstream makes helpers stricter. In v0.1.11 `decodeRelayJwt` became an Effect and rejects
   malformed base64url, so fork callers needed `Effect.option` and our test JWTs needed
@@ -166,7 +166,7 @@ every `error TS` line as real:
 
 ```bash
 for p in packages/contracts packages/client-runtime apps/web apps/desktop apps/server apps/mobile; do
-  echo "### $p"; (cd $p && vp run typecheck 2>&1 | grep 'error TS')
+  echo "### $p"; (cd $p && ../../node_modules/.bin/effect-tsgo tsrs --noEmit 2>&1 | grep 'error TS')
 done
 ```
 
@@ -200,7 +200,9 @@ lint-clean. If lint fails, knip reports failed too because the run is cancelled;
 `vp run knip:check` on its own to see if it really fails. Run `vp run i18n:generate` in
 `apps/web` and `apps/mobile` after wrapping new copy.
 
-Run `vp lint` at the root; it must report 0 errors (warnings are upstream's). The commit
+Run `vp run check` at the root (format, lint and typecheck, as CI's `vpr check`); it must
+report 0 errors. Plain `vp lint` fails with "Unknown plugin: 'effecttsgo'" since v0.1.17; wrap it
+as `node_modules/.bin/effect-tsgo vp lint`. Packages no longer have a `typecheck` script. The commit
 hook runs `vp fmt`. After pushing, check `gh pr checks`; the PR isn't done until CI is green.
 
 ## 6. Commit and PR
@@ -270,3 +272,17 @@ if a pattern changed. Prune entries that no longer apply.
   `connectCliSignInRedirectUrl`, `isCiEnvironment`), ignored in `knip.jsonc`. Also update
   `apps/mobile-nitro/src/features/settings/environmentUpdate.logic.test.ts` to use `trevize-v`
   tags. New upstream workflow `mobile-nitro-cd.yml` added.
+- **v0.1.17 (2026-12-20).** Skipped v0.1.16: 3,922 upstream commits, 133 conflicting files (22 i18n
+  catalogs, lockfile, ~105 code). Catalogs resolved by a key-level three-way JSON merge
+  (`git show :1:/:2:/:3:`), then `i18n:generate`. Four agents split the code conflicts by area
+  (server/relay, client-runtime/mobile, web shell, web chat); give each its own scratch folder, as
+  they overwrote each other's scripts in a shared one. Upstream removed the global `m` from
+  `i18n/messages` (use `useMessages()` / `getMessages()`, `mFallback` → `mSource`), moved
+  `client-runtime` `threads.ts` into `environmentThreads.ts` with `ThreadSyncError`, moved the
+  config stream into `EnvironmentServers`, split `ws.ts` into RPC groups, replaced mobile
+  `SettingsAuthRouteScreen` with `features/cloud/AccountView.tsx` (rewritten for Trevize sign-in),
+  added `onboarding/DesktopSignInStep.tsx` (`useClerk()`, guarded) and relay `IdentityProvider.ts`
+  (uses `verifyAccountToken` with `accountAuth`), and encrypts alchemy state with AWS KMS (dropped;
+  `@alchemy.run/aws` ignored in knip). New lint rules `no-mock-soup-in-tests`,
+  `require-suppression-reason` and `require-error-cause` flagged ~40 fork spots; two low-value fork
+  tests were deleted (`trevizeCloudDriver.test.ts`, `InboxSidebar.browser.test.tsx`).
