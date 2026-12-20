@@ -79,10 +79,9 @@ export function resolveTrevizeEnvironmentNotice(input: {
 export type TrevizeAutoWakeMode = "sleeping" | "reconnecting" | null;
 
 /**
- * Whether opening/viewing `environmentId` should ask Trevize to wake it right now.
- * Returns `"sleeping"` when Trevize already reported it stopped, or `"reconnecting"`
- * when a managed Trevize environment's connection already failed between sync ticks
- * (e.g. it idled to sleep and the gateway answered 503 with auto-wake off).
+ * Whether `environmentId` can be woken now: `"sleeping"` when Trevize reported it
+ * stopped, `"reconnecting"` when a managed environment dropped before sync saw it
+ * stop. Mobile wakes on open; desktop and web only on a reply or the Wake button.
  */
 export function resolveTrevizeAutoWakeMode(input: {
   readonly environmentId: EnvironmentId | null;
@@ -112,5 +111,33 @@ export function resolveTrevizeAutoWakeMode(input: {
   if (connectionPhase === "reconnecting" && sync.managedEnvironments.has(environmentId)) {
     return "reconnecting";
   }
+  return null;
+}
+
+export type TrevizeSendWake = "wake" | "wait" | null;
+
+/**
+ * What a reply to a thread of `environmentId` does while it is not connected:
+ * `"wake"` asks Trevize to wake it and sends once it connects, `"wait"` sends
+ * once a start already in flight connects, and null leaves the send to the
+ * plain not-connected handling (not Trevize, failed, offline, awaiting approval).
+ */
+export function resolveTrevizeSendWake(
+  input: Parameters<typeof resolveTrevizeAutoWakeMode>[0],
+): TrevizeSendWake {
+  if (resolveTrevizeAutoWakeMode(input) !== null) return "wake";
+  const { environmentId, connectionPhase, sync } = input;
+  if (
+    environmentId === null ||
+    connectionPhase === "connected" ||
+    connectionPhase === "offline" ||
+    connectionPhase === "unsupported" ||
+    input.awaitingApproval === true
+  ) {
+    return null;
+  }
+  const progress = sync.progress.get(environmentId);
+  if (sync.waking.has(environmentId)) return "wait";
+  if (progress !== undefined && isTrevizeStartInFlight(progress)) return "wait";
   return null;
 }

@@ -32,7 +32,6 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useThreadShell } from "~/state/entities";
-import { useEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
 import { savedThreadRef, useSpaceThreadTarget } from "./SpacePanel";
@@ -47,7 +46,6 @@ import {
   type Space,
   type SpacesState,
 } from "./Spaces";
-import { useWakeSleepingTrevizeEnvironment } from "./TrevizeWake";
 
 const SpaceTabs = Schema.Array(Schema.String);
 const NO_TABS: ReadonlyArray<string> = [];
@@ -158,13 +156,6 @@ function SpaceContent({
   const target = useSpaceThreadTarget(activeThread);
   const ref = savedThreadRef(target);
   const shell = useThreadShell(ref);
-  const environment = useEnvironment(ref?.environmentId ?? null);
-  // ChatView wakes its own environment; this covers the wait before it mounts.
-  useWakeSleepingTrevizeEnvironment(
-    ref?.environmentId ?? null,
-    environment?.connection.phase ?? null,
-    environment?.connection.awaitingApproval,
-  );
   const connectError = useConnectSpaceThread(activeThread, target?._tag === "Connect");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the space panel in the right-panel store the first time each thread shows

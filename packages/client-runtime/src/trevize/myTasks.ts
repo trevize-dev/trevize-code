@@ -85,7 +85,7 @@ export function myTaskActivityAt(task: TrevizeThread): string {
 const isThreadId = Schema.is(ThreadId);
 
 export type MyTaskTarget =
-  /** Saved on this device: open `/<environmentId>/<threadId>`, waking it first when sleeping. */
+  /** Saved on this device: open `/<environmentId>/<threadId>`; a sleeping one stays asleep. */
   | {
       readonly _tag: "Saved";
       readonly environmentId: EnvironmentId;

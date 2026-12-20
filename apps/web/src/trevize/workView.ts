@@ -18,7 +18,10 @@ import { hasCredentialAtom, syncStateValueAtom } from "./commands";
 /** Whose work the sidebar lists. It only filters: a thread's project decides where it runs. */
 export type WorkView = "inbox" | "all" | "personal" | `workspace:${string}`;
 
-type OwnerWorkspace = Pick<TrevizeApi.TrevizeWorkspace, "id" | "name" | "slug" | "logo">;
+type OwnerWorkspace = Pick<
+  TrevizeApi.TrevizeWorkspace,
+  "id" | "name" | "slug" | "logo" | "role" | "isOwner"
+>;
 
 export interface ViewWorkspace extends OwnerWorkspace {
   /** Its place in the account's list, which picks the color of its mark. */
@@ -35,6 +38,8 @@ const WorkOwnership = Schema.Struct({
       name: Schema.String,
       slug: Schema.String,
       logo: Schema.optional(Schema.NullOr(Schema.String)),
+      role: Schema.optional(Schema.String),
+      isOwner: Schema.optional(Schema.Boolean),
     }),
   ),
   /** Workspace ids by Trevize Cloud project id. */
@@ -97,11 +102,13 @@ export function startWorkOwnershipSync(registry: AtomRegistry.AtomRegistry): voi
       if (sync.lastSyncedAt === null) return;
       updateOwnership((current) => ({
         ...current,
-        workspaces: sync.workspaces.map(({ id, name, slug, logo }) => ({
+        workspaces: sync.workspaces.map(({ id, name, slug, logo, role, isOwner }) => ({
           id,
           name,
           slug,
           logo: logo ?? null,
+          ...(role !== undefined ? { role } : {}),
+          ...(isOwner !== undefined ? { isOwner } : {}),
         })),
         sandboxes: Object.fromEntries(
           [...sync.managedEnvironments].map(([id, environment]) => [id, environment.workspaceId]),

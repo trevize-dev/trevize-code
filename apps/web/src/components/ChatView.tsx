@@ -389,7 +389,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { useWakeSleepingTrevizeEnvironment } from "../trevize/TrevizeWake";
+import { useTrevizeEnvironmentNotice, useTrevizeWakeForSend } from "../trevize/TrevizeWake";
 import { useCloudSessionRepository } from "../trevize/cloudSessions";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -1575,11 +1575,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
-  // Opening a thread of a stopped Trevize Cloud environment wakes it.
-  useWakeSleepingTrevizeEnvironment(
+  // Opening a thread of a stopped Trevize Cloud environment leaves it asleep; a reply wakes it.
+  const wakeTrevizeForSend = useTrevizeWakeForSend(
     activeEnvironment?.environmentId ?? null,
     activeEnvironment?.connection.phase ?? null,
     activeEnvironment?.connection.awaitingApproval,
+  );
+  const activeTrevizeNotice = useTrevizeEnvironmentNotice(
+    activeEnvironment?.environmentId ?? null,
+    !activeEnvironmentUnavailable,
   );
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
   const activeEnvironmentUnavailableState = (() => {
@@ -3798,7 +3802,48 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  // The reply waiting for its sleeping sandbox to wake, by thread: its draft stays in the composer.
+  const sendAfterWakeThreadKeyRef = useRef<string | null>(null);
+  const onComposerSend = (...args: Parameters<typeof onSend>) => {
+    const [event, , , directAnnotation, detachedOverride] = args;
+    if (
+      activeEnvironmentUnavailable &&
+      directAnnotation === undefined &&
+      detachedOverride === undefined &&
+      wakeTrevizeForSend() !== null
+    ) {
+      event?.preventDefault();
+      sendAfterWakeThreadKeyRef.current = routeThreadKey;
+      toastManager.add({
+        type: "info",
+        title: gt`Waking the sandbox`,
+        description: gt`Your message sends once it is connected.`,
+      });
+      return;
+    }
+    return onSend(...args);
+  };
+  const onComposerSendStable = useStableCallback(onComposerSend);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the reply that woke the sandbox once it connects
+  useEffect(() => {
+    const pendingKey = sendAfterWakeThreadKeyRef.current;
+    if (pendingKey === null) return;
+    // Left the thread, or the start failed: the draft stays for the user to send.
+    if (pendingKey !== routeThreadKey || activeTrevizeNotice?.kind === "failed") {
+      sendAfterWakeThreadKeyRef.current = null;
+      return;
+    }
+    if (activeEnvironmentUnavailable || threadDetailLoading || isSendBusy) return;
+    sendAfterWakeThreadKeyRef.current = null;
+    void onComposerSendStable();
+  }, [
+    activeEnvironmentUnavailable,
+    activeTrevizeNotice?.kind,
+    isSendBusy,
+    onComposerSendStable,
+    routeThreadKey,
+    threadDetailLoading,
+  ]);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
