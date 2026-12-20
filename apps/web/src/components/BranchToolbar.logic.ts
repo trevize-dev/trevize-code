@@ -29,6 +29,8 @@ export interface EnvironmentOption {
   isPrimary: boolean;
   pinned?: boolean;
   machine: EnvironmentMachineKind;
+  /** A Trevize Cloud sandbox: shown as "Cloud" rather than its server's own name. */
+  cloud?: boolean;
 }
 
 /** "Add to another machine" stays muted until hovered: easy to find, quieter than the machines. */
