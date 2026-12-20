@@ -16,7 +16,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 type MyTask = TrevizeApi.TrevizeThread;
 
 /**
- * Opens a Trevize thread: wakes its sleeping environment, or connects it when
+ * Opens a Trevize thread (a sleeping environment stays asleep), or connects it when
  * this device has not saved it, then navigates. `openingTaskId` is the thread
  * this caller is opening.
  */

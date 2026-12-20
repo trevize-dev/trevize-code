@@ -28,6 +28,8 @@ export const TrevizeWorkspace = Schema.Struct({
   name: Schema.String,
   slug: Schema.String,
   logo: Schema.optional(Schema.NullOr(Schema.String)),
+  role: Schema.optional(Schema.String),
+  isOwner: Schema.optional(Schema.Boolean),
 });
 export type TrevizeWorkspace = typeof TrevizeWorkspace.Type;
 

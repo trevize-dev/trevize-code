@@ -1,4 +1,4 @@
-import type { AppExtension, AppSettingsPage } from "./types";
+import type { AppExtension, AppSettingsPage, AppSettingsWorkspace } from "./types";
 
 const WORKSPACE_SETTINGS_PATH = /^\/settings\/workspace\/([^/]+)\/([^/]+)\/*$/;
 
@@ -31,4 +31,20 @@ export function findWorkspaceSettingsPage(
   pageId: string,
 ): AppSettingsPage | null {
   return extension.workspaceSettings?.find((page) => page.id === pageId) ?? null;
+}
+
+export function isWorkspaceSettingsPageVisible(
+  page: AppSettingsPage,
+  workspace: AppSettingsWorkspace,
+): boolean {
+  return page.visible ? page.visible(workspace) : true;
+}
+
+export function visibleWorkspaceSettingsPages(
+  extension: Pick<AppExtension, "workspaceSettings">,
+  workspace: AppSettingsWorkspace,
+): ReadonlyArray<AppSettingsPage> {
+  return (extension.workspaceSettings ?? []).filter((page) =>
+    isWorkspaceSettingsPageVisible(page, workspace),
+  );
 }

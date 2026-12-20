@@ -42,6 +42,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { getActiveAppExtension } from "../../appExtension/activeExtension";
+import {
+  visibleWorkspaceSettingsPages,
+  workspaceSettingsPath,
+} from "../../appExtension/settingsPages";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -66,7 +70,6 @@ import {
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
-  type SettingsSearchItem,
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
@@ -169,7 +172,39 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const extension = getActiveAppExtension();
   const settingsWorkspaces = useSettingsWorkspaces(pathname, extension);
   const navGroups = settingsWorkspaces.listsOwnPages ? ownNavGroups : [];
-  const results = searchSettings(query, searchableItems, m);
+  const builtinResults = searchSettings(query, searchableItems, m);
+  const normalizedQuery = query.trim().toLowerCase().replace(/\s+/g, " ");
+  const queryTokens = normalizedQuery.length > 0 ? normalizedQuery.split(" ") : [];
+  const workspaceResults =
+    queryTokens.length === 0
+      ? []
+      : settingsWorkspaces.visibleWorkspaces.flatMap((workspace) =>
+          visibleWorkspaceSettingsPages(extension, workspace).flatMap((page) => {
+            const fields = [
+              page.label.toLowerCase(),
+              workspace.name.toLowerCase(),
+              ...(page.searchTerms ?? []).map((term) => term.toLowerCase()),
+            ];
+            if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) {
+              return [];
+            }
+            const href = workspaceSettingsPath(workspace.slug, page.id);
+            return [
+              {
+                kind: "workspace" as const,
+                id: `workspace:${workspace.id}:${page.id}`,
+                href,
+                label: page.label,
+                workspaceName: workspace.name,
+                icon: page.icon,
+              },
+            ];
+          }),
+        );
+  const results = [
+    ...builtinResults.map((item) => ({ kind: "builtin" as const, id: item.id, item })),
+    ...workspaceResults,
+  ];
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
@@ -241,8 +276,13 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
   // The narrow nav collapses to an icon strip with no room for results.
   if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
-  const handleSearchResultClick = (item: SettingsSearchItem) => {
+  const handleSearchResultClick = (entry: (typeof results)[number]) => {
     setCompactSearchOpen(false);
+    if (entry.kind === "workspace") {
+      void navigate({ href: entry.href, replace: true });
+      return;
+    }
+    const { item } = entry;
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
@@ -273,7 +313,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result?.kind === "builtin") preloadSection(result.item.to);
       return;
     }
     if (event.key === "ArrowUp") {
@@ -282,7 +322,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result?.kind === "builtin") preloadSection(result.item.to);
       return;
     }
     if (event.key === "Enter") {
@@ -406,47 +446,60 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 role={hasResults ? "listbox" : undefined}
                 aria-label={hasResults ? gt`Settings search results` : undefined}
               >
-                {results.map((item, index) => (
-                  <SidebarMenuItem
-                    key={item.id}
-                    role="presentation"
-                    ref={
-                      scrollActiveResult && index === activeResultIndex
-                        ? scrollResultIntoView
-                        : undefined
-                    }
-                  >
-                    <SidebarMenuButton
-                      id={`settings-search-result-${item.id}`}
-                      role="option"
-                      aria-selected={index === activeResultIndex}
-                      tabIndex={-1}
-                      size="sm"
-                      isActive={index === activeResultIndex}
-                      className="h-auto min-h-10"
-                      onMouseMove={() => {
-                        setScrollActiveResult(false);
-                        setActiveResultIndex(index);
-                      }}
-                      onPointerEnter={() => preloadSection(item.to)}
-                      onClick={() => handleSearchResultClick(item)}
+                {results.map((entry, index) => {
+                  const WorkspaceIcon = entry.kind === "workspace" ? entry.icon : null;
+                  return (
+                    <SidebarMenuItem
+                      key={entry.id}
+                      role="presentation"
+                      ref={
+                        scrollActiveResult && index === activeResultIndex
+                          ? scrollResultIntoView
+                          : undefined
+                      }
                     >
-                      <PickerRowContent
-                        icon={<SettingsSectionIcon to={item.to} />}
-                        title={
-                          <span className="truncate text-sm font-medium text-sidebar-foreground">
-                            {m(item.title)}
-                          </span>
-                        }
-                        description={
-                          <span className="truncate text-2xs text-sidebar-muted-foreground/75">
-                            {m(SETTINGS_SECTION_LABELS[item.to])}
-                          </span>
-                        }
-                      />
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
+                      <SidebarMenuButton
+                        id={`settings-search-result-${entry.id}`}
+                        role="option"
+                        aria-selected={index === activeResultIndex}
+                        tabIndex={-1}
+                        size="sm"
+                        isActive={index === activeResultIndex}
+                        className="h-auto min-h-10"
+                        onMouseMove={() => {
+                          setScrollActiveResult(false);
+                          setActiveResultIndex(index);
+                        }}
+                        onPointerEnter={() => {
+                          if (entry.kind === "builtin") preloadSection(entry.item.to);
+                        }}
+                        onClick={() => handleSearchResultClick(entry)}
+                      >
+                        <PickerRowContent
+                          icon={
+                            entry.kind === "builtin" ? (
+                              <SettingsSectionIcon to={entry.item.to} />
+                            ) : WorkspaceIcon ? (
+                              <WorkspaceIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+                            ) : null
+                          }
+                          title={
+                            <span className="truncate text-sm font-medium text-sidebar-foreground">
+                              {entry.kind === "builtin" ? m(entry.item.title) : entry.label}
+                            </span>
+                          }
+                          description={
+                            <span className="truncate text-2xs text-sidebar-muted-foreground/75">
+                              {entry.kind === "builtin"
+                                ? m(SETTINGS_SECTION_LABELS[entry.item.to])
+                                : entry.workspaceName}
+                            </span>
+                          }
+                        />
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
               </SidebarMenu>
             ) : (
               <div className="flex flex-col gap-4">

@@ -720,20 +720,12 @@ describe("TrevizeCloudSync", () => {
     }),
   );
 
-  it.effect("opens a saved sleeping thread immediately while waking in the background", () =>
+  it.effect("opens a saved sleeping thread without waking it", () =>
     Effect.gen(function* () {
-      const environments = [trevizeEnvironment("env_a", "stopped")];
       const harness = yield* makeHarness({
         saved: [savedEntry(T3_A, origin("env_a"))],
-        environments,
+        environments: [trevizeEnvironment("env_a", "stopped")],
         managedOrigins: [],
-        wakeResponses: [
-          () => Response.json({ status: "starting", phase: "network", retryAfterSeconds: 5 }),
-          () => {
-            environments[0] = trevizeEnvironment("env_a", "running");
-            return Response.json({ status: "running" });
-          },
-        ],
       });
       const task = { environmentId: "env_a", runtimeThreadId: "t3-thread-1" };
 
@@ -743,11 +735,12 @@ describe("TrevizeCloudSync", () => {
         const route = yield* sync.openTask(task);
         expect(route).toEqual({ environmentId: T3_A, threadId: "t3-thread-1" });
 
-        // Wake runs in the background, reporting progress and retrying once running.
-        yield* awaitState((state) => state.progress.get(T3_A)?.phase === "network");
+        // Opening only reads cached history: a reply or the Wake button wakes it.
         yield* TestClock.adjust("2 seconds");
-        yield* awaitState((state) => !state.waking.has(T3_A) && !state.sleeping.has(T3_A));
-        expect(harness.retried).toContain(T3_A);
+        const state = yield* SubscriptionRef.get(sync.state);
+        expect(state.sleeping.has(T3_A)).toBe(true);
+        expect(state.waking.has(T3_A)).toBe(false);
+        expect(harness.requests.filter((request) => request.endsWith("/env_a/wake"))).toEqual([]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

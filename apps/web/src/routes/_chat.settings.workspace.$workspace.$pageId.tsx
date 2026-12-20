@@ -1,21 +1,40 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { Suspense } from "react";
 
 import { getActiveAppExtension } from "../appExtension/activeExtension";
 import { useAppHost } from "../appExtension/host";
-import { findWorkspaceSettingsPage } from "../appExtension/settingsPages";
+import {
+  findWorkspaceSettingsPage,
+  isWorkspaceSettingsPageVisible,
+  visibleWorkspaceSettingsPages,
+} from "../appExtension/settingsPages";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useViewWorkspacesPending, useWorkView } from "../trevize/workView";
 
 function WorkspaceSettingsPageRoute() {
   const { workspace: slug, pageId } = Route.useParams();
   const host = useAppHost();
+  const extension = getActiveAppExtension();
   const workspace = useWorkView().workspaces.find((candidate) => candidate.slug === slug);
   const workspacesPending = useViewWorkspacesPending();
-  const page = findWorkspaceSettingsPage(getActiveAppExtension(), pageId);
+  const page = findWorkspaceSettingsPage(extension, pageId);
 
   if (page !== null && workspace !== undefined) {
+    if (!isWorkspaceSettingsPageVisible(page, workspace)) {
+      const firstVisible = visibleWorkspaceSettingsPages(extension, workspace)[0];
+      if (firstVisible !== undefined) {
+        return (
+          <Navigate
+            to="/settings/workspace/$workspace/$pageId"
+            params={{ workspace: workspace.slug, pageId: firstVisible.id }}
+            replace
+          />
+        );
+      }
+      return <Navigate to="/settings/general" replace />;
+    }
+
     const Page = page.Component;
     return (
       <Suspense fallback={null}>

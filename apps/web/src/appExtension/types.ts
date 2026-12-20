@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from "react";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type * as Layer from "effect/Layer";
@@ -23,6 +23,137 @@ export interface AppHostNavigation {
     path: `/settings${string}`,
     options?: { readonly replace?: boolean },
   ) => Promise<void>;
+}
+
+export interface AppHostToast {
+  readonly success: (title: string, description?: string) => void;
+  readonly error: (title: string, description?: string) => void;
+  readonly info: (title: string, description?: string) => void;
+}
+
+export interface AppSettingsBreadcrumbSubItem {
+  readonly label: string;
+  /** Called when the user clicks the parent page breadcrumb to leave this sub-view. */
+  readonly onBack?: () => void;
+}
+
+export interface AppHostSettingsPageContainerProps {
+  readonly children: ReactNode;
+  readonly className?: string;
+}
+
+export interface AppHostSettingsSectionProps {
+  readonly title: string;
+  readonly description?: ReactNode;
+  readonly headerAction?: ReactNode;
+  readonly variant?: "grouped" | "plain";
+  readonly hideTitle?: boolean;
+  readonly className?: string;
+  readonly children: ReactNode;
+}
+
+export interface AppHostSettingsRowProps {
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly status?: ReactNode;
+  readonly control?: ReactNode;
+  readonly children?: ReactNode;
+  readonly className?: string;
+}
+
+export type AppHostButtonVariant =
+  | "default"
+  | "outline"
+  | "ghost"
+  | "ghost-muted"
+  | "destructive"
+  | "destructive-outline"
+  | "secondary";
+
+export type AppHostButtonSize = "default" | "sm" | "xs" | "icon" | "icon-sm" | "icon-xs";
+
+export interface AppHostButtonProps extends Omit<ComponentPropsWithoutRef<"button">, "children"> {
+  readonly variant?: AppHostButtonVariant;
+  readonly size?: AppHostButtonSize;
+  readonly children?: ReactNode;
+}
+
+export type AppHostBadgeVariant =
+  | "default"
+  | "secondary"
+  | "outline"
+  | "success"
+  | "warning"
+  | "error"
+  | "info"
+  | "destructive";
+
+export interface AppHostBadgeProps {
+  readonly variant?: AppHostBadgeVariant;
+  readonly size?: "sm" | "default" | "lg";
+  readonly className?: string;
+  readonly children: ReactNode;
+}
+
+export interface AppHostSwitchProps {
+  readonly checked: boolean;
+  readonly onCheckedChange: (checked: boolean) => void;
+  readonly disabled?: boolean;
+  readonly ariaLabel?: string;
+  readonly size?: "default" | "sm";
+}
+
+export interface AppHostSelectOption {
+  readonly value: string;
+  readonly label: string;
+  readonly disabled?: boolean;
+}
+
+export interface AppHostSelectProps {
+  readonly value: string;
+  readonly onValueChange: (value: string) => void;
+  readonly options: ReadonlyArray<AppHostSelectOption>;
+  readonly placeholder?: string;
+  readonly disabled?: boolean;
+  readonly ariaLabel?: string;
+  readonly className?: string;
+}
+
+export interface AppHostDialogProps {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly children?: ReactNode;
+  readonly footer?: ReactNode;
+}
+
+export interface AppHostMenuItem {
+  readonly label: string;
+  readonly onSelect: () => void;
+  readonly destructive?: boolean;
+  readonly disabled?: boolean;
+}
+
+export interface AppHostMenuProps {
+  readonly ariaLabel: string;
+  readonly items: ReadonlyArray<AppHostMenuItem>;
+  readonly trigger?: ReactNode;
+}
+
+/** Code's native settings layout and UI primitives supplied to extension settings pages. */
+export interface AppHostSettingsUI {
+  readonly SettingsPageContainer: ComponentType<AppHostSettingsPageContainerProps>;
+  readonly SettingsSection: ComponentType<AppHostSettingsSectionProps>;
+  readonly SettingsRow: ComponentType<AppHostSettingsRowProps>;
+  readonly Button: ComponentType<AppHostButtonProps>;
+  readonly Badge: ComponentType<AppHostBadgeProps>;
+  readonly Input: ComponentType<ComponentPropsWithoutRef<"input">>;
+  readonly Textarea: ComponentType<ComponentPropsWithoutRef<"textarea">>;
+  readonly Switch: ComponentType<AppHostSwitchProps>;
+  readonly Select: ComponentType<AppHostSelectProps>;
+  readonly Dialog: ComponentType<AppHostDialogProps>;
+  readonly Menu: ComponentType<AppHostMenuProps>;
 }
 
 /** Read-only snapshot of Trevize Cloud connection settings provided by the host. */
@@ -52,6 +183,10 @@ export interface AppHostServices {
 /** Host context passed to every component an extension contributes. */
 export interface AppHostContext {
   readonly navigation: AppHostNavigation;
+  readonly toast?: AppHostToast;
+  readonly openExternal?: (url: string) => void;
+  readonly setBreadcrumbSubTrail?: (items: ReadonlyArray<AppSettingsBreadcrumbSubItem>) => void;
+  readonly ui?: AppHostSettingsUI;
 }
 
 export interface AppExtensionWorkspaceRouteProps {
@@ -67,12 +202,17 @@ export interface AppSettingsWorkspace {
   readonly id: string;
   readonly name: string;
   readonly slug: string;
+  readonly logo?: string | null | undefined;
+  readonly role?: string | undefined;
+  readonly isOwner?: boolean | undefined;
 }
 
 export interface AppSettingsPageProps {
   readonly host: AppHostContext;
   readonly workspace: AppSettingsWorkspace;
 }
+
+export type AppSettingsPageGroup = "account" | "workspace";
 
 /** A page an extension renders inside Code's settings, at `/settings/workspace/$workspace/$id`. */
 export interface AppSettingsPage {
@@ -81,6 +221,18 @@ export interface AppSettingsPage {
   readonly label: string;
   readonly icon: ComponentType<{ className?: string }>;
   readonly Component: ComponentType<AppSettingsPageProps>;
+  /**
+   * Menu group under which Code lists this page for a workspace:
+   * `"account"` renders first under "Your account"; `"workspace"` (default)
+   * renders under the workspace's mark and name.
+   */
+  readonly group?: AppSettingsPageGroup;
+  /** Optional predicate hiding the page (and redirecting direct visits) when the user lacks access. */
+  readonly visible?: (workspace: AppSettingsWorkspace) => boolean;
+  /** Optional reactive boolean atom rendering an attention indicator next to the nav item. */
+  readonly attentionAtom?: (workspace: AppSettingsWorkspace) => Atom.Atom<boolean>;
+  /** Additional keywords indexed by Code's settings search. */
+  readonly searchTerms?: ReadonlyArray<string>;
 }
 
 export type AppInboxItemReason = "review" | "question" | "approval" | "failed" | "mention";

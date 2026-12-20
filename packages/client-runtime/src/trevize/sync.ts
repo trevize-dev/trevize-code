@@ -450,9 +450,9 @@ export class TrevizeCloudSync extends Context.Service<
      */
     readonly restart: (environmentId: EnvironmentId) => Effect.Effect<void, TrevizeApiError>;
     /**
-     * Makes a Trevize thread openable on this device and returns its route:
-     * wakes its environment when it sleeps, or connects it when this device
-     * has not saved it yet.
+     * Makes a Trevize thread openable on this device and returns its route,
+     * connecting it when this device has not saved it yet. A sleeping
+     * environment stays asleep: a reply or the Wake button wakes it.
      */
     readonly openTask: (
       task: Pick<TrevizeThread, "environmentId" | "runtimeThreadId">,
@@ -590,7 +590,6 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
   const settingsStore = yield* TrevizeSettingsStore;
   const connectivity = yield* Connectivity.Connectivity;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  const serviceScope = yield* Effect.scope;
   const context = yield* Effect.context<
     | ConnectionCredentialStore.ConnectionCredentialStore
     | ConnectionOnboarding.ConnectionOnboarding
@@ -1025,18 +1024,8 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
           message: target.reason,
         });
       case "Saved":
-        if (target.sleeping) {
-          // Return the route immediately so the thread opens with cached history and live wake progress.
-          yield* wake(target.environmentId).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not wake a sleeping Trevize environment.", {
-                environmentId: target.environmentId,
-                error,
-              }),
-            ),
-            Effect.forkIn(serviceScope),
-          );
-        }
+        // A sleeping sandbox stays asleep: the thread opens with cached history,
+        // and a reply or the Wake button wakes it.
         return {
           environmentId: target.environmentId,
           threadId: target.threadId,
