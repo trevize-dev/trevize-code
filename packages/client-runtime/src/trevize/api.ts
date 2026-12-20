@@ -998,6 +998,96 @@ export const createSpace = Effect.fn("clientRuntime.trevize.createSpace")(functi
   );
 });
 
+export const getSpace = Effect.fn("clientRuntime.trevize.getSpace")(function* (
+  config: TrevizeApiConfig,
+  spaceId: string,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.get(apiUrl(config, `/spaces/${encodeURIComponent(spaceId)}`)),
+    TrevizeSpace,
+  );
+});
+
+export const TrevizeSpaceMessageResult = Schema.Struct({
+  threadId: Schema.String,
+  deepLinkUrl: Schema.String,
+  environmentId: Schema.String,
+  launched: Schema.Boolean,
+  messageId: Schema.NullOr(Schema.String),
+});
+export type TrevizeSpaceMessageResult = typeof TrevizeSpaceMessageResult.Type;
+
+export const sendSpaceMessage = Effect.fn("clientRuntime.trevize.sendSpaceMessage")(function* (
+  config: TrevizeApiConfig,
+  spaceId: string,
+  message: string,
+) {
+  return yield* execute(
+    config,
+    HttpClientRequest.post(apiUrl(config, `/spaces/${encodeURIComponent(spaceId)}/messages`)).pipe(
+      HttpClientRequest.bodyJsonUnsafe({ message }),
+    ),
+    TrevizeSpaceMessageResult,
+  );
+});
+
+const TrevizeSpaceFirstMessageQueued = Schema.Struct({
+  status: Schema.Literal("queued"),
+  environmentId: Schema.String,
+});
+
+const TrevizeSpaceFirstMessageDelivered = Schema.Struct({
+  status: Schema.Literal("delivered"),
+  threadId: Schema.String,
+  deepLinkUrl: Schema.String,
+  environmentId: Schema.String,
+  launched: Schema.Boolean,
+  messageId: Schema.NullOr(Schema.String),
+});
+
+const TrevizeSpaceFirstMessageWireResult = Schema.Union([
+  TrevizeSpaceFirstMessageQueued,
+  TrevizeSpaceFirstMessageDelivered,
+]);
+
+export type TrevizeSpaceFirstMessageResult =
+  | typeof TrevizeSpaceFirstMessageQueued.Type
+  | typeof TrevizeSpaceFirstMessageDelivered.Type
+  | { readonly status: "client-queued" };
+
+/**
+ * Queues a first user message while a space boots so the server launches the
+ * orchestrator directly with it. Falls back to `POST /spaces/{id}/messages` on
+ * older servers without `/first-message` (treating 409 as client-queued).
+ */
+export const queueSpaceFirstMessage = Effect.fn("clientRuntime.trevize.queueSpaceFirstMessage")(
+  function* (config: TrevizeApiConfig, spaceId: string, message: string) {
+    return yield* execute(
+      config,
+      HttpClientRequest.post(
+        apiUrl(config, `/spaces/${encodeURIComponent(spaceId)}/first-message`),
+      ).pipe(HttpClientRequest.bodyJsonUnsafe({ message })),
+      TrevizeSpaceFirstMessageWireResult,
+    ).pipe(
+      Effect.catchIf(
+        (error) => error.status === 404,
+        () =>
+          sendSpaceMessage(config, spaceId, message).pipe(
+            Effect.map((delivered): TrevizeSpaceFirstMessageResult => ({
+              status: "delivered",
+              ...delivered,
+            })),
+            Effect.catchIf(
+              (error) => error.status === 409,
+              () => Effect.succeed<TrevizeSpaceFirstMessageResult>({ status: "client-queued" }),
+            ),
+          ),
+      ),
+    );
+  },
+);
+
 /** Fields a space's settings can change; `null` resets `icon`, `color` and `instructions`. */
 export interface TrevizeSpacePatch {
   readonly name?: string;

@@ -4,13 +4,29 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { TrevizeSpaces, type TrevizeApi } from "@t3tools/client-runtime/trevize";
+import type { WorktreeSetupStage } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { getMessages, msg, T, useGT, useMessages } from "gt-react";
-import { ArchiveIcon, MoreHorizontalIcon, PlusIcon, SettingsIcon, UsersIcon } from "lucide-react";
+import { getMessages, mSource, msg, part, plural, T, useGT, useMessages } from "gt-react";
+import {
+  ArchiveIcon,
+  ArrowUpIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SettingsIcon,
+  UsersIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
 
 import ChatView from "~/components/ChatView";
+import { WorkLogRow } from "~/components/chat/WorkLog";
+import {
+  Elapsed,
+  ShimmerOverlay,
+  StageIcon,
+  stageRowClassName,
+} from "~/components/chat/WorktreeSetupCard";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Button } from "~/components/ui/button";
 import {
@@ -26,14 +42,27 @@ import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { Spinner } from "~/components/ui/spinner";
+import { Textarea } from "~/components/ui/textarea";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useThreadShell } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
 import * as Trevize from "./commands";
+import {
+  addSpaceBootMessage,
+  clearSpaceBoot,
+  recordSpaceBootStage,
+  takeClientQueuedSpaceMessages,
+  updateSpaceBootMessage,
+  useSpaceBoot,
+  type SpaceBootEntry,
+  type SpaceBootMessage,
+} from "./spaceBoot";
 import { savedThreadRef, useSpaceThreadTarget } from "./SpacePanel";
 import { openSpaceMembers } from "./SpaceMembersDialog";
 import { openSpaceSettings, useArchiveSpace } from "./SpaceSettingsDialog";
@@ -157,6 +186,7 @@ function SpaceContent({
   const ref = savedThreadRef(target);
   const shell = useThreadShell(ref);
   const connectError = useConnectSpaceThread(activeThread, target?._tag === "Connect");
+  const sendQueuedMessage = useAtomCommand(Trevize.sendSpaceMessage, { reportFailure: false });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the space panel in the right-panel store the first time each thread shows
   useEffect(() => {
@@ -166,6 +196,22 @@ function SpaceContent({
     spacePanelOpened.add(key);
     useRightPanelStore.getState().openSpace(ref, space.id, true);
   }, [ref, space.id]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes client-queued boot messages and clears optimistic boot state once the orchestrator chat is live
+  useEffect(() => {
+    if (tab !== null || ref === null || shell === null) return;
+    const pending = takeClientQueuedSpaceMessages(space.id);
+    if (pending.length === 0) {
+      clearSpaceBoot(space.id);
+      return;
+    }
+    void (async () => {
+      for (const message of pending) {
+        await sendQueuedMessage({ spaceId: space.id, message: message.text });
+      }
+      clearSpaceBoot(space.id);
+    })();
+  }, [ref, sendQueuedMessage, shell, space.id, tab]);
 
   const handleNewThread = useNewThreadHandler();
   const orchestratorTarget = useSpaceThreadTarget(orchestrator);
@@ -219,6 +265,7 @@ function SpaceContent({
         state={state}
         target={target}
         connectError={connectError}
+        canOperate={canOperate}
         onBack={() => selectTab(null)}
       />
     </SpacePage>
@@ -247,6 +294,285 @@ function useConnectSpaceThread(thread: TrevizeApi.TrevizeThread | null, needed: 
   return thread !== null && error?.threadId === thread.id ? error.message : null;
 }
 
+function spaceBootStageLabel(
+  stage: TrevizeSpaces.SpaceBootStage,
+  recovering: boolean,
+  resolve: MessageResolver = mSource,
+): string {
+  switch (stage) {
+    case "sandbox":
+      return recovering
+        ? resolve(msg("Creating a replacement sandbox"))
+        : resolve(msg("Creating sandbox"));
+    case "network":
+      return resolve(msg("Securing network access"));
+    case "repositories":
+      return resolve(msg("Preparing repositories and /shared"));
+    case "runtime":
+      return resolve(msg("Starting Trevize Code"));
+    case "orchestrator":
+      return resolve(msg("Launching orchestrator"));
+    case "connecting":
+      return resolve(msg("Connecting to orchestrator"));
+  }
+}
+
+function SpaceBootStageRow(props: {
+  readonly stage: TrevizeSpaces.SpaceBootStage;
+  readonly progress: TrevizeSpaces.SpaceBootProgress;
+  readonly boot: SpaceBootEntry;
+}) {
+  const index = TrevizeSpaces.SPACE_BOOT_STAGES.indexOf(props.stage);
+  const current = props.progress.stageIndex;
+  const status: WorktreeSetupStage["status"] =
+    props.progress.failed && index === current
+      ? "failed"
+      : index < current
+        ? "done"
+        : index === current
+          ? "running"
+          : "pending";
+  const running = status === "running";
+  const messages = useMessages();
+  const label = spaceBootStageLabel(props.stage, props.progress.recovering, messages);
+  const nextStage = TrevizeSpaces.SPACE_BOOT_STAGES[index + 1];
+  const startedAt = props.boot.stageStartedAt[props.stage] ?? null;
+  const endedAt = nextStage === undefined ? null : (props.boot.stageStartedAt[nextStage] ?? null);
+  return (
+    <WorkLogRow
+      data-space-boot-stage={props.stage}
+      data-space-boot-status={status}
+      icon={
+        <span className={cn("text-icon-muted", status === "pending" && "opacity-40")}>
+          <StageIcon status={status} />
+        </span>
+      }
+      label={
+        <span
+          ref={running ? observeVisibleAnimation : undefined}
+          className={cn("relative block truncate", stageRowClassName(status))}
+        >
+          {label}
+          {running ? <ShimmerOverlay>{label}</ShimmerOverlay> : null}
+        </span>
+      }
+      trailing={
+        status === "pending" ? null : (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums empty:hidden">
+            <Elapsed startedAt={startedAt} endedAt={endedAt} live={running} />
+          </span>
+        )
+      }
+    />
+  );
+}
+
+function SpaceBootMessageItem({ message }: { readonly message: SpaceBootMessage }) {
+  const gt = useGT();
+  const statusLabel =
+    message.status === "sending"
+      ? gt`Queueing…`
+      : message.status === "queued-server" || message.status === "queued-client"
+        ? gt`Queued for orchestrator`
+        : message.status === "delivered"
+          ? gt`Sent to orchestrator`
+          : (message.error ?? gt`Could not queue message`);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="max-w-[85%] rounded-2xl border border-border bg-secondary/60 px-3.5 py-2 text-sm whitespace-pre-wrap text-foreground">
+        {message.text}
+      </div>
+      <span
+        className={cn(
+          "px-1 text-2xs",
+          message.status === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
+        )}
+      >
+        {statusLabel}
+      </span>
+    </div>
+  );
+}
+
+function SpaceBootView(props: {
+  readonly space: Space;
+  readonly progress: TrevizeSpaces.SpaceBootProgress;
+  readonly connectError: string | null;
+  readonly canOperate: boolean;
+}) {
+  const gt = useGT();
+  const boot = useSpaceBoot(props.space.id);
+  const [draft, setDraft] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const queueFirstMessage = useAtomCommand(Trevize.queueSpaceFirstMessage, {
+    reportFailure: false,
+  });
+  const retryEnvironment = useAtomCommand(Trevize.retrySpaceEnvironment, { reportFailure: false });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records each reached boot stage timestamp so elapsed counters tick accurately
+  useEffect(() => {
+    recordSpaceBootStage(props.space.id, props.progress.stage, props.progress.phaseStartedAt);
+  }, [props.progress.phaseStartedAt, props.progress.stage, props.space.id]);
+
+  const failed = props.progress.failed || props.connectError !== null;
+  const errorText = props.connectError ?? props.progress.error;
+  const repoCount = props.space.repositoryIds.length;
+  const instructionsPreview = props.space.instructions?.trim() || props.space.description?.trim();
+  const queuedCount = boot.messages.filter(
+    (message) => message.status === "queued-server" || message.status === "queued-client",
+  ).length;
+
+  const submitMessage = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    setDraft("");
+    const id = addSpaceBootMessage(props.space.id, trimmed);
+    const result = await queueFirstMessage({ spaceId: props.space.id, message: trimmed });
+    if (result._tag === "Success") {
+      if (result.value.status === "queued") {
+        updateSpaceBootMessage(props.space.id, id, { status: "queued-server" });
+      } else if (result.value.status === "delivered") {
+        updateSpaceBootMessage(props.space.id, id, { status: "delivered" });
+      } else {
+        updateSpaceBootMessage(props.space.id, id, { status: "queued-client" });
+      }
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    updateSpaceBootMessage(props.space.id, id, {
+      status: "failed",
+      ...(cause instanceof Error ? { error: cause.message } : {}),
+    });
+  };
+
+  const handleRetry = async () => {
+    setRetrying(true);
+    await retryEnvironment(props.space.id);
+    setRetrying(false);
+  };
+
+  const composerPlaceholder =
+    boot.messages.length > 0
+      ? gt`Queue another message while the space starts…`
+      : gt`Tell the orchestrator what to work on while the space starts…`;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-8">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+          <div className="flex items-start gap-3">
+            <SpaceBadge space={props.space} size="lg" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-base font-semibold text-foreground">
+                  {props.space.name}
+                </h1>
+                {repoCount > 0 ? (
+                  <span className="text-xs text-muted-foreground">
+                    {gt`${plural(
+                      { count: repoCount },
+                      {
+                        one: part`${{ count: repoCount }} repository`,
+                        other: part`${{ count: repoCount }} repositories`,
+                      },
+                    )}`}
+                  </span>
+                ) : null}
+              </div>
+              {instructionsPreview ? (
+                <p className="line-clamp-2 text-sm text-muted-foreground">{instructionsPreview}</p>
+              ) : null}
+            </div>
+          </div>
+
+          {boot.messages.length > 0 ? (
+            <div className="space-y-3">
+              {boot.messages.map((message) => (
+                <SpaceBootMessageItem key={message.id} message={message} />
+              ))}
+            </div>
+          ) : null}
+
+          <section aria-label={gt`Starting space`} className="space-y-1">
+            {TrevizeSpaces.SPACE_BOOT_STAGES.map((stage) => (
+              <SpaceBootStageRow key={stage} stage={stage} progress={props.progress} boot={boot} />
+            ))}
+            {failed ? (
+              <div className="mt-3 ml-8 space-y-2">
+                <p className="text-xs text-destructive-foreground">
+                  {errorText ?? gt`The space's sandbox did not start.`}
+                </p>
+                {props.canOperate ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={retrying}
+                    onClick={() => void handleRetry()}
+                  >
+                    {retrying ? <Spinner size="xs" /> : <RotateCwIcon />}
+                    <T>Try again</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <p className="mt-2 ml-8 text-xs text-muted-foreground">
+                {queuedCount > 0
+                  ? gt`${plural(
+                      { count: queuedCount },
+                      {
+                        one: part`${{ count: queuedCount }} message queued. The orchestrator will handle it as soon as the sandbox is ready.`,
+                        other: part`${{ count: queuedCount }} messages queued. The orchestrator will handle them as soon as the sandbox is ready.`,
+                      },
+                    )}`
+                  : props.canOperate
+                    ? gt`You can type your first message below while the sandbox starts.`
+                    : gt`Preparing the space's sandbox and orchestrator.`}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {props.canOperate && !failed ? (
+        <div className="border-t border-border/60 px-4 py-3">
+          <form
+            className="mx-auto flex w-full max-w-2xl items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitMessage();
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <Textarea
+                rows={2}
+                placeholder={composerPlaceholder}
+                aria-label={gt`First message for the space`}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void submitMessage();
+                  }
+                }}
+              />
+            </div>
+            <Button
+              type="submit"
+              size="icon"
+              disabled={draft.trim().length === 0}
+              aria-label={gt`Queue message`}
+            >
+              <ArrowUpIcon />
+            </Button>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SpaceThreadPending(props: {
   readonly space: Space;
   readonly tab: string | null;
@@ -254,6 +580,7 @@ function SpaceThreadPending(props: {
   readonly state: SpacesState;
   readonly target: ReturnType<typeof useSpaceThreadTarget>;
   readonly connectError: string | null;
+  readonly canOperate: boolean;
   readonly onBack: () => void;
 }) {
   const gt = useGT();
@@ -270,24 +597,26 @@ function SpaceThreadPending(props: {
       />
     );
   }
-  if (props.thread === null) {
-    // Trevize launches the orchestrator once the space's first sandbox runs.
-    const failed = TrevizeSpaces.spaceEnvironmentFailed(props.space.id, props.state.environments);
-    return failed ? (
-      <SpaceEmpty
-        title={gt`The space's sandbox didn't start`}
-        description={gt`Reconnect it under Settings → Connections. The orchestrator starts once it runs.`}
-      />
-    ) : (
-      <SpaceEmpty
-        busy
-        title={gt`Starting the orchestrator`}
-        description={gt`The space's first sandbox is starting. This can take a few minutes.`}
-      />
-    );
-  }
   if (props.target?._tag === "Unavailable") {
     return <SpaceEmpty title={gt`Can't open this thread`} description={props.target.reason} />;
+  }
+  if (props.tab === null) {
+    const primaryEnv = TrevizeSpaces.primarySpaceEnvironment(
+      props.space.id,
+      props.state.environments,
+    );
+    const progress = TrevizeSpaces.resolveSpaceBootProgress({
+      environment: primaryEnv,
+      orchestratorThread: props.thread,
+    });
+    return (
+      <SpaceBootView
+        space={props.space}
+        progress={progress}
+        connectError={props.connectError}
+        canOperate={props.canOperate}
+      />
+    );
   }
   if (props.connectError !== null) {
     return <SpaceEmpty title={gt`Couldn't connect`} description={props.connectError} />;

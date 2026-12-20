@@ -282,6 +282,14 @@ const makeHarness = Effect.fn(function* (input: {
   readonly wakeResponses?: Array<() => Response>;
   /** Optional custom handler for `POST /environments`. */
   readonly createEnvironmentResponse?: (body: unknown) => Response;
+  /** Optional custom handler for `GET /environments/{id}`. */
+  readonly environmentResponse?: (id: string) => Response;
+  /** Optional custom handler for `GET /spaces/{id}`. */
+  readonly spaceResponse?: (id: string) => Response;
+  /** Optional custom handler for `POST /spaces/{id}/first-message`. */
+  readonly firstMessageResponse?: (id: string, body: unknown) => Response;
+  /** Optional custom handler for `POST /spaces/{id}/messages`. */
+  readonly spaceMessageResponse?: (id: string, body: unknown) => Response;
 }) {
   const requests: Array<string> = [];
   const createdSpaces: Array<unknown> = [];
@@ -389,6 +397,9 @@ const makeHarness = Effect.fn(function* (input: {
     }
     const single = /^\/api\/v1\/environments\/([^/]+)$/.exec(url.pathname);
     if (single?.[1] !== undefined && (init.method ?? "GET") === "GET") {
+      if (input.environmentResponse) {
+        return Promise.resolve(input.environmentResponse(single[1]));
+      }
       const found = input.environments.find((environment) => environment.id === single[1]);
       return Promise.resolve(
         found === undefined
@@ -413,10 +424,34 @@ const makeHarness = Effect.fn(function* (input: {
       return Promise.resolve(Response.json(spaceJson("spc_new", body.name)));
     }
     const patched = /^\/api\/v1\/spaces\/([^/]+)$/.exec(url.pathname);
+    if (patched?.[1] !== undefined && (init.method ?? "GET") === "GET") {
+      if (input.spaceResponse) {
+        return Promise.resolve(input.spaceResponse(patched[1]));
+      }
+      return Promise.resolve(Response.json(spaceJson(patched[1], "Billing")));
+    }
     if (patched?.[1] !== undefined && init.method === "PATCH") {
       const body = JSON.parse(String(init.body));
       updatedSpaces.push(body);
       return Promise.resolve(Response.json({ ...spaceJson(patched[1], "Billing"), ...body }));
+    }
+    const firstMsg = /^\/api\/v1\/spaces\/([^/]+)\/first-message$/.exec(url.pathname);
+    if (firstMsg?.[1] !== undefined && init.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      return Promise.resolve(
+        input.firstMessageResponse
+          ? input.firstMessageResponse(firstMsg[1], body)
+          : Response.json({ status: "queued", environmentId: "env_1" }, { status: 202 }),
+      );
+    }
+    const spaceMsg = /^\/api\/v1\/spaces\/([^/]+)\/messages$/.exec(url.pathname);
+    if (spaceMsg?.[1] !== undefined && init.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      return Promise.resolve(
+        input.spaceMessageResponse
+          ? input.spaceMessageResponse(spaceMsg[1], body)
+          : Response.json({ threadId: "thr_orch" }),
+      );
     }
     if (url.pathname === "/api/v1/threads" && input.threads !== undefined) {
       return Promise.resolve(Response.json({ threads: input.threads }));
@@ -1283,5 +1318,120 @@ describe("TrevizeCloudSync", () => {
           expect(forbiddenHarness.pairings).toEqual([]);
         }).pipe(Effect.provide(forbiddenHarness.layer));
       }),
+  );
+
+  it.effect(
+    "polls booting spaces every second for start phase updates and syncs when the orchestrator appears",
+    () =>
+      Effect.gen(function* () {
+        const environments: Array<TrevizeEnvironment> = [
+          {
+            ...trevizeEnvironment("env_spc", "provisioning"),
+            spaceId: "spc_boot",
+            start: {
+              phase: "sandbox",
+              phaseStartedAt: "2026-10-01T00:00:01.000Z",
+              recovering: false,
+            },
+          },
+        ];
+        const spaces = [spaceJson("spc_boot", "Fast Space", null)];
+        const harness = yield* makeHarness({
+          saved: [],
+          environments,
+          managedOrigins: [],
+          spaces,
+          threads: [],
+          spaceResponse: () => Response.json(spaces[0]),
+        });
+
+        yield* Effect.gen(function* () {
+          yield* awaitState((state) => state.spaces.length === 1);
+          const sync = yield* TrevizeSync.TrevizeCloudSync;
+
+          environments[0] = {
+            ...environments[0]!,
+            start: {
+              phase: "repositories",
+              phaseStartedAt: "2026-10-01T00:00:03.000Z",
+              recovering: false,
+            },
+          };
+          yield* TestClock.adjust("1 second");
+          yield* awaitState(
+            (state) =>
+              state.environments.find((env) => env.id === "env_spc")?.start?.phase ===
+              "repositories",
+          );
+
+          const beforeSyncs = harness.requests.filter((r) => r === "GET /api/v1/workspaces").length;
+          environments[0] = {
+            ...environments[0]!,
+            status: "running",
+            start: {
+              phase: null,
+              phaseStartedAt: null,
+              recovering: false,
+            },
+          };
+          spaces[0] = spaceJson("spc_boot", "Fast Space", "thr_orch");
+          yield* TestClock.adjust("1 second");
+          yield* awaitState(
+            (state) =>
+              state.lastSyncedAt === 2_000 &&
+              state.spaces.find((s) => s.id === "spc_boot")?.orchestratorThreadId === "thr_orch",
+          );
+          const afterSyncs = harness.requests.filter((r) => r === "GET /api/v1/workspaces").length;
+          expect(afterSyncs).toBeGreaterThan(beforeSyncs);
+          expect(
+            (yield* SubscriptionRef.get(sync.state)).environments.find(
+              (env) => env.id === "env_spc",
+            )?.status,
+          ).toBe("running");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("queues a first message on a booting space and falls back on older servers", () =>
+    Effect.gen(function* () {
+      const queuedBodies: Array<unknown> = [];
+      const harness = yield* makeHarness({
+        saved: [],
+        environments: [],
+        managedOrigins: [],
+        spaces: [spaceJson("spc_1", "Billing", null)],
+        threads: [],
+        firstMessageResponse: (_id, body) => {
+          queuedBodies.push(body);
+          return Response.json({ status: "queued", environmentId: "env_1" }, { status: 202 });
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.spaces.length === 1);
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        const result = yield* sync.queueSpaceFirstMessage("spc_1", "Audit invoices");
+        expect(result).toEqual({ status: "queued", environmentId: "env_1" });
+        expect(queuedBodies).toEqual([{ message: "Audit invoices" }]);
+      }).pipe(Effect.provide(harness.layer));
+
+      const legacyHarness = yield* makeHarness({
+        saved: [],
+        environments: [],
+        managedOrigins: [],
+        spaces: [spaceJson("spc_1", "Billing", null)],
+        threads: [],
+        firstMessageResponse: () => Response.json({ message: "Not found" }, { status: 404 }),
+        spaceMessageResponse: () =>
+          Response.json({ message: "Orchestrator is still starting" }, { status: 409 }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* awaitState((state) => state.spaces.length === 1);
+        const sync = yield* TrevizeSync.TrevizeCloudSync;
+        const result = yield* sync.queueSpaceFirstMessage("spc_1", "Audit invoices");
+        expect(result).toEqual({ status: "client-queued" });
+      }).pipe(Effect.provide(legacyHarness.layer));
+    }),
   );
 });
