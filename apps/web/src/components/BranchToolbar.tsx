@@ -287,8 +287,13 @@ const RunContextSelector = memo(function RunContextSelector({
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
-  const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
-  const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
+  const runsInCloud = activeEnvironment?.cloud === true;
+  const forceNewWorktree = !runsInCloud && offersWorkspaceModes && requestedForceNewWorktree;
+  const effectiveEnvMode = runsInCloud
+    ? "cloud"
+    : offersWorkspaceModes
+      ? requestedEnvMode
+      : "local";
   const WorkspaceIcon =
     effectiveEnvMode === "cloud"
       ? CloudIcon
@@ -297,9 +302,11 @@ const RunContextSelector = memo(function RunContextSelector({
         : activeWorktreePath && offersWorkspaceModes
           ? FolderGitIcon
           : FolderIcon;
-  const workspaceLabel = forceNewWorktree
-    ? resolveEnvModeLabel("worktree", m)
-    : envModeLocked
+  const workspaceLabel = runsInCloud
+    ? resolveEnvModeLabel("cloud", m)
+    : forceNewWorktree
+      ? resolveEnvModeLabel("worktree", m)
+      : envModeLocked
       ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
       : effectiveEnvMode === "local"
         ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
