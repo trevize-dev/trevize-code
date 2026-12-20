@@ -413,6 +413,37 @@ export const archiveSpace = createRuntimeCommand(connectionAtomRuntime, {
     TrevizeSync.TrevizeCloudSync.pipe(Effect.flatMap((sync) => sync.archiveSpace(spaceId))),
 });
 
+/** Queues a first message while a space boots, or delivers it if already running. */
+export const queueSpaceFirstMessage = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:queue-space-first-message",
+  execute: (input: { readonly spaceId: string; readonly message: string }) =>
+    TrevizeSync.TrevizeCloudSync.pipe(
+      Effect.flatMap((sync) => sync.queueSpaceFirstMessage(input.spaceId, input.message)),
+    ),
+});
+
+/** Sends a message directly to a space's orchestrator. */
+export const sendSpaceMessage = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:send-space-message",
+  execute: (input: { readonly spaceId: string; readonly message: string }) =>
+    TrevizeSync.TrevizeCloudSync.pipe(
+      Effect.flatMap((sync) => sync.sendSpaceMessage(input.spaceId, input.message)),
+    ),
+});
+
+/** Restarts a space's failed or stopped primary environment. */
+export const retrySpaceEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:trevize:retry-space-environment",
+  concurrency: {
+    mode: "singleFlight",
+    key: (spaceId: string) => spaceId,
+  },
+  execute: (spaceId: string) =>
+    TrevizeSync.TrevizeCloudSync.pipe(
+      Effect.flatMap((sync) => sync.retrySpaceEnvironment(spaceId)),
+    ),
+});
+
 /** Starts a cloud session; resolves with the new thread's route once it runs. */
 export const launchSession = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:trevize:launch-session",

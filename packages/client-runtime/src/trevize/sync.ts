@@ -31,6 +31,9 @@ import {
   createSpace as createTrevizeSpace,
   dispatchThread,
   getEnvironment,
+  getSpace,
+  queueSpaceFirstMessage as queueTrevizeSpaceFirstMessage,
+  sendSpaceMessage as sendTrevizeSpaceMessage,
   sendThreadMessage,
   updateSpace as updateTrevizeSpace,
   restartEnvironment,
@@ -48,6 +51,8 @@ import {
   type TrevizeDispatchAttachment,
   type TrevizeEnvironment,
   type TrevizeEnvironmentStatus,
+  type TrevizeSpaceFirstMessageResult,
+  type TrevizeSpaceMessageResult,
   type TrevizeWakeProgress,
   type TrevizeSpace,
   type TrevizeSpaceInput,
@@ -66,7 +71,15 @@ import {
   trevizeOrigin,
 } from "./connect.ts";
 import { resolveMyTaskTarget } from "./myTasks.ts";
-import { connectRepositoriesUrl, connectedRepositoryKeys, placeRepositories } from "./spaces.ts";
+import {
+  SPACE_ORCHESTRATOR_POLL_WINDOW_MS,
+  SPACE_PRIMARY_ENV_POLL_WINDOW_MS,
+  bootingSpaces,
+  connectRepositoriesUrl,
+  connectedRepositoryKeys,
+  placeRepositories,
+  primarySpaceEnvironment,
+} from "./spaces.ts";
 
 /**
  * Non-secret Trevize settings, kept per client. The API key lives in the
@@ -473,6 +486,18 @@ export class TrevizeCloudSync extends Context.Service<
       patch: TrevizeSpacePatch,
     ) => Effect.Effect<TrevizeSpace, TrevizeApiError>;
     readonly archiveSpace: (spaceId: string) => Effect.Effect<void, TrevizeApiError>;
+    /** Queues a first message while a space boots, or delivers it if already running. */
+    readonly queueSpaceFirstMessage: (
+      spaceId: string,
+      message: string,
+    ) => Effect.Effect<TrevizeSpaceFirstMessageResult, TrevizeApiError>;
+    /** Sends a message directly to a space's orchestrator. */
+    readonly sendSpaceMessage: (
+      spaceId: string,
+      message: string,
+    ) => Effect.Effect<TrevizeSpaceMessageResult, TrevizeApiError>;
+    /** Restarts a space's failed or stopped primary environment and refreshes sync. */
+    readonly retrySpaceEnvironment: (spaceId: string) => Effect.Effect<void, TrevizeApiError>;
     readonly listSpaceMembers: (
       spaceId: string,
     ) => Effect.Effect<ReadonlyArray<TrevizeSpaceMember>, TrevizeApiError>;
@@ -1118,6 +1143,73 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     },
   );
 
+  const MAX_SPACE_POLL_FAILURES = 3;
+
+  function sameStringArray(
+    a: ReadonlyArray<string> | undefined,
+    b: ReadonlyArray<string> | undefined,
+  ): boolean {
+    if (a === b) return true;
+    if (a === undefined || b === undefined || a.length !== b.length) return false;
+    return a.every((item, index) => item === b[index]);
+  }
+
+  function sameTrevizeSpace(a: TrevizeSpace, b: TrevizeSpace): boolean {
+    return (
+      a.id === b.id &&
+      a.workspaceId === b.workspaceId &&
+      a.name === b.name &&
+      a.description === b.description &&
+      a.icon === b.icon &&
+      a.color === b.color &&
+      a.instructions === b.instructions &&
+      a.orchestratorThreadId === b.orchestratorThreadId &&
+      a.createdAt === b.createdAt &&
+      a.updatedAt === b.updatedAt &&
+      a.archivedAt === b.archivedAt &&
+      a.maxEnvironments === b.maxEnvironments &&
+      a.visibility === b.visibility &&
+      a.role === b.role &&
+      sameStringArray(a.repositoryIds, b.repositoryIds)
+    );
+  }
+
+  function sameTrevizeEnvironment(a: TrevizeEnvironment, b: TrevizeEnvironment): boolean {
+    return (
+      a.id === b.id &&
+      a.workspaceId === b.workspaceId &&
+      a.title === b.title &&
+      a.status === b.status &&
+      a.runtime === b.runtime &&
+      a.httpBaseUrl === b.httpBaseUrl &&
+      a.createdAt === b.createdAt &&
+      a.updatedAt === b.updatedAt &&
+      a.lastActivityAt === b.lastActivityAt &&
+      a.error === b.error &&
+      a.projectId === b.projectId &&
+      a.cloudEnvironmentVersionId === b.cloudEnvironmentVersionId &&
+      a.spaceId === b.spaceId &&
+      a.sandboxReplacedAt === b.sandboxReplacedAt &&
+      a.start?.phase === b.start?.phase &&
+      a.start?.phaseStartedAt === b.start?.phaseStartedAt &&
+      a.start?.recovering === b.start?.recovering &&
+      sameStringArray(a.repositoryIds, b.repositoryIds) &&
+      sameStringArray(a.warnings, b.warnings)
+    );
+  }
+
+  interface SpacePollTracker {
+    waitStartedAtMs: number | null;
+    consecutiveFailures: number;
+    givenUp: boolean;
+  }
+
+  const spacePollTrackers = new Map<string, SpacePollTracker>();
+
+  const resetSpacePollTracker = (spaceId: string) => {
+    spacePollTrackers.delete(spaceId);
+  };
+
   const createSpace = Effect.fn("TrevizeCloudSync.createSpace")(function* (
     input: CreateSpaceInput,
   ) {
@@ -1129,6 +1221,7 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       ...input,
       workspaceId,
     }).pipe(Effect.provideContext(context));
+    resetSpacePollTracker(space.id);
     yield* SubscriptionRef.update(state, (latest) => ({
       ...latest,
       spaces: [space, ...latest.spaces.filter((candidate) => candidate.id !== space.id)],
@@ -1158,6 +1251,69 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
       ...current,
       spaces: current.spaces.filter((space) => space.id !== spaceId),
     }));
+    yield* syncNow;
+  });
+
+  const queueSpaceFirstMessage = Effect.fn("TrevizeCloudSync.queueSpaceFirstMessage")(function* (
+    spaceId: string,
+    message: string,
+  ) {
+    const { config } = yield* requireConfig("message this space");
+    const result = yield* queueTrevizeSpaceFirstMessage(config, spaceId, message).pipe(
+      Effect.provideContext(context),
+    );
+    resetSpacePollTracker(spaceId);
+    if (result.status === "delivered") {
+      yield* syncNow;
+    }
+    return result;
+  });
+
+  const sendSpaceMessage = Effect.fn("TrevizeCloudSync.sendSpaceMessage")(function* (
+    spaceId: string,
+    message: string,
+  ) {
+    const { config } = yield* requireConfig("message this space");
+    const result = yield* sendTrevizeSpaceMessage(config, spaceId, message).pipe(
+      Effect.provideContext(context),
+    );
+    yield* syncNow;
+    return result;
+  });
+
+  const retrySpaceEnvironment = Effect.fn("TrevizeCloudSync.retrySpaceEnvironment")(function* (
+    spaceId: string,
+  ) {
+    const { config } = yield* requireConfig("restart this space's sandbox");
+    const current = yield* SubscriptionRef.get(state);
+    const primary = primarySpaceEnvironment(spaceId, current.environments);
+    if (primary === null) {
+      resetSpacePollTracker(spaceId);
+      yield* syncNow;
+      return;
+    }
+    // Check live status first so we never cancel an in-flight start or restart
+    // a running sandbox.
+    const live = yield* getEnvironment(config, primary.id).pipe(
+      Effect.provideContext(context),
+      Effect.orElseSucceed(() => primary),
+    );
+    if (live.status !== "failed" && live.status !== "stopped") {
+      resetSpacePollTracker(spaceId);
+      yield* syncNow;
+      return;
+    }
+    resetSpacePollTracker(spaceId);
+    const restarted = yield* restartEnvironment(config, primary.id).pipe(
+      Effect.provideContext(context),
+    );
+    if (!restarted) {
+      // Fallback for older servers without `/restart`: wake through `/wake`.
+      yield* wakeWhenReady(config, primary.id, { maxWaitMs: 0 }).pipe(
+        Effect.provideContext(context),
+        Effect.ignore,
+      );
+    }
     yield* syncNow;
   });
 
@@ -1350,50 +1506,190 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     yield* syncNow;
   });
 
-  /**
-   * Polls Trevize for saved environments it is starting (woken by the gateway,
-   * another device or Trevize itself; this device's own wakes poll `wake`).
-   * Once one runs, its connection is retried right away instead of waiting
-   * out the connection backoff.
-   */
+  /** Polls starting environments and booting spaces every second for live start phases. */
   const pollStartProgress = Effect.gen(function* () {
     const current = yield* SubscriptionRef.get(state);
     const starting = [...current.progress].filter(
       ([environmentId, entry]) =>
         isTrevizeStartInFlight(entry) && !current.waking.has(environmentId),
     );
-    if (starting.length === 0) return;
+    const startingSpaces = bootingSpaces(current.spaces, current.environments);
+    if (starting.length === 0 && startingSpaces.length === 0) return;
     const loaded = yield* loadConfig;
     if (Option.isNone(loaded)) return;
     const saved = [...(yield* SubscriptionRef.get(registry.entries)).values()];
-    yield* Effect.forEach(
-      starting,
-      ([environmentId]) =>
-        Effect.gen(function* () {
-          const listed = current.environments.find(
-            (candidate) =>
-              findSavedTrevizeEnvironment(saved, candidate.httpBaseUrl) === environmentId,
-          );
-          if (listed === undefined) return;
-          const environment = yield* getEnvironment(loaded.value.config, listed.id).pipe(
-            Effect.provideContext(context),
-          );
-          const entry = startProgressFromEnvironment(environment);
-          yield* setProgress(environmentId, entry);
-          if (entry === null) {
-            yield* resumeRetries([environmentId]);
-            yield* syncNow;
-          }
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logDebug("Could not refresh a Trevize environment's start.", {
-              environmentId,
-              error,
-            }),
+    if (starting.length > 0) {
+      yield* Effect.forEach(
+        starting,
+        ([environmentId]) =>
+          Effect.gen(function* () {
+            const listed = current.environments.find(
+              (candidate) =>
+                findSavedTrevizeEnvironment(saved, candidate.httpBaseUrl) === environmentId,
+            );
+            if (listed === undefined) return;
+            const environment = yield* getEnvironment(loaded.value.config, listed.id).pipe(
+              Effect.provideContext(context),
+            );
+            const entry = startProgressFromEnvironment(environment);
+            yield* setProgress(environmentId, entry);
+            if (entry === null) {
+              yield* resumeRetries([environmentId]);
+              yield* syncNow;
+            }
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logDebug("Could not refresh a Trevize environment's start.", {
+                environmentId,
+                error,
+              }),
+            ),
           ),
-        ),
-      { concurrency: 4, discard: true },
-    );
+        { concurrency: 4, discard: true },
+      );
+    }
+    if (startingSpaces.length > 0) {
+      const activeIds = new Set(startingSpaces.map((entry) => entry.spaceId));
+      for (const trackedId of spacePollTrackers.keys()) {
+        if (!activeIds.has(trackedId)) {
+          spacePollTrackers.delete(trackedId);
+        }
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const spacesToPoll = startingSpaces.filter((booting) => {
+        let tracker = spacePollTrackers.get(booting.spaceId);
+        if (tracker === undefined) {
+          tracker = { waitStartedAtMs: null, consecutiveFailures: 0, givenUp: false };
+          spacePollTrackers.set(booting.spaceId, tracker);
+        }
+        if (tracker.givenUp) return false;
+        if (booting.reason === "starting") {
+          tracker.waitStartedAtMs = null;
+          return true;
+        }
+        const windowMs =
+          booting.environmentId !== null
+            ? SPACE_ORCHESTRATOR_POLL_WINDOW_MS
+            : SPACE_PRIMARY_ENV_POLL_WINDOW_MS;
+        if (tracker.waitStartedAtMs === null) {
+          tracker.waitStartedAtMs = nowMs;
+          return true;
+        }
+        if (nowMs - tracker.waitStartedAtMs >= windowMs) {
+          tracker.givenUp = true;
+          return false;
+        }
+        return true;
+      });
+      if (spacesToPoll.length === 0) return;
+
+      let shouldSync = false;
+      yield* Effect.forEach(
+        spacesToPoll,
+        (booting) =>
+          Effect.gen(function* () {
+            const tracker = spacePollTrackers.get(booting.spaceId);
+            const previousSpace =
+              current.spaces.find((candidate) => candidate.id === booting.spaceId) ?? null;
+            const previousEnv =
+              booting.environmentId !== null
+                ? (current.environments.find(
+                    (candidate) => candidate.id === booting.environmentId,
+                  ) ?? null)
+                : null;
+            const [spaceOutcome, envsOutcome] = yield* Effect.all([
+              getSpace(loaded.value.config, booting.spaceId).pipe(
+                Effect.provideContext(context),
+                Effect.map((space) => ({ ok: true as const, value: space })),
+                Effect.orElseSucceed(() => ({ ok: false as const })),
+              ),
+              booting.environmentId !== null
+                ? getEnvironment(loaded.value.config, booting.environmentId).pipe(
+                    Effect.provideContext(context),
+                    Effect.map(
+                      (
+                        env,
+                      ): {
+                        readonly ok: true;
+                        readonly value: ReadonlyArray<TrevizeEnvironment>;
+                      } => ({
+                        ok: true,
+                        value: [env],
+                      }),
+                    ),
+                    Effect.orElseSucceed(() => ({ ok: false as const })),
+                  )
+                : listEnvironments(loaded.value.config, booting.workspaceId).pipe(
+                    Effect.provideContext(context),
+                    Effect.map((envs) => ({
+                      ok: true as const,
+                      value: envs.filter((candidate) => candidate.spaceId === booting.spaceId),
+                    })),
+                    Effect.orElseSucceed(() => ({ ok: false as const })),
+                  ),
+            ]);
+            if (!spaceOutcome.ok && !envsOutcome.ok) {
+              if (tracker !== undefined) {
+                tracker.consecutiveFailures += 1;
+                if (tracker.consecutiveFailures >= MAX_SPACE_POLL_FAILURES) {
+                  tracker.givenUp = true;
+                }
+              }
+              return;
+            }
+            if (tracker !== undefined) {
+              tracker.consecutiveFailures = 0;
+            }
+            const freshSpace = spaceOutcome.ok ? Option.some(spaceOutcome.value) : Option.none();
+            const freshEnvs = envsOutcome.ok ? envsOutcome.value : [];
+            const spaceChanged =
+              Option.isSome(freshSpace) &&
+              (previousSpace === null || !sameTrevizeSpace(previousSpace, freshSpace.value));
+            const envsChanged = freshEnvs.some((env) => {
+              const existing = current.environments.find((candidate) => candidate.id === env.id);
+              return existing === undefined || !sameTrevizeEnvironment(existing, env);
+            });
+            if (spaceChanged || envsChanged) {
+              yield* SubscriptionRef.update(state, (latest) => {
+                const spaces =
+                  spaceChanged && Option.isSome(freshSpace)
+                    ? latest.spaces.map((candidate) =>
+                        candidate.id === freshSpace.value.id ? freshSpace.value : candidate,
+                      )
+                    : latest.spaces;
+                if (!envsChanged) {
+                  return { ...latest, spaces };
+                }
+                const envMap = new Map(latest.environments.map((env) => [env.id, env]));
+                for (const env of freshEnvs) {
+                  envMap.set(env.id, env);
+                }
+                return {
+                  ...latest,
+                  spaces,
+                  environments: [...envMap.values()],
+                };
+              });
+            }
+            const orchestratorAppeared =
+              Option.isSome(freshSpace) &&
+              freshSpace.value.orchestratorThreadId !== null &&
+              previousSpace?.orchestratorThreadId === null;
+            const becameRunning = freshEnvs.some(
+              (env) => env.status === "running" && previousEnv?.status !== "running",
+            );
+            if (orchestratorAppeared || becameRunning) {
+              shouldSync = true;
+            }
+          }),
+        { concurrency: 4, discard: true },
+      );
+      if (shouldSync) {
+        yield* syncNow;
+      }
+    } else {
+      spacePollTrackers.clear();
+    }
   });
   yield* Effect.gen(function* () {
     while (true) {
@@ -1444,6 +1740,9 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
     createSpace,
     updateSpace,
     archiveSpace,
+    queueSpaceFirstMessage,
+    sendSpaceMessage,
+    retrySpaceEnvironment,
     listSpaceMembers,
     listWorkspaceMembers,
     setSpaceMember,

@@ -75,6 +75,184 @@ export function spaceEnvironmentFailed(
   );
 }
 
+/**
+ * The space's primary environment: its oldest non-archived environment,
+ * matching server-side `lockSpaceFleet` ordering.
+ */
+export function primarySpaceEnvironment<
+  E extends Pick<TrevizeEnvironment, "id" | "spaceId" | "status" | "createdAt">,
+>(spaceId: string, environments: ReadonlyArray<E>): E | null {
+  const candidates = environments
+    .filter((environment) => environment.spaceId === spaceId && environment.status !== "archived")
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return candidates[0] ?? null;
+}
+
+/**
+ * Ordered stages shown while a new space starts up before the orchestrator
+ * chat becomes interactive.
+ */
+export const SPACE_BOOT_STAGES = [
+  "sandbox",
+  "network",
+  "repositories",
+  "runtime",
+  "orchestrator",
+  "connecting",
+] as const;
+export type SpaceBootStage = (typeof SPACE_BOOT_STAGES)[number];
+
+export interface SpaceBootProgress {
+  readonly stage: SpaceBootStage;
+  /** 0-based index into {@link SPACE_BOOT_STAGES}. */
+  readonly stageIndex: number;
+  readonly failed: boolean;
+  readonly error: string | null;
+  readonly recovering: boolean;
+  readonly phaseStartedAt: string | null;
+  readonly environmentId: string | null;
+}
+
+function spaceBootStageForPhase(phase: string | null | undefined): SpaceBootStage {
+  switch (phase) {
+    case "network":
+    case "runtime-env":
+      return "network";
+    case "repositories":
+    case "space":
+      return "repositories";
+    case "runtime":
+      return "runtime";
+    default:
+      return "sandbox";
+  }
+}
+
+/**
+ * Maps a space's primary environment and orchestrator thread state into an
+ * ordered incremental boot progress snapshot for the UI.
+ */
+export function resolveSpaceBootProgress(input: {
+  readonly environment: Pick<TrevizeEnvironment, "id" | "status" | "error" | "start"> | null;
+  readonly orchestratorThread: Pick<TrevizeThread, "id"> | null;
+}): SpaceBootProgress {
+  const { environment, orchestratorThread } = input;
+  if (orchestratorThread !== null) {
+    const stage: SpaceBootStage = "connecting";
+    return {
+      stage,
+      stageIndex: SPACE_BOOT_STAGES.indexOf(stage),
+      failed: false,
+      error: null,
+      recovering: false,
+      phaseStartedAt: null,
+      environmentId: environment?.id ?? null,
+    };
+  }
+  if (environment === null) {
+    return {
+      stage: "sandbox",
+      stageIndex: 0,
+      failed: false,
+      error: null,
+      recovering: false,
+      phaseStartedAt: null,
+      environmentId: null,
+    };
+  }
+  if (environment.status === "failed") {
+    const stage = spaceBootStageForPhase(environment.start?.phase);
+    return {
+      stage,
+      stageIndex: SPACE_BOOT_STAGES.indexOf(stage),
+      failed: true,
+      error: environment.error ?? null,
+      recovering: environment.start?.recovering ?? false,
+      phaseStartedAt: environment.start?.phaseStartedAt ?? null,
+      environmentId: environment.id,
+    };
+  }
+  if (environment.status === "running") {
+    const stage: SpaceBootStage = "orchestrator";
+    return {
+      stage,
+      stageIndex: SPACE_BOOT_STAGES.indexOf(stage),
+      failed: false,
+      error: null,
+      recovering: false,
+      phaseStartedAt: null,
+      environmentId: environment.id,
+    };
+  }
+  const stage = spaceBootStageForPhase(environment.start?.phase);
+  return {
+    stage,
+    stageIndex: SPACE_BOOT_STAGES.indexOf(stage),
+    failed: false,
+    error: null,
+    recovering: environment.start?.recovering ?? false,
+    phaseStartedAt: environment.start?.phaseStartedAt ?? null,
+    environmentId: environment.id,
+  };
+}
+
+/** Maximum time to poll at 1 Hz after a space's primary env is `running` without an orchestrator. */
+export const SPACE_ORCHESTRATOR_POLL_WINDOW_MS = 60_000;
+
+/** Maximum time to poll at 1 Hz for a newly created space whose primary env has not appeared yet. */
+export const SPACE_PRIMARY_ENV_POLL_WINDOW_MS = 30_000;
+
+export interface BootingSpace {
+  readonly spaceId: string;
+  readonly workspaceId: string;
+  readonly environmentId: string | null;
+  readonly reason: "starting" | "orchestrator";
+}
+
+/**
+ * Spaces eligible for fast 1 Hz polling: starting primary env, or running/newly
+ * created without an orchestrator (bounded by the sync poller's time window).
+ */
+export function bootingSpaces(
+  spaces: ReadonlyArray<
+    Pick<TrevizeSpace, "id" | "workspaceId" | "orchestratorThreadId" | "repositoryIds">
+  >,
+  environments: ReadonlyArray<Pick<TrevizeEnvironment, "id" | "spaceId" | "status" | "createdAt">>,
+): ReadonlyArray<BootingSpace> {
+  const result: Array<BootingSpace> = [];
+  for (const space of spaces) {
+    const primary = primarySpaceEnvironment(space.id, environments);
+    if (primary !== null && (primary.status === "provisioning" || primary.status === "starting")) {
+      result.push({
+        spaceId: space.id,
+        workspaceId: space.workspaceId,
+        environmentId: primary.id,
+        reason: "starting",
+      });
+      continue;
+    }
+    if (space.orchestratorThreadId !== null) continue;
+    if (primary?.status === "running") {
+      result.push({
+        spaceId: space.id,
+        workspaceId: space.workspaceId,
+        environmentId: primary.id,
+        reason: "orchestrator",
+      });
+      continue;
+    }
+    if (primary === null && space.repositoryIds.length > 0) {
+      result.push({
+        spaceId: space.id,
+        workspaceId: space.workspaceId,
+        environmentId: null,
+        reason: "orchestrator",
+      });
+    }
+  }
+  return result;
+}
+
 /** The space's agents: its live threads except the orchestrator, most recent activity first. */
 export function spaceAgents(
   space: Pick<TrevizeSpace, "id" | "orchestratorThreadId">,

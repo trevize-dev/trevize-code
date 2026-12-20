@@ -25620,16 +25620,48 @@
   ],
   "c6e1d4f94545dc5a": "Archive",
   "86fec772d867f8ac": "Trevize could not connect it.",
+  "4fc929a3d5e8cbdc": "Создание резервной песочницы",
   "8227a19bd72b9a2e": "Space unavailable",
   "b87179fae2a57daf": "This space was archived, or Trevize Cloud doesn't list it for your account.",
   "1dfede0f0da992bc": "Loading space",
   "73c0534bdb636e87": "You're a viewer in this space. Ask an owner for member access to send messages.",
+  "92a4a630f040799f": "Добавление в очередь…",
+  "8f9c3377408147c1": "В очереди к оркестратору",
+  "2576c6a24da7b687": "Отправлено оркестратору",
+  "7c3ffdf18cc74c0f": "Не удалось поставить сообщение в очередь",
+  "358c401695cecb93": "Поставьте ещё одно сообщение в очередь, пока пространство запускается…",
+  "81f8bb4eba34d8f5": "Расскажите оркестратору, над чем работать, пока пространство запускается…",
+  "34dc93abd60f198c": "Запуск пространства",
+  "414d85fe0939f6fd": "Песочница пространства не запустилась.",
+  "0bee1d110284f041": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " сообщение в очереди. Оркестратор обработает его, как только песочница будет готова."
+        ],
+        "few": [
+          ["count"],
+          " сообщения в очереди. Оркестратор обработает их, как только песочница будет готова."
+        ],
+        "many": [
+          ["count"],
+          " сообщений в очереди. Оркестратор обработает их, как только песочница будет готова."
+        ],
+        "other": [
+          ["count"],
+          " сообщений в очереди. Оркестратор обработает их, как только песочница будет готова."
+        ]
+      }
+    ]
+  ],
+  "e88ebe4b0498c083": "Вы можете ввести первое сообщение ниже, пока песочница запускается.",
+  "80599ddfb917c314": "Подготовка песочницы и оркестратора пространства.",
+  "ea0f2efd9076c106": "Первое сообщение для пространства",
   "37a150cacf8dd41f": "Agent not found",
   "23ae1f629b586544": "This agent is no longer listed in the space.",
-  "fc78f3b7d4d84aaf": "The space's sandbox didn't start",
-  "72e40f5868c9fbff": "Reconnect it under Settings → Connections. The orchestrator starts once it runs.",
-  "f1f749d798dd0234": "Starting the orchestrator",
-  "fd7eb54c1a4e659b": "The space's first sandbox is starting. This can take a few minutes.",
   "29ad45be81b6498f": "Can't open this thread",
   "e27854033714a549": "Couldn't connect",
   "ab457034329c16ec": "Opening",
@@ -25656,9 +25688,12 @@
   "a64a51831402f75e": "Creating a new sandbox",
   "943c62fb37558697": "Starting the sandbox",
   "bc97b0ba68029416": "Securing network access",
+  "85dc5ec5a2fb64f9": "Подготовка репозиториев и /shared",
   "cda78ebc3f403f3b": "Restoring pushed branches",
   "e4d44a60ebe4f94d": "Checking out repositories",
   "f0f3288f34bec406": "Starting Trevize Code",
+  "3ef353189484b381": "Запуск оркестратора",
+  "5408d9bb005bcf50": "Подключение к оркестратору",
   "7626b65e387503a3": "The old sandbox failed on the provider. Trevize is starting a new one from your pushed branches. Unpushed changes and earlier conversations are not in the new one; the old sandbox is kept for 7 days in case the provider can recover it.",
   "bd90fd96c98e9c6f": "Restart",
   "0ded236fc633e352": "Could not wake environment",

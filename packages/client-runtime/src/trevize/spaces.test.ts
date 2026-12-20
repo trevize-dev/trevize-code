@@ -11,6 +11,7 @@ import type {
   TrevizeWorkspaceMember,
 } from "./api.ts";
 import {
+  bootingSpaces,
   canLeaveSpace,
   canManageSpace,
   canOperateSpace,
@@ -20,6 +21,8 @@ import {
   selfSpaceMember,
   defaultSpaceWorkspaceId,
   placeRepositories,
+  primarySpaceEnvironment,
+  resolveSpaceBootProgress,
   githubRepositorySlug,
   normalizeSpaceColor,
   openSpaceTab,
@@ -464,5 +467,149 @@ describe("spaceEnvironmentWarnings", () => {
         { spaceId: "spc_1", status: "running" },
       ]),
     ).toEqual([warning]);
+  });
+});
+
+describe("space boot progress", () => {
+  const env = (
+    overrides: Partial<{
+      id: string;
+      spaceId: string | null;
+      status: "provisioning" | "starting" | "running" | "stopped" | "failed" | "archived";
+      createdAt: string;
+      start: {
+        phase: "sandbox" | "network" | "repositories" | "runtime" | null;
+        phaseStartedAt: string | null;
+        recovering: boolean;
+      };
+      error: string | null;
+    }> = {},
+  ) => ({
+    id: overrides.id ?? "env_1",
+    workspaceId: "ws_1",
+    spaceId: overrides.spaceId ?? "spc_1",
+    title: "Space env",
+    status: overrides.status ?? "provisioning",
+    repositoryIds: ["acme/billing"],
+    httpBaseUrl: "https://env-1.gw.example.test",
+    createdAt: overrides.createdAt ?? "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    lastActivityAt: null,
+    error: overrides.error ?? null,
+    ...(overrides.start ? { start: overrides.start } : {}),
+  });
+
+  it("picks the earliest live environment for a space and skips archived ones", () => {
+    const environments = [
+      env({ id: "env_arch", status: "archived", createdAt: "2026-10-01T00:00:00.000Z" }),
+      env({ id: "env_late", status: "running", createdAt: "2026-10-01T00:02:00.000Z" }),
+      env({ id: "env_first", status: "provisioning", createdAt: "2026-10-01T00:01:00.000Z" }),
+    ];
+    expect(primarySpaceEnvironment("spc_1", environments)?.id).toBe("env_first");
+    expect(primarySpaceEnvironment("spc_none", environments)).toBeNull();
+  });
+
+  it("maps environment start phases, orchestrator launch, connection, and failure", () => {
+    expect(resolveSpaceBootProgress({ environment: null, orchestratorThread: null })).toMatchObject(
+      {
+        stage: "sandbox",
+        stageIndex: 0,
+        failed: false,
+      },
+    );
+
+    expect(
+      resolveSpaceBootProgress({
+        environment: env({
+          status: "provisioning",
+          start: {
+            phase: "repositories",
+            phaseStartedAt: "2026-10-01T00:00:05.000Z",
+            recovering: true,
+          },
+        }),
+        orchestratorThread: null,
+      }),
+    ).toEqual({
+      stage: "repositories",
+      stageIndex: 2,
+      phaseStartedAt: "2026-10-01T00:00:05.000Z",
+      recovering: true,
+      failed: false,
+      error: null,
+      environmentId: "env_1",
+    });
+
+    expect(
+      resolveSpaceBootProgress({
+        environment: env({ status: "running" }),
+        orchestratorThread: null,
+      }),
+    ).toMatchObject({
+      stage: "orchestrator",
+      stageIndex: 4,
+      failed: false,
+    });
+
+    expect(
+      resolveSpaceBootProgress({
+        environment: env({ status: "running" }),
+        orchestratorThread: thread("thr_orch"),
+      }),
+    ).toMatchObject({
+      stage: "connecting",
+      stageIndex: 5,
+      failed: false,
+    });
+
+    expect(
+      resolveSpaceBootProgress({
+        environment: env({
+          status: "failed",
+          error: "Daytona quota reached",
+          start: { phase: "network", phaseStartedAt: null, recovering: false },
+        }),
+        orchestratorThread: null,
+      }),
+    ).toMatchObject({
+      stage: "network",
+      stageIndex: 1,
+      failed: true,
+      error: "Daytona quota reached",
+    });
+  });
+
+  it("lists only spaces actively starting or waiting on an orchestrator with repositories", () => {
+    const spaces: ReadonlyArray<TrevizeSpace> = [
+      { ...space, id: "spc_new", orchestratorThreadId: null, repositoryIds: ["acme/billing"] },
+      { ...space, id: "spc_empty", orchestratorThreadId: null, repositoryIds: [] },
+      { ...space, id: "spc_starting", orchestratorThreadId: "thr_1" },
+      { ...space, id: "spc_running_no_orch", orchestratorThreadId: null },
+      { ...space, id: "spc_stopped", orchestratorThreadId: null },
+      { ...space, id: "spc_ready", orchestratorThreadId: "thr_2" },
+      { ...space, id: "spc_failed", orchestratorThreadId: null },
+    ];
+    const envs = [
+      env({ id: "env_start", spaceId: "spc_starting", status: "starting" }),
+      env({ id: "env_run", spaceId: "spc_running_no_orch", status: "running" }),
+      env({ id: "env_stop", spaceId: "spc_stopped", status: "stopped" }),
+      env({ id: "env_ready", spaceId: "spc_ready", status: "running" }),
+      env({ id: "env_failed", spaceId: "spc_failed", status: "failed" }),
+    ];
+    expect(bootingSpaces(spaces, envs)).toEqual([
+      { spaceId: "spc_new", workspaceId: "ws_1", environmentId: null, reason: "orchestrator" },
+      {
+        spaceId: "spc_starting",
+        workspaceId: "ws_1",
+        environmentId: "env_start",
+        reason: "starting",
+      },
+      {
+        spaceId: "spc_running_no_orch",
+        workspaceId: "ws_1",
+        environmentId: "env_run",
+        reason: "orchestrator",
+      },
+    ]);
   });
 });
