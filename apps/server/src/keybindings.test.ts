@@ -267,11 +267,18 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const keybindings = yield* Keybindings.Keybindings;
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      // Trevize's app-tab rules share the key; exclusive conditions keep threads reachable.
       assert.deepEqual(
         persisted.filter((rule) => rule.key.endsWith("+tab")),
         [
-          { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
-          { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+          { key: "ctrl+shift+tab", command: "tab.previous", when: "multipleTabsOpen" },
+          { key: "ctrl+tab", command: "tab.next", when: "multipleTabsOpen" },
+          { key: "ctrl+tab", command: "thread.next", when: "isDesktop && !multipleTabsOpen" },
+          {
+            key: "ctrl+shift+tab",
+            command: "thread.previous",
+            when: "isDesktop && !multipleTabsOpen",
+          },
         ],
       );
       assert.deepEqual(
@@ -282,10 +289,28 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       // A user can opt back into recent threads after upgrading.
       yield* keybindings.upsertKeybindingRule({
         ...recent,
-        replace: { ...recent, command: "thread.next" },
+        replace: { ...recent, command: "thread.next", when: "isDesktop && !multipleTabsOpen" },
       });
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).at(-1), recent);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("limits saved unconditioned app-tab Ctrl+Tab rules to multiple open tabs", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "ctrl+shift+tab", command: "tab.previous" },
+        { key: "ctrl+tab", command: "tab.next" },
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(persisted.slice(-2), [
+        { key: "ctrl+shift+tab", command: "tab.previous", when: "multipleTabsOpen" },
+        { key: "ctrl+tab", command: "tab.next", when: "multipleTabsOpen" },
+      ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

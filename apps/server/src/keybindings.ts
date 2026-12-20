@@ -120,6 +120,17 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
     replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
   },
+  // Saved Trevize configs hold the app-tab rules without a condition, which shadows thread cycling.
+  {
+    id: "tab.next:ctrl+tab:multipleTabsOpen",
+    match: { key: "ctrl+tab", command: "tab.next" },
+    replaceWith: defaultKeybinding("tab.next", "ctrl+tab"),
+  },
+  {
+    id: "tab.previous:ctrl+shift+tab:multipleTabsOpen",
+    match: { key: "ctrl+shift+tab", command: "tab.previous" },
+    replaceWith: defaultKeybinding("tab.previous", "ctrl+shift+tab"),
+  },
   {
     id: "composer.sendBackground:mod+enter",
     match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),

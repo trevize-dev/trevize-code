@@ -85,8 +85,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
   { key: "mod+w", command: "rightPanel.close", when: "!terminalFocus" },
   { key: "mod+w", command: "tab.close", when: "!terminalFocus && !rightPanelOpen" },
-  { key: "ctrl+shift+tab", command: "tab.previous" },
-  { key: "ctrl+tab", command: "tab.next" },
+  // Ctrl+Tab cycles app tabs while several are open and sidebar threads otherwise; the
+  // exclusive conditions keep that true whatever order a saved config holds them in.
+  { key: "ctrl+shift+tab", command: "tab.previous", when: "multipleTabsOpen" },
+  { key: "ctrl+tab", command: "tab.next", when: "multipleTabsOpen" },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "mod+shift+j", command: "preview.toggle" },
@@ -169,8 +171,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+]", command: "thread.next" },
   { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
   { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
-  { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
-  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+  { key: "ctrl+tab", command: "thread.next", when: "isDesktop && !multipleTabsOpen" },
+  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop && !multipleTabsOpen" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
