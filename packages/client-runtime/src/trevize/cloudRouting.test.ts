@@ -180,19 +180,7 @@ function makeStageDAdvertisement(
 function makeFakeRpcClient(
   handlers: Record<string, (...args: ReadonlyArray<never>) => unknown>,
 ): WsRpcProtocolClient {
-  return new Proxy(handlers, {
-    get(target, prop) {
-      if (typeof prop !== "string") return undefined;
-      if (Object.hasOwn(target, prop)) {
-        return target[prop];
-      }
-      const rpc = WsRpcGroup.requests.get(prop);
-      const isStream = rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema);
-      return isStream
-        ? () => Stream.die(new Error(`Unexpected stream RPC "${prop}"`))
-        : () => Effect.die(new Error(`Unexpected unary RPC "${prop}"`));
-    },
-  }) as unknown as WsRpcProtocolClient;
+  return handlers as unknown as WsRpcProtocolClient;
 }
 
 function makeFakeRpcSession(

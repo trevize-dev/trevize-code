@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node unit test exercising Vite build-time file resolution.
+// oxlint-disable effecttsgo/node-builtin-import -- Node unit test exercising Vite build-time file resolution.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

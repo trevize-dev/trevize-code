@@ -34,6 +34,7 @@ const offeredRelease = async (
     readonly allowPrerelease?: boolean;
     readonly channel?: string;
     readonly latestTag?: string;
+    readonly manifestError?: Error;
   },
 ) => {
   const allowPrerelease = options?.allowPrerelease ?? true;
@@ -53,6 +54,7 @@ const offeredRelease = async (
     const manifest = new RegExp(
       `\\/releases\\/download\\/(?:trevize-)?v([^/]+)\\/${channel}\\.yml$`,
     ).exec(path ?? "");
+    if (manifest && options?.manifestError) throw options.manifestError;
     if (manifest) return `version: ${manifest[1]}\npath: T3-Code.exe\nsha512: abc\n`;
     apiScans += 1;
     if (listedTag instanceof Error) throw listedTag;
@@ -114,6 +116,13 @@ describe("GitHubProvider nightly lookup", () => {
       releaseNotes: [{ version: nightly(4606).slice(1), note: `${nightly(4606)} feed notes` }],
       apiScans: 0,
     });
+  });
+
+  it("reports why the nightly manifest failed instead of a missing latest manifest", async () => {
+    const timeout = new Error("net::ERR_TIMED_OUT");
+    await expect(
+      offeredRelease([nightly(4606)], undefined, undefined, { manifestError: timeout }),
+    ).rejects.toBe(timeout);
   });
 });
 

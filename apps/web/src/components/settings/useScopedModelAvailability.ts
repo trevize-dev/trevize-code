@@ -1,5 +1,6 @@
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   textGeneratorForSelection,
   type UnifiedSettings,
@@ -18,7 +19,7 @@ import {
 } from "../../providerInstances";
 import {
   readProjectProviders,
-  useEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
 } from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -27,11 +28,12 @@ export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
   textGeneration = false,
+  requireCheckoutInvestigation = false,
 ) {
   const gt = useGT();
   const { scope, targets } = useSettingsScope();
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     const sourceEntry = entries.find((entry) => entry.instanceId === instanceId);
     const shownGenerator = textGeneratorForSelection(settings, instanceId);
@@ -67,8 +69,11 @@ export function useScopedModelDisabledReason(
         rawProviders.length > 0
           ? resolveProvidersForCwd(rawProviders, member?.workspaceRoot ?? null)
           : readProjectProviders(candidate.environmentId, member?.workspaceRoot ?? null);
+      const eligibleProviders = requireCheckoutInvestigation
+        ? providers.filter(isProviderCheckoutInvestigationCapable)
+        : providers;
       const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(providers),
+        deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
@@ -77,7 +82,7 @@ export function useScopedModelDisabledReason(
         : getCustomModelOptionsByInstance;
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
-        providers,
+        eligibleProviders,
       ).get(instanceId);
       if (
         !entry?.enabled ||

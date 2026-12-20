@@ -6,10 +6,9 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { TrevizeWorkspaceIsolation, type TrevizeApi } from "@t3tools/client-runtime/trevize";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 
-import { m } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
 import * as Trevize from "../../trevize/commands";
 import { Button } from "../ui/button";
@@ -49,6 +48,7 @@ function failureMessage(result: AtomCommandResult<unknown, unknown>, fallback: s
  * machine: each new thread starts in its own sandbox with these repositories.
  */
 export function CloudProjectRepositoriesSettings({ projectId }: { readonly projectId: string }) {
+  const m = useMessages();
   const gt = useGT();
   const loadCloudProject = useAtomCommand(Trevize.loadCloudProject, {
     reportFailure: false,
@@ -65,7 +65,7 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the project and its workspace's repositories from Trevize
   useEffect(() => {
     let active = true;
-    void loadCloudProject(projectId).then((result) => {
+    void loadCloudProject(projectId).then(async (result) => {
       if (!active || isAtomCommandInterrupted(result)) return;
       if (result._tag === "Success") {
         setLoaded(result.value);
@@ -75,6 +75,7 @@ export function CloudProjectRepositoriesSettings({ projectId }: { readonly proje
         const failure = squashAtomCommandFailure(result);
         setLoaded(null);
         setAccessRemoved(TrevizeWorkspaceIsolation.isWorkspaceAccessRevokedError(failure));
+        const m = await getMessages();
         setLoadError(failureMessage(result, m(msg("Could not load the project from Trevize."))));
       }
     });

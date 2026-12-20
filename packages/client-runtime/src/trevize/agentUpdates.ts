@@ -1,7 +1,7 @@
 import type { ComposerContextRecord, OrchestrationMessageContext } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { TrevizeEnvironment, TrevizeSpace, TrevizeThread } from "./api.ts";
 
@@ -80,7 +80,7 @@ function httpUrl(value: string | undefined): string | null {
 /** The typed update behind a `trevize-agent` record, or null for any other or malformed record. */
 export function decodeTrevizeAgentRecord(
   record: ComposerContextRecord,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): TrevizeAgentUpdate | null {
   if (record.kind !== TREVIZE_AGENT_CONTEXT_KIND || !("payload" in record)) return null;
   const decoded = decodePayload(record.payload);
@@ -115,7 +115,7 @@ export function trevizeAgentUpdateOf(
   message: {
     readonly context?: OrchestrationMessageContext | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): TrevizeAgentUpdate | null {
   for (const record of message.context?.records ?? []) {
     const update = decodeTrevizeAgentRecord(record, resolve);

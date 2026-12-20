@@ -65,6 +65,10 @@ const parseCommandOutput = (
       ...(decoded.width !== undefined ? { width: decoded.width } : {}),
       ...(decoded.height !== undefined ? { height: decoded.height } : {}),
     })),
+    // The decode failure can quote the output, which carries the VNC password; log without it.
+    Effect.tapError(() =>
+      Effect.logWarning("The remote desktop start command printed output it could not decode."),
+    ),
     Effect.mapError(() => new RemoteDesktopError({ reason: "start_failed" })),
   );
 };

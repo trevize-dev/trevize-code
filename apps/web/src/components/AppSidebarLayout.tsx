@@ -32,7 +32,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { cn, isMacPlatform } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
@@ -42,6 +42,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -76,7 +77,11 @@ import { InboxSidebar } from "../trevize/InboxSidebar";
 import { useInboxCount } from "../trevize/inboxState";
 import { WorkRail } from "../trevize/WorkRail";
 import { AppTabBar, AppTabLifecycle } from "./AppTabBar";
-import { useIsWindowFullscreen, useWindowControlsInsetStyle } from "../lib/windowControlsInset";
+import {
+  isMacosDesktopWindow,
+  useIsWindowFullscreen,
+  useWindowControlsInsetStyle,
+} from "../lib/windowControlsInset";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
@@ -450,7 +455,7 @@ export function AppSidebarLayout({
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const isMacosDesktop = isMacosDesktopWindow();
   const [sidebarWidth, setSidebarWidth] = useState(readStoredThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -496,6 +501,7 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0! md:[--sidebar-collapsed-inset:var(--sidebar-rail-width)]"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
         data-app-tabs-open={tabsBarVisible ? "true" : undefined}
@@ -554,6 +560,7 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
+        <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

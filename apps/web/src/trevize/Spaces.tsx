@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
-import { msg, T, useGT } from "gt-react";
+import { msg, mSource, T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { DynamicIcon } from "lucide-react/dynamic";
 import * as Schema from "effect/Schema";
@@ -29,7 +29,7 @@ import {
 } from "~/components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { useEnvironments } from "~/state/environments";
@@ -176,7 +176,7 @@ export function ThreadStatusDot({ thread }: { readonly thread: TrevizeApi.Treviz
 
 export function spaceThreadTitle(
   thread: TrevizeApi.TrevizeThread,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return thread.title?.trim() || thread.branch?.trim() || resolve(msg("Untitled agent"));
 }

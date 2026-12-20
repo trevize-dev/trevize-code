@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Test reads the generated alias files from disk.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 

@@ -1,6 +1,5 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 
-import { isElectron } from "../env";
 import { isMacPlatform } from "./utils";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -9,8 +8,12 @@ const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90
 let windowFullscreenSnapshot: boolean | null = null;
 
 function macosDesktopBridge() {
-  if (!isElectron || !isMacPlatform(navigator.platform)) return null;
+  if (!isMacPlatform(navigator.platform)) return null;
   return window.desktopBridge ?? null;
+}
+
+export function isMacosDesktopWindow(): boolean {
+  return macosDesktopBridge() !== null;
 }
 
 function subscribeToWindowFullscreen(onChange: () => void): () => void {
@@ -52,9 +55,8 @@ export function useIsWindowFullscreen(): boolean {
  */
 export function useWindowControlsInsetStyle(): CSSProperties {
   const isWindowFullscreen = useIsWindowFullscreen();
-  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   return (
-    isMacosDesktop && !isWindowFullscreen
+    isMacosDesktopWindow() && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;

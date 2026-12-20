@@ -34,7 +34,7 @@ export {
 const toPortError = (operation: string) => (cause: unknown) =>
   new PullRequestPortError({ operation, cause });
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -53,6 +53,7 @@ export const make = Effect.gen(function* () {
       getSettings: serverSettings.getSettings.pipe(
         Effect.mapError(toPortError("settings.getSettings")),
       ),
+      subscribeChanges: serverSettings.subscribeChanges,
     }),
     Effect.provideService(PullRequestRepositoryIdentityResolver, repositoryIdentities),
     Effect.provideService(PullRequestSourceControlProviderResolver, sourceControlProviders),

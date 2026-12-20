@@ -17,10 +17,10 @@ import {
 import type { ScopedThreadRef, ThreadHandoffOption, TurnItemId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg, useGT } from "gt-react-native";
+import { getMessages, msg, useGT } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProject, useThreadShell } from "../../state/entities";
@@ -60,7 +60,7 @@ export const cloudHandoffStatusAtom = Atom.family((threadKey: string) =>
 
 const isSandboxError = Schema.is(CloudHandoffSandboxError);
 
-const failureMessage = (error: unknown) =>
+const failureMessage = (m: MessageResolver, error: unknown) =>
   isSandboxError(error)
     ? error.reason === "outdated"
       ? m(msg("This sandbox runs a Trevize Code version that cannot take a moved thread."))
@@ -126,10 +126,13 @@ export async function continueThreadInCloud(
     },
     { reportFailure: false },
   );
-  appAtomRegistry.set(
-    status,
-    result._tag !== "Failure" || isAtomCommandInterrupted(result)
-      ? null
-      : { _tag: "failed", message: failureMessage(squashAtomCommandFailure(result)) },
-  );
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) {
+    appAtomRegistry.set(status, null);
+    return;
+  }
+  const m = await getMessages();
+  appAtomRegistry.set(status, {
+    _tag: "failed",
+    message: failureMessage(m, squashAtomCommandFailure(result)),
+  });
 }

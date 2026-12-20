@@ -36,6 +36,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
 import { resolveAdjacentThreadId, threadShortcutContext } from "~/components/Sidebar.logic";
 import { SidebarChromeFooter } from "~/components/sidebar/SidebarChrome";
+import { isElectron } from "~/env";
 import {
   observeSidebarRouteReveal,
   type SidebarRouteReveal,
@@ -461,7 +462,7 @@ export function InboxSidebar({
           )}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={isElectron} />
     </div>
   );
 }

@@ -47,7 +47,6 @@ import {
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
 import {
-  RELAY_ROUTE_ID,
   connectionRouteId,
   connectionRoutes,
   credentialConnectionId,
@@ -56,8 +55,10 @@ import {
   findRouteToSameAddress,
   isLearned,
   hasSavedBearerRoute,
+  isRelayLearnedRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
+  routesAfterSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -98,6 +99,13 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
   }
 }
 
+interface RegistrationOptions {
+  readonly knownAddressOnly?: boolean;
+  readonly sshTunnelClaim?: string;
+  readonly adopt?: number;
+  readonly directPairing?: { readonly generation: number; readonly routeId: string };
+}
+
 export class EnvironmentRegistry extends Context.Service<
   EnvironmentRegistry,
   {
@@ -114,11 +122,7 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: {
-        readonly knownAddressOnly?: boolean;
-        readonly sshTunnelClaim?: string;
-        readonly adopt?: number;
-      },
+      options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
@@ -242,6 +246,13 @@ export class EnvironmentRegistry extends Context.Service<
     readonly followStream: <A, E, R>(
       environmentId: EnvironmentId,
       stream: Stream.Stream<A, E, R>,
+      options?: {
+        readonly onRemoved?: Stream.Stream<
+          A,
+          E,
+          Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+        >;
+      },
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
@@ -269,6 +280,7 @@ export const make = Effect.gen(function* () {
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
+  const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
@@ -327,6 +339,9 @@ export const make = Effect.gen(function* () {
   );
   const pinnedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     initialPinnedEnvironmentIds,
+  );
+  const lastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(
+    initialLastConnectedRoutes,
   );
   interface LeaseLock {
     readonly semaphore: Semaphore.Semaphore;
@@ -409,21 +424,54 @@ export const make = Effect.gen(function* () {
     yield* Scope.close(lease.scope, Exit.void);
   });
 
+  const rememberConnectedRoute = Effect.fn("EnvironmentRegistry.rememberConnectedRoute")(function* (
+    environmentId: EnvironmentId,
+    routeId: string,
+  ) {
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if ((yield* Ref.get(lastConnectedRoutes)).get(environmentId) === routeId) return;
+    yield* Ref.update(lastConnectedRoutes, (current) =>
+      new Map(current).set(environmentId, routeId),
+    );
+    yield* registrations.setLastConnectedRoute(environmentId, routeId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save the last connected route.", {
+          environmentId,
+          routeId,
+          error,
+        }),
+      ),
+    );
+  });
+
+  const forgetLastConnectedRoute = (environmentId: EnvironmentId) =>
+    Ref.update(lastConnectedRoutes, (current) => {
+      if (!current.has(environmentId)) return current;
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const environmentId = entry.target.environmentId;
           const scope = yield* Scope.fork(registryScope);
+          const initialPreferredRouteId = Option.fromUndefinedOr(
+            (yield* Ref.get(lastConnectedRoutes)).get(environmentId),
+          );
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
+            initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             retriesPaused: Ref.get(retriesPaused).pipe(
               Effect.map((paused) => paused.has(environmentId)),
             ),
             followLabel: (label) => followServerLabel(environmentId, label),
+            rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -494,32 +542,67 @@ export const make = Effect.gen(function* () {
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
+    options?: {
+      readonly onRemoved?: Stream.Stream<
+        A,
+        E,
+        Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+      >;
+    },
   ) =>
-    Stream.concat(
-      Stream.fromEffect(SubscriptionRef.get(entries)),
-      SubscriptionRef.changes(entries),
-    ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
-      Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
-      ),
-      Stream.mapEffect(
-        Option.match({
-          onNone: () => Effect.succeedNone,
-          onSome: () => Effect.option(acquireSupervisor(environmentId)),
+    Stream.suspend(() => {
+      // Stays set until `onRemoved` finishes so a rapid re-add that interrupts a pending reset
+      // still runs `onRemoved` before starting the replacement supervisor's stream.
+      let hadSupervisor = false;
+      let needsReset = false;
+      return Stream.concat(
+        Stream.fromEffect(SubscriptionRef.get(entries)),
+        SubscriptionRef.changes(entries),
+      ).pipe(
+        Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.mapEffect(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: () => Effect.option(acquireSupervisor(environmentId)),
+          }),
+        ),
+        Stream.changesWith(
+          (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
+        ),
+        Stream.switchMap((current) => {
+          if (hadSupervisor) needsReset = true;
+          hadSupervisor = Option.isSome(current);
+          const reset =
+            needsReset && options?.onRemoved !== undefined
+              ? Stream.concat(
+                  options.onRemoved,
+                  Stream.drain(
+                    Stream.fromEffect(
+                      Effect.sync(() => {
+                        needsReset = false;
+                      }),
+                    ),
+                  ),
+                )
+              : Stream.empty;
+          return Option.match(current, {
+            onNone: () => reset,
+            onSome: (supervisor) =>
+              Stream.concat(
+                reset,
+                Stream.provideService(
+                  stream,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+              ),
+          });
         }),
-      ),
-      Stream.changesWith(
-        (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
-      ),
-      Stream.switchMap(
-        Option.match({
-          onNone: () => Stream.empty,
-          onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        }),
-      ),
-    );
+      );
+    });
 
   const start = Effect.gen(function* () {
     if (yield* Ref.getAndSet(started, true)) {
@@ -619,11 +702,7 @@ export const make = Effect.gen(function* () {
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: {
-      readonly knownAddressOnly?: boolean;
-      readonly sshTunnelClaim?: string;
-      readonly adopt?: number;
-    },
+    options?: RegistrationOptions,
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
@@ -648,11 +727,25 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
+        const existing = previous === undefined ? [] : connectionRoutes(previous);
+        const sameAddress = findRouteToSameAddress(existing, incoming);
+        const pairing = options?.directPairing;
+        if (pairing !== undefined) {
+          if (pairing.generation !== (yield* Ref.get(relayGeneration))) return false;
+          if (
+            sameAddress === undefined ||
+            connectionRouteId(sameAddress.target) !== pairing.routeId ||
+            !isRelayLearnedRoute(sameAddress)
+          ) {
+            return yield* new ConnectionBlockedError({
+              reason: "configuration",
+              ...translatableDetail(msg("This route changed or was removed while pairing.")),
+            });
+          }
+        }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
-          const existing = connectionRoutes(previous);
-          const sameAddress = findRouteToSameAddress(existing, incoming);
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
@@ -672,11 +765,14 @@ export const make = Effect.gen(function* () {
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
+        yield* forgetLastConnectedRoute(environmentId);
         yield* installEntryLocked(entry);
         return true;
       }),
     );
-    return yield* options?.adopt === undefined ? save : relayAdoptionLock.withPermits(1)(save);
+    return yield* options?.adopt === undefined && options?.directPairing === undefined
+      ? save
+      : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -967,12 +1063,13 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    yield* closeServiceScope(environmentId);
+    yield* forgetLastConnectedRoute(environmentId);
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.delete(environmentId);
       return next;
     });
+    yield* closeServiceScope(environmentId);
     yield* Effect.all(
       [
         cache.clear(environmentId).pipe(
@@ -1061,6 +1158,7 @@ export const make = Effect.gen(function* () {
         yield* registrations.setRoutes(input.environmentId, persistedRoutes(next));
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(input.environmentId);
         if (lease !== undefined) {
+          yield* lease.supervisor.updateEntry?.(next) ?? Effect.void;
           yield* SubscriptionRef.update(serviceScopes, (current) =>
             new Map(current).set(input.environmentId, { ...lease, entry: next }),
           );
@@ -1095,6 +1193,13 @@ export const make = Effect.gen(function* () {
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
         if (remaining.length === 0) return yield* removeLocked(environmentId);
+        const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
+        if (
+          remembered !== undefined &&
+          !remaining.some((candidate) => connectionRouteId(candidate.target) === remembered)
+        ) {
+          yield* forgetLastConnectedRoute(environmentId);
+        }
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1122,6 +1227,8 @@ export const make = Effect.gen(function* () {
           });
         }
         if (reordered.every((route, index) => route === routes[index])) return;
+        yield* forgetLastConnectedRoute(environmentId);
+        yield* registrations.setLastConnectedRoute(environmentId, null);
         yield* replaceRoutesLocked(entry, reordered);
       }),
     );
@@ -1161,17 +1268,24 @@ export const make = Effect.gen(function* () {
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) =>
-          connectionRoutes(entry).some((route) => route.target._tag === "RelayConnectionTarget"),
-        )
+        .filter((entry) => {
+          const routes = connectionRoutes(entry);
+          return routesAfterSignOut(routes).length !== routes.length;
+        })
         .map((entry) => entry.target.environmentId);
 
       yield* Effect.forEach(
         relayEnvironmentIds,
         (environmentId) =>
-          removeRoute(environmentId, RELAY_ROUTE_ID).pipe(
-            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
-          ),
+          withLeaseLock(
+            environmentId,
+            Effect.gen(function* () {
+              const entry = yield* userEntry(environmentId);
+              const remaining = routesAfterSignOut(connectionRoutes(entry));
+              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              yield* replaceRoutesLocked(entry, remaining);
+            }),
+          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
         {
           concurrency: "unbounded",
           discard: true,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node unit test exercising the plain-Node artifact scanner.
+// oxlint-disable effecttsgo/node-builtin-import -- Node unit test exercising the plain-Node artifact scanner.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -6,11 +6,8 @@ import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import {
-  type EnvironmentPresentation,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import {
   filterOutManagedSandboxes,
@@ -97,14 +94,14 @@ function useResolvedSettingsScope(
   const bulkMachineEnvironments = includeManagedSandboxes
     ? availableEnvironments
     : filterUserManagedMachines(availableEnvironments, managedSandboxContext);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const m = useMessages();
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
         rawSearch,
         resolveSettingsScope(rawSearch, groups, availableEnvironments, m),
         bulkMachineEnvironments,
-        primaryEnvironmentId,
+        localEnvironmentId,
       )
     : rawSearch;
   const resolvedScope = resolveSettingsScope(search, groups, availableEnvironments, m);
@@ -122,7 +119,7 @@ function useResolvedSettingsScope(
   const selected = selectScopedSettingsEnvironments(
     scope,
     scope.kind === "all" ? bulkMachineEnvironments : availableEnvironments,
-    primaryEnvironmentId,
+    localEnvironmentId,
   );
   const targets = resolveScopedSettingsTargets(
     scope,

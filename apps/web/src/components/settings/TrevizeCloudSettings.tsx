@@ -12,13 +12,12 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { msg, type Msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isHostedStaticApp } from "~/hostedPairing";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { useEnvironments } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -71,11 +70,13 @@ function failureMessage(failure: { readonly cause: Cause.Cause<unknown> }, fallb
 
 function reportFailure(result: AtomCommandResult<unknown, unknown>, title: string) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  toastManager.add({
-    type: "error",
-    title,
-    description: failureMessage(result, m(msg("Trevize did not complete the request."))),
-  });
+  void getMessages().then((m) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: failureMessage(result, m(msg("Trevize did not complete the request."))),
+    }),
+  );
 }
 
 const DEFAULT_SETTINGS = Trevize.defaultTrevizeSettings();
@@ -90,6 +91,7 @@ function environmentTitle(environment: TrevizeApi.TrevizeEnvironment): string {
  * other environment, so a connected one is also listed under Environments.
  */
 export function TrevizeCloudSettings() {
+  const m = useMessages();
   const [settings, setSettings] = useLocalStorage(
     Trevize.TREVIZE_SETTINGS_STORAGE_KEY,
     DEFAULT_SETTINGS,
@@ -234,6 +236,7 @@ function TrevizeSignInForm({
     workspaces: ReadonlyArray<TrevizeApi.TrevizeWorkspace>,
   ) => void;
 }) {
+  const m = useMessages();
   const signIn = useAtomCommand(Trevize.signIn, { reportFailure: false });
   const startDeviceSignIn = useAtomCommand(Trevize.startDeviceSignIn, { reportFailure: false });
   const completeDeviceSignIn = useAtomCommand(Trevize.completeDeviceSignIn, {
@@ -421,6 +424,7 @@ function TrevizeWorkspaceEnvironments({
   readonly workspaceId: string | null;
   readonly onWorkspaceChange: (workspaceId: string) => void;
 }) {
+  const m = useMessages();
   const listWorkspaces = useAtomCommand(Trevize.listWorkspaces, { reportFailure: false });
   const listEnvironments = useAtomCommand(Trevize.listEnvironments, { reportFailure: false });
   const connectEnvironment = useAtomCommand(Trevize.connectEnvironment, { reportFailure: false });
@@ -451,13 +455,15 @@ function TrevizeWorkspaceEnvironments({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the account's workspaces from Trevize
   useEffect(() => {
     let active = true;
-    void listWorkspaces(config).then((result) => {
+    void listWorkspaces(config).then(async (result) => {
       if (!active) return;
       if (result._tag === "Success") {
         setWorkspaces(result.value);
         selectFallbackWorkspace(result.value);
       } else if (!isAtomCommandInterrupted(result)) {
-        setLoadError(failureMessage(result, m(msg("Could not load Trevize workspaces."))));
+        setLoadError(
+          failureMessage(result, (await getMessages())(msg("Could not load Trevize workspaces."))),
+        );
       }
     });
     return () => {
@@ -677,6 +683,7 @@ function NewTrevizeEnvironmentDialog({
   readonly workspaceId: string;
   readonly onCreated: () => void;
 }) {
+  const m = useMessages();
   const listRepositories = useAtomCommand(Trevize.listRepositories, { reportFailure: false });
   const createEnvironment = useAtomCommand(Trevize.createEnvironment, { reportFailure: false });
   const gt = useGT();
@@ -694,11 +701,13 @@ function NewTrevizeEnvironmentDialog({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void listRepositories({ config, workspaceId }).then((result) => {
+    void listRepositories({ config, workspaceId }).then(async (result) => {
       if (!active) return;
       if (result._tag === "Success") setLoaded({ workspaceId, repositories: result.value });
       else if (!isAtomCommandInterrupted(result)) {
-        setError(failureMessage(result, m(msg("Could not load repositories."))));
+        setError(
+          failureMessage(result, (await getMessages())(msg("Could not load repositories."))),
+        );
       }
     });
     return () => {

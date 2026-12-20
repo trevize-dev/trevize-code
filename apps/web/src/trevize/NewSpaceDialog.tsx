@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/trevize";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import * as Schema from "effect/Schema";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
@@ -42,7 +42,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
 import { providerInstanceEntriesFor } from "~/providerInstances";
 import { useProjects } from "~/state/entities";
@@ -177,6 +176,7 @@ export function NewSpaceDialogHost() {
 }
 
 function NewSpaceDialog({ onClose }: { readonly onClose: () => void }) {
+  const m = useMessages();
   const gt = useGT();
   const navigate = useNavigate();
   const create = useAtomCommand(Trevize.createSpace, { reportFailure: false });

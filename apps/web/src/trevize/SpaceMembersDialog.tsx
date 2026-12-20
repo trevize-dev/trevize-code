@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { TrevizeSpaces, type TrevizeApi } from "@t3tools/client-runtime/trevize";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 import { create } from "zustand";
 
@@ -38,7 +38,6 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { requestConfirmDialog } from "~/confirmDialog";
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -59,11 +58,13 @@ export function openSpaceMembers(spaceId: string) {
 
 /** Toasts a failed Trevize call with the server's message (403, 400 and 409 carry one). */
 function reportSpaceFailure(title: string, error: unknown) {
-  toastManager.add({
-    type: "error",
-    title,
-    description: error instanceof Error ? error.message : m(msg("Trevize did not answer.")),
-  });
+  void getMessages().then((m) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: error instanceof Error ? error.message : m(msg("Trevize did not answer.")),
+    }),
+  );
 }
 
 /** The signed-in Trevize user's id when known; tells you apart on servers without `self`. */
@@ -186,6 +187,7 @@ export function useLeaveSpace(): (
   space: Pick<Space, "id" | "name">,
   userId: string,
 ) => Promise<boolean> {
+  const m = useMessages();
   const navigate = useNavigate();
   const remove = useAtomCommand(Trevize.removeSpaceMember, {
     reportFailure: false,
@@ -221,6 +223,7 @@ export function SpaceMembersDialogHost() {
 }
 
 function SpaceMembersDialog(props: { readonly space: Space; readonly onClose: () => void }) {
+  const m = useMessages();
   const { space, onClose } = props;
   const gt = useGT();
   const userId = useTrevizeUserId();
@@ -438,6 +441,7 @@ function AddPeople(props: {
   readonly roleLabels: Record<SpaceRole, string>;
   readonly onAdded: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const workspace = useEnvironmentQuery(Trevize.workspaceMembersAtom(props.space.workspaceId));
   const setMember = useAtomCommand(Trevize.setSpaceMember, {

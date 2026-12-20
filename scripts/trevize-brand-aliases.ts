@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot generator; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot generator; synchronous Node APIs keep it small.
 // Trevize: the brand rename (`lib/trevize-brand.cjs`) changes the English of strings GT hashes at
 // runtime (`msg("…")`, `<T>`), so they look up a key no catalog has. For each app, this maps each
 // catalog key whose English it renames to the key of the renamed English (null where GT hashed

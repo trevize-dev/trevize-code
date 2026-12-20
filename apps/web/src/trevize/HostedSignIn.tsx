@@ -11,7 +11,7 @@ import type { TrevizeDeviceSignIn } from "@t3tools/client-runtime/trevize";
 import type * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 
 import { onTrevizeAccountChange } from "./accountEvents";
 import * as Trevize from "./commands";
@@ -19,7 +19,6 @@ import * as Trevize from "./commands";
 import { APP_BASE_NAME } from "~/branding";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -53,6 +52,7 @@ export function HostedSignInGate({ children }: { readonly children: ReactNode })
  * needed), and this page picks the session up.
  */
 function HostedSignInPage() {
+  const m = useMessages();
   const startDeviceSignIn = useAtomCommand(Trevize.startDeviceSignIn, {
     reportFailure: false,
   });

@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentRpcInput, EnvironmentRpcTag } from "../rpc/client.ts";
@@ -134,10 +134,7 @@ const isSandboxError = Schema.is(CloudHandoffSandboxError);
  * Distinguishes server 400 `project_repository_mismatch` and 403 authorization rejections
  * so the handoff dialog surfaces a clear error instead of silently transferring.
  */
-export function resolveCloudHandoffError(
-  error: unknown,
-  m: M = mFallback,
-): CloudHandoffErrorDetails {
+export function resolveCloudHandoffError(error: unknown, m: M = mSource): CloudHandoffErrorDetails {
   if (isSandboxError(error)) {
     return error.reason === "outdated"
       ? {
@@ -232,7 +229,7 @@ export type CloudHandoffDialogEvent =
 export function reduceCloudHandoffDialogState(
   state: CloudHandoffDialogState,
   event: CloudHandoffDialogEvent,
-  m: M = mFallback,
+  m: M = mSource,
 ): CloudHandoffDialogState {
   switch (event.type) {
     case "destinationChanged":

@@ -1058,13 +1058,17 @@ export const make = Effect.fn("TrevizeCloudSync.make")(function* () {
 
   const requireConfig = (action: string) =>
     loadConfig.pipe(
-      Effect.flatMap(Effect.fromOption),
-      Effect.mapError(
-        () =>
-          new TrevizeApiError({
-            reason: "unauthorized",
-            message: `Sign in to Trevize Cloud to ${action}.`,
-          }),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new TrevizeApiError({
+                reason: "unauthorized",
+                message: `Sign in to Trevize Cloud to ${action}.`,
+              }),
+            ),
+          onSome: Effect.succeed,
+        }),
       ),
     );
 

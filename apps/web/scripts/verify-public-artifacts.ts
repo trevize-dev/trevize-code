@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - plain Node script CI runs against the built client.
+// oxlint-disable effecttsgo/node-builtin-import -- plain Node script CI runs against the built client.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

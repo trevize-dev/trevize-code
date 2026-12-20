@@ -224,7 +224,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
          request.on("redirect", (statusCode, method, redirectUrl) => {
              // no way to modify request options, abort old and make a new one
 diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
-index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7d95ba676 100644
+index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..e81307ec902f87d44fa90f1787e781c087df74f0 100644
 --- a/out/providers/GitHubProvider.js
 +++ b/out/providers/GitHubProvider.js
 @@ -8,6 +8,22 @@ const url_1 = require("url");
@@ -303,7 +303,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7
          if (tag == null) {
              throw (0, builder_util_runtime_1.newError)(`No published versions on GitHub`, "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
          }
-@@ -129,8 +177,9 @@ class GitHubProvider extends BaseGitHubProvider {
+@@ -129,14 +177,16 @@ class GitHubProvider extends BaseGitHubProvider {
          };
          try {
              let channel = this.channel;
@@ -315,7 +315,16 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7
              }
              rawData = await fetchData(channel);
          }
-@@ -144,6 +193,14 @@ class GitHubProvider extends BaseGitHubProvider {
+         catch (e) {
+-            if (this.updater.allowPrerelease) {
+-                // Allow fallback to `latest.yml`
++            // Only a release without this channel's file may fall back to `latest.yml`. After a timeout
++            // or a server error, that fallback's 404 would replace the error that explains the failure.
++            if (this.updater.allowPrerelease && (e === null || e === void 0 ? void 0 : e.code) === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
+                 rawData = await fetchData(this.getDefaultChannelName());
+             }
+             else {
+@@ -144,6 +194,14 @@ class GitHubProvider extends BaseGitHubProvider {
              }
          }
          const result = (0, Provider_1.parseUpdateInfo)(rawData, channelFile, channelFileUrl);
@@ -330,7 +339,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7
          if (result.releaseName == null) {
              result.releaseName = latestRelease.elementValueOrEmpty("title");
          }
-@@ -155,6 +212,44 @@ class GitHubProvider extends BaseGitHubProvider {
+@@ -155,6 +213,44 @@ class GitHubProvider extends BaseGitHubProvider {
              ...result,
          };
      }
@@ -375,7 +384,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7
      async getLatestTagName(cancellationToken) {
          const options = this.options;
          // do not use API for GitHub to avoid limit, only for custom host or GitHub Enterprise
-@@ -197,8 +292,7 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
+@@ -197,8 +293,7 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
      const releaseVersionRegExp = /\/tag\/v?([^/]+)$/;
      let latestVersion = undefined;
      try {
@@ -385,7 +394,7 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..7e19032521dfbe1cc5a31fa0db1779d7
      }
      catch {
          // If we cannot parse the latest release version, return null — notes cannot be determined
-@@ -214,13 +308,13 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
+@@ -214,13 +309,13 @@ function computeReleaseNotes(currentVersion, isFullChangelog, feed, latestReleas
              if (!match) {
                  continue;
              }

@@ -306,9 +306,6 @@ const makeHarness = Effect.fn(function* (input: {
     entries,
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
     start: Effect.void,
-    register: () => Effect.die("unused"),
-    assertKnownAddress: () => Effect.die("unused"),
-    reconcilePlatform: () => Effect.die("unused"),
     remove: (environmentId) =>
       Effect.gen(function* () {
         removed.push(environmentId);
@@ -318,24 +315,16 @@ const makeHarness = Effect.fn(function* (input: {
           return next;
         });
       }),
-    removeRoute: () => Effect.die("unused"),
-    reorderRoutes: () => Effect.die("unused"),
-    removeRelayEnvironments: () => Effect.die("unused"),
     retryNow: (environmentId) => Effect.sync(() => void retried.push(environmentId)),
     setRetriesPaused: (environmentId, isPaused) =>
       Effect.sync(() => void (isPaused ? paused.add(environmentId) : paused.delete(environmentId))),
     stopLearningRoutes: (environmentId) => Effect.sync(() => void optedOut.push(environmentId)),
     relayGeneration: Effect.succeed(0),
-    setEnabled: () => Effect.die("unused"),
-    followServerLabel: () => Effect.die("unused"),
-    setPinned: () => Effect.die("unused"),
-    setCompatibility: () => Effect.die("unused"),
     state: () => Effect.succeed(input.connection ?? AVAILABLE_CONNECTION_STATE),
     stateChanges: () => Stream.empty,
-    run: () => Effect.die("unused"),
-    runStream: () => Stream.die("unused"),
-    followStream: () => Stream.die("unused"),
-  });
+  } satisfies Partial<
+    EnvironmentRegistry.EnvironmentRegistry["Service"]
+  > as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
   const http = layerRemoteHttpClient((request, init = {}) => {
     const url = new URL(String(request));
@@ -459,10 +448,9 @@ const makeHarness = Effect.fn(function* (input: {
                 );
                 return environmentId;
               }),
-            registerSsh: () => Effect.die("unused"),
-            reaches: () => Effect.die("unused"),
-            updateBearer: () => Effect.die("unused"),
-          }),
+          } satisfies Partial<
+            ConnectionOnboarding.ConnectionOnboarding["Service"]
+          > as unknown as ConnectionOnboarding.ConnectionOnboarding["Service"]),
         ),
         Layer.succeed(
           ConnectionCredentialStore.ConnectionCredentialStore,
