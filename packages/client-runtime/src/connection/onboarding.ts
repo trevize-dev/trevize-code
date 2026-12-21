@@ -20,6 +20,7 @@ import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
 } from "../authorization/remote.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   deriveWsBaseUrl,
   environmentEndpointUrl,
@@ -57,6 +58,7 @@ import {
   connectionRoutes,
   isRelayLearnedRoute,
   routeEntry,
+  routeKeepsItsHost,
   signsInThroughConnect,
   sshTargetKey,
 } from "./routes.ts";
@@ -205,6 +207,20 @@ const preparePairingRegistration = Effect.fn(
           })
           .pipe(Effect.option)
       : Option.none<string>();
+  // Hand the descriptor we just verified to the immediate post-registration connect
+  // so it skips a redundant `/.well-known/t3/environment` round trip.
+  const rememberDescriptor = Effect.gen(function* () {
+    const remote = yield* Effect.serviceOption(
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+    );
+    if (Option.isSome(remote)) {
+      yield* remote.value.rememberCheckedDescriptor(
+        target.httpBaseUrl,
+        Option.some(descriptor),
+        routeKeepsItsHost({ target: route.target, profile: Option.some(route.profile) }),
+      );
+    }
+  });
   if (Option.isSome(dpopProof)) {
     const access = yield* exchangeRemoteDpopAccessToken({
       httpBaseUrl: target.httpBaseUrl,
@@ -219,6 +235,7 @@ const preparePairingRegistration = Effect.fn(
           : mapRemoteEnvironmentError(error),
       ),
     );
+    yield* rememberDescriptor;
     return new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
@@ -232,6 +249,7 @@ const preparePairingRegistration = Effect.fn(
     credential: target.credential,
     clientMetadata: presentation.metadata,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  yield* rememberDescriptor;
 
   return new BearerConnectionRegistration({
     ...route,
@@ -560,12 +578,22 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const remote = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
     registerPairing: Effect.fnUntraced(
       function* (input) {
-        return yield* registerPairingConnection(input);
+        return yield* Option.isSome(remote)
+          ? registerPairingConnection(input).pipe(
+              Effect.provideService(
+                RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+                remote.value,
+              ),
+            )
+          : registerPairingConnection(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
