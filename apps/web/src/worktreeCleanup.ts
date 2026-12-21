@@ -1,18 +1,25 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 
 import type { Project, ThreadShell } from "./types";
 
 export function getOrphanedWorktreePathForThread(
   threads: ReadonlyArray<Pick<ThreadShell, "id" | "worktreePath">>,
-  threadId: ThreadShell["id"],
+  threadRef: Pick<ScopedThreadRef, "environmentId" | "threadId">,
   projects: ReadonlyArray<Pick<Project, "workspaceRoot">> = [],
 ): string | null {
+  const { threadId } = threadRef;
   const targetThread = threads.find((thread) => thread.id === threadId);
   if (!targetThread) {
     return null;
   }
 
-  const targetWorktreePath = targetThread.worktreePath?.trim();
+  // A Trevize Cloud thread's path names its sandbox, which Trevize Cloud owns.
+  const targetWorktreePath = TrevizeCloudProjection.threadWorktreePath({
+    environmentId: threadRef.environmentId,
+    worktreePath: targetThread.worktreePath,
+  })?.trim();
   if (!targetWorktreePath) {
     return null;
   }

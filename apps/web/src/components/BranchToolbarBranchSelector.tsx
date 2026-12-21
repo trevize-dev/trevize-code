@@ -1,4 +1,5 @@
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -198,7 +199,10 @@ export function BranchToolbarBranchSelector({
   const effectiveEnvMode =
     effectiveEnvModeOverride ??
     resolveEffectiveEnvMode({
-      activeWorktreePath,
+      activeWorktreePath: TrevizeCloudProjection.threadWorktreePath({
+        environmentId,
+        worktreePath: activeWorktreePath,
+      }),
       hasServerThread,
       draftThreadEnvMode: draftThread?.envMode,
     });

@@ -11591,6 +11591,11 @@
   "1d682d16a7fd7437": "Projektet är inte längre tillgängligt.",
   "36a3e7febd54104c": "Kontrollerar datorer…",
   "74030afb758bbdd2": "Automatisk balansering är inte tillgänglig",
+  "03b4bf0e14fa707d": "Det gick inte att byta till Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " har lagts till i Trevize Cloud men visas inte där än. Försök igen om en stund."
+  ],
   "c1063e828b48acfd": "Kunde inte tvångsstoppa agenten",
   "ad38faa02e661207": "Omgången stoppades; agenten håller fortfarande på att stängas av",
   "2340ea100bf80a50": "Omgången stoppades; agentprocessen fortsatte att köras",
@@ -23686,10 +23691,8 @@
   "d3525873a1d4f72a": "Ny flik",
   "644be91396b8333e": "Öppna flikar",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Projektet har lagts till",
   "2d2764c38f83b1c4": [["project"], " visas i sidofältet så snart Trevize Cloud listar det."],
   "309311db29ff0909": "Repon i dina arbetsytor",

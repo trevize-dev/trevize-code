@@ -11631,6 +11631,11 @@
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "36a3e7febd54104c": "Comprobando máquinas…",
   "74030afb758bbdd2": "Equilibrio automático no disponible",
+  "03b4bf0e14fa707d": "No se pudo cambiar a Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " se añadió a Trevize Cloud, pero aún no aparece. Inténtalo de nuevo en un momento."
+  ],
   "c1063e828b48acfd": "No se pudo forzar la detención del agente",
   "ad38faa02e661207": "Turno detenido; el agente aún se está cerrando",
   "2340ea100bf80a50": "Turno detenido; el proceso del agente siguió ejecutándose",
@@ -23853,10 +23858,8 @@
   "d3525873a1d4f72a": "Nueva pestaña",
   "644be91396b8333e": "Pestañas abiertas",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Proyecto añadido",
   "2d2764c38f83b1c4": [
     ["project"],

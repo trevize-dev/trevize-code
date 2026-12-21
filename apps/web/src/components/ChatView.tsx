@@ -514,7 +514,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-import { TrevizeWorkspaceIsolation } from "@t3tools/client-runtime/trevize";
+import { TrevizeCloudProjection, TrevizeWorkspaceIsolation } from "@t3tools/client-runtime/trevize";
 import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -1705,8 +1705,8 @@ export default function ChatView(props: ChatViewProps) {
   // onEnvironmentChange only retargets an unsent draft. machineLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
-  const canChangeEnvironment =
-    hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canRetargetDraft = !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canChangeEnvironment = hasMultipleEnvironments && canRetargetDraft;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -2343,6 +2343,7 @@ export default function ChatView(props: ChatViewProps) {
     isEnvironmentChanging,
     readPendingEnvironmentChange,
     onEnvironmentChangeStable,
+    onAddToCloudStable,
   } = useDraftEnvironmentRouting({
     draftId,
     draftThread,
@@ -2805,7 +2806,9 @@ export default function ChatView(props: ChatViewProps) {
 
   const activeWorktreePath = activeThread?.worktreePath ?? null;
   const derivedEnvMode: DraftThreadEnvMode = resolveEffectiveEnvMode({
-    activeWorktreePath,
+    activeWorktreePath: activeThread
+      ? TrevizeCloudProjection.threadWorktreePath(activeThread)
+      : null,
     hasServerThread: isServerThread,
     draftThreadEnvMode: isLocalDraftThread ? draftThread?.envMode : undefined,
     preparingWorktree: isPreparingWorktree,
@@ -4828,6 +4831,9 @@ export default function ChatView(props: ChatViewProps) {
                                   {...(canChangeEnvironment
                                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                                     : {})}
+                                  {...(canRetargetDraft
+                                    ? { onAddToCloud: onAddToCloudStable }
+                                    : {})}
                                   autoEnvironmentLabel={autoEnvironmentLabel}
                                   onAutoEnvironment={
                                     draftId &&
@@ -4947,6 +4953,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(canChangeEnvironment
                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                     : {})}
+                  {...(canRetargetDraft ? { onAddToCloud: onAddToCloudStable } : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}
                   {...(canOverrideServerThreadEnvMode

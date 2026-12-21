@@ -63,13 +63,17 @@ import {
   resolveLockedWorkspaceLabel,
   resolvePreviousWorktreeLabel,
   resolvePreviousWorktreeSeed,
+  resolveTrevizeCloudOffer,
   shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
 import {
   BranchToolbarBranchSelector,
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
-import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import {
+  BranchToolbarEnvironmentSelector,
+  EnvironmentOptionIcon,
+} from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
@@ -78,11 +82,11 @@ import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 import { useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
-  openTrevizePage,
-  useCloudSessionPlacement,
-  type CloudPlacement,
-} from "../trevize/cloudSessions";
-import { CONNECT_CLOUD_SELECT_VALUE, CloudItemContent, cloudSelectValue } from "./CloudItemContent";
+  type LocalProjectCloudOffer,
+  useLocalProjectCloudOffer,
+} from "../trevize/cloudProjectActions";
+import { TrevizeCloudOfferItemContent } from "./TrevizeCloudOfferItemContent";
+import { isTrevizeCloudEnvironment } from "../trevize/cloudEnvironment";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
@@ -183,7 +187,13 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** Adds a project the cloud does not have yet to Trevize Cloud and moves the draft there. */
+  onAddToCloud?: ((offer: LocalProjectCloudOffer) => void) | undefined;
 }
+
+// Menu values that cannot collide with server-minted environment IDs.
+const CLOUD_OFFER_VALUE = "action:trevize-cloud";
+const CLOUD_SESSION_VALUE = "action:cloud-session";
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string, m: M) {
   const api = readLocalApi();
@@ -238,8 +248,11 @@ interface RunContextSelectorProps {
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
-  /** Offers "Cloud": this is a draft of a project Trevize Cloud can run. */
-  cloud: CloudPlacement | null;
+  /** The draft runs on a cloud environment, which stands in for the workspace too. */
+  runsInCloud: boolean;
+  /** Offers "Trevize Cloud" for a project the cloud does not have yet. */
+  cloudOffer: LocalProjectCloudOffer | null;
+  onAddToCloud: ((offer: LocalProjectCloudOffer) => void) | undefined;
   previousWorktreeLabel: string | null;
   previousWorktreeBranch: string | null;
   onUsePreviousWorktree: () => void;
@@ -265,7 +278,9 @@ const RunContextSelector = memo(function RunContextSelector({
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
   onEnvModeChange,
-  cloud,
+  runsInCloud,
+  cloudOffer,
+  onAddToCloud,
   previousWorktreeLabel,
   previousWorktreeBranch,
   onUsePreviousWorktree,
@@ -287,7 +302,6 @@ const RunContextSelector = memo(function RunContextSelector({
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
-  const runsInCloud = activeEnvironment?.cloud === true;
   const forceNewWorktree = !runsInCloud && offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = runsInCloud
     ? "cloud"
@@ -307,17 +321,17 @@ const RunContextSelector = memo(function RunContextSelector({
     : forceNewWorktree
       ? resolveEnvModeLabel("worktree", m)
       : envModeLocked
-      ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
-      : effectiveEnvMode === "local"
-        ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
-        : effectiveEnvMode === "cloud" && cloud?.workspaceName
-          ? gt`Cloud · ${{ workspace: cloud.workspaceName }}`
+        ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
+        : effectiveEnvMode === "local"
+          ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
           : resolveEnvModeLabel(effectiveEnvMode, m);
   // The cloud stands in for both the machine and the workspace.
   const cloudSelected = effectiveEnvMode === "cloud";
+  // A Trevize Cloud session draft (the command palette's "New cloud agent"), not a cloud machine.
+  const inCloudSession = cloudSelected && !runsInCloud;
   const isPanel = mode !== "toolbar";
   const showMachineMenu =
-    mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0 || cloud !== null);
+    mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0 || cloudOffer !== null);
   const offersWorkspaceMenu =
     mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
   const showWorkspaceMenu = offersWorkspaceMenu && !cloudSelected;
@@ -469,18 +483,21 @@ const RunContextSelector = memo(function RunContextSelector({
                 <T>Run on</T>
               </MenuGroupLabel>
               <MenuRadioGroup
-                value={cloudSelected ? "cloud" : autoEnvironmentLabel ? "auto" : environmentId}
+                value={
+                  inCloudSession
+                    ? CLOUD_SESSION_VALUE
+                    : autoEnvironmentLabel
+                      ? "auto"
+                      : environmentId
+                }
                 onValueChange={(value) => {
-                  if (value === CONNECT_CLOUD_SELECT_VALUE) {
-                    if (cloud?.connectUrl) openTrevizePage(cloud.connectUrl);
+                  if (value === CLOUD_OFFER_VALUE) {
+                    if (cloudOffer) onAddToCloud?.(cloudOffer);
                     return;
                   }
-                  if (value === "cloud") {
-                    onEnvModeChange("cloud");
-                    return;
-                  }
-                  // Picking a machine leaves the cloud for that machine's checkout.
-                  if (cloudSelected) onEnvModeChange("local");
+                  if (value === CLOUD_SESSION_VALUE) return;
+                  // Picking a machine leaves a cloud session for that machine's checkout.
+                  if (inCloudSession) onEnvModeChange("local");
                   if (value === "auto") onAutoEnvironment?.();
                   else if (value !== environmentId) onEnvironmentChange?.(value as EnvironmentId);
                 }}
@@ -520,7 +537,7 @@ const RunContextSelector = memo(function RunContextSelector({
                         closeOnClick
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                          <EnvironmentOptionIcon environment={env} />
                           <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
                             {env.label}
                           </span>
@@ -535,9 +552,9 @@ const RunContextSelector = memo(function RunContextSelector({
                     </Fragment>
                   );
                 })}
-                {cloud ? (
-                  <MenuRadioItem disabled={envLocked} value={cloudSelectValue(cloud)} closeOnClick>
-                    <CloudItemContent placement={cloud} />
+                {cloudOffer ? (
+                  <MenuRadioItem disabled={envLocked} value={CLOUD_OFFER_VALUE} closeOnClick>
+                    <TrevizeCloudOfferItemContent offer={cloudOffer} />
                   </MenuRadioItem>
                 ) : null}
               </MenuRadioGroup>
@@ -811,6 +828,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   composerTarget,
   availableEnvironments,
   onEnvironmentChange,
+  onAddToCloud,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -824,7 +842,12 @@ export const BranchToolbar = memo(function BranchToolbar({
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  // A Trevize Cloud thread's path is its own sandbox, never a worktree another thread can reuse.
+  const canUsePreviousWorktree =
+    !isServerThread &&
+    !envModeLocked &&
+    !forceNewWorktree &&
+    !isTrevizeCloudEnvironment(environmentId);
   const previousWorktreeSeed = useAtomValue(
     canUsePreviousWorktree
       ? previousWorktreeSeedAtomFamily(
@@ -835,9 +858,13 @@ export const BranchToolbar = memo(function BranchToolbar({
   const previousWorktreeLabel = previousWorktreeSeed
     ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m)
     : null;
-  // Like "Previous worktree", only a draft can still choose to start in the cloud.
-  const cloudPlacement = useCloudSessionPlacement(activeProject?.repositoryIdentity);
-  const cloud = canUsePreviousWorktree ? cloudPlacement : null;
+  const localProjectCloudOffer = useLocalProjectCloudOffer(activeProject);
+  // Only a draft that can still move offers to add its project to Trevize Cloud.
+  const cloudOffer = resolveTrevizeCloudOffer({
+    offer: localProjectCloudOffer,
+    canAdd: onAddToCloud !== undefined && !machineLocked,
+    availableEnvironments,
+  });
   const onUsePreviousWorktree = () => {
     if (!previousWorktreeSeed) return;
     setDraftThreadContext(draftId ?? threadRef, {
@@ -877,12 +904,16 @@ export const BranchToolbar = memo(function BranchToolbar({
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
+  // A cloud environment, or a cloud session draft, stands in for both the machine and the workspace.
+  const runsInCloud = activeEnvironmentOption?.cloud === true;
+  const cloudSelected = runsInCloud || effectiveEnvMode === "cloud";
+  const inCloudSession = cloudSelected && !runsInCloud;
   // Started threads get no handler but still show which machine they run on,
   // matching the strip visibility ChatView computes from the same inputs.
-  // Cloud is a "Run on" choice, so offering it shows the machine picker too.
+  // Trevize Cloud is a "Run on" choice, so offering it, or a cloud session draft, shows the picker too.
   const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments || cloud !== null,
+    canPickEnvironment: hasMultipleEnvironments || cloudOffer !== null || inCloudSession,
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
@@ -897,7 +928,6 @@ export const BranchToolbar = memo(function BranchToolbar({
     !envModeLocked &&
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
-  const cloudSelected = effectiveEnvMode === "cloud";
   const runContextProps = {
     forceNewWorktree,
     offersWorkspaceModes: showGitControls,
@@ -914,7 +944,9 @@ export const BranchToolbar = memo(function BranchToolbar({
     effectiveEnvMode,
     activeWorktreePath,
     onEnvModeChange,
-    cloud,
+    runsInCloud,
+    cloudOffer,
+    onAddToCloud,
     previousWorktreeLabel,
     previousWorktreeBranch: previousWorktreeSeed?.branch ?? null,
     onUsePreviousWorktree,
@@ -927,7 +959,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       activeEnvironmentOption !== null ||
       !!autoEnvironmentLabel ||
       showEnvironmentPicker ||
-      cloud !== null ||
+      cloudOffer !== null ||
       (!envLocked && addTargets.length > 0);
     const showMachineRow = showMachine && (panelSection === "all" || panelSection === "machine");
     // The cloud is picked in the machine row and stands in for the workspace too.
@@ -1000,11 +1032,11 @@ export const BranchToolbar = memo(function BranchToolbar({
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
-                cloud={cloud}
-                cloudSelected={effectiveEnvMode === "cloud"}
-                onCloudSelectedChange={(selected) => onEnvModeChange(selected ? "cloud" : "local")}
+                cloudOffer={cloudOffer}
+                onAddToCloud={onAddToCloud}
+                {...(inCloudSession ? { onLeaveCloudSession: () => onEnvModeChange("local") } : {})}
               />
-              {showGitControls && effectiveEnvMode !== "cloud" ? (
+              {showGitControls && !cloudSelected ? (
                 <Separator
                   orientation="vertical"
                   className="mx-0.5 h-3.5!"
@@ -1013,7 +1045,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               ) : null}
             </>
           )}
-          {showGitControls && effectiveEnvMode !== "cloud" ? (
+          {showGitControls && !cloudSelected ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}

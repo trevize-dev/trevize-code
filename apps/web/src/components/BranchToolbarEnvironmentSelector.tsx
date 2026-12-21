@@ -16,8 +16,8 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { CONNECT_CLOUD_SELECT_VALUE, CloudItemContent, cloudSelectValue } from "./CloudItemContent";
-import { openTrevizePage, type CloudPlacement } from "../trevize/cloudSessions";
+import { TrevizeCloudOfferItemContent } from "./TrevizeCloudOfferItemContent";
+import type { LocalProjectCloudOffer } from "../trevize/cloudProjectActions";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
@@ -40,17 +40,22 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
-  /** Offers "Cloud": this is a draft of a project Trevize Cloud can run. */
-  cloud?: CloudPlacement | null;
-  /** The draft starts in the cloud instead of on a machine. */
-  cloudSelected?: boolean;
-  /** Picks the cloud, or leaves it when the user picks a machine. */
-  onCloudSelectedChange?: (selected: boolean) => void;
+  /** Offers "Trevize Cloud" for a project the cloud does not have yet. */
+  cloudOffer?: LocalProjectCloudOffer | null;
+  /** Adds the project to Trevize Cloud and moves the draft there, or connects its repository. */
+  onAddToCloud?: ((offer: LocalProjectCloudOffer) => void) | undefined;
+  /**
+   * Set while the draft starts a Trevize Cloud session instead of a thread on a machine (the
+   * command palette's "New cloud agent"): picking a machine leaves it.
+   */
+  onLeaveCloudSession?: (() => void) | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
 const AUTO_VALUE = "action:auto";
 const ADD_MACHINE_VALUE = "action:add-machine";
+const CLOUD_OFFER_VALUE = "action:trevize-cloud";
+const CLOUD_SESSION_VALUE = "action:cloud-session";
 const environmentValue = (id: EnvironmentId) => `env:${id}`;
 
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
@@ -61,9 +66,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
-  cloud = null,
-  cloudSelected = false,
-  onCloudSelectedChange,
+  cloudOffer = null,
+  onAddToCloud,
+  onLeaveCloudSession,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -79,6 +84,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   );
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
+  const offeredCloud = onAddToCloud ? cloudOffer : null;
+  const inCloudSession = onLeaveCloudSession !== undefined;
 
   const environmentItems = [
     ...(onAutoEnvironment
@@ -88,16 +95,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       value: environmentValue(env.environmentId),
       label: env.label,
     })),
-    ...(cloud
-      ? [
-          {
-            value: cloudSelectValue(cloud),
-            label: cloud.workspaceName
-              ? gt`Cloud · ${{ workspace: cloud.workspaceName }}`
-              : gt`Cloud`,
-          },
-        ]
-      : []),
+    ...(offeredCloud ? [{ value: CLOUD_OFFER_VALUE, label: gt`Trevize Cloud` }] : []),
+    ...(inCloudSession ? [{ value: CLOUD_SESSION_VALUE, label: gt`Cloud` }] : []),
     ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
 
@@ -105,17 +104,17 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   // and its glass seam assumes that height even when this label is the only control.
   if (
     envLocked ||
-    (onEnvironmentChange === undefined && onAddToMachine === undefined && cloud === null)
+    (onEnvironmentChange === undefined &&
+      onAddToMachine === undefined &&
+      offeredCloud === null &&
+      !inCloudSession)
   ) {
     const lockedRow = (
       <span
         className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
         data-composer-context-control
       >
-        <EnvironmentMachineIcon
-          kind={activeEnvironment?.machine ?? "server"}
-          className="size-3 shrink-0"
-        />
+        <EnvironmentOptionIcon environment={activeEnvironment} />
         <ComposerContextLabel>
           <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
             {activeEnvironment?.label ?? gt`Run on`}
@@ -135,8 +134,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       open={open}
       onOpenChange={setOpen}
       value={
-        cloudSelected
-          ? "cloud"
+        inCloudSession
+          ? CLOUD_SESSION_VALUE
           : autoEnvironmentLabel
             ? AUTO_VALUE
             : environmentValue(environmentId)
@@ -144,12 +143,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       onValueChange={(value) => {
         if (value === ADD_MACHINE_VALUE) {
           onAddToMachine?.();
-        } else if (value === CONNECT_CLOUD_SELECT_VALUE) {
-          if (cloud?.connectUrl) openTrevizePage(cloud.connectUrl);
-        } else if (value === "cloud") {
-          onCloudSelectedChange?.(true);
-        } else {
-          if (cloudSelected) onCloudSelectedChange?.(false);
+        } else if (value === CLOUD_OFFER_VALUE) {
+          if (offeredCloud) onAddToCloud?.(offeredCloud);
+        } else if (value !== CLOUD_SESSION_VALUE) {
+          onLeaveCloudSession?.();
           if (value === AUTO_VALUE) {
             onAutoEnvironment?.();
           } else if (value?.startsWith("env:") && value.slice(4) !== environmentId) {
@@ -171,22 +168,19 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {cloudSelected
+            {inCloudSession
               ? gt`Cloud`
               : (autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`)}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
-        {cloudSelected ? (
+        {inCloudSession ? (
           <CloudIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
-          />
+          <EnvironmentOptionIcon environment={activeEnvironment} />
         )}
         <ComposerContextLabel>
           <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
@@ -241,7 +235,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                   }
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
-                    <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                    <EnvironmentOptionIcon environment={env} />
                     <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
                       {env.label}
                     </span>
@@ -256,9 +250,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               </Fragment>
             );
           })}
-          {cloud ? (
-            <SelectItem value={cloudSelectValue(cloud)}>
-              <CloudItemContent placement={cloud} />
+          {offeredCloud ? (
+            <SelectItem value={CLOUD_OFFER_VALUE}>
+              <TrevizeCloudOfferItemContent offer={offeredCloud} />
             </SelectItem>
           ) : null}
           {onAddToMachine ? (
@@ -274,3 +268,16 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     </Select>
   );
 });
+
+/** A cloud sandbox shows as the cloud, not as the kind of server it runs on. */
+export function EnvironmentOptionIcon({
+  environment,
+}: {
+  environment: Pick<EnvironmentOption, "machine" | "cloud"> | null;
+}) {
+  return environment?.cloud ? (
+    <CloudIcon className="size-3 shrink-0" aria-hidden="true" />
+  ) : (
+    <EnvironmentMachineIcon kind={environment?.machine ?? "server"} className="size-3 shrink-0" />
+  );
+}
