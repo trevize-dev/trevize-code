@@ -2,7 +2,8 @@ import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../../composerDraftStore";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(
@@ -141,4 +142,19 @@ export function approvalRedirectNotice(
     return resolve(msg("Another approval arrived, so your message wasn't sent."));
   }
   return null;
+}
+
+/**
+ * The workspace a draft takes on arriving at `environmentId`. A cloud session draft (the command
+ * palette's "New cloud agent") that moves to the native Trevize Cloud environment leaves cloud
+ * session mode: it now runs there natively, not through the REST cloud session.
+ */
+export function draftWorkspaceOnArrival<W extends { readonly envMode?: DraftThreadEnvMode }>(
+  environmentId: EnvironmentId,
+  currentEnvMode: DraftThreadEnvMode,
+  workspace: W,
+): W {
+  if (environmentId !== TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID) return workspace;
+  if ((workspace.envMode ?? currentEnvMode) !== "cloud") return workspace;
+  return { ...workspace, envMode: "local" };
 }

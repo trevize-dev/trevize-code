@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import {
@@ -98,7 +99,15 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const repositoryParams = gitRepositoryRouteParams(repository);
   const threadWorktree = useSelectedThreadWorktree();
-  const { selectedThreadWorktreePath } = threadWorktree;
+  // A cloud thread's path is its own sandbox, not a worktree: it reaches tracked repositories
+  // there, as a thread in the project folder does.
+  const selectedThreadWorktreePath =
+    selectedThread === null
+      ? threadWorktree.selectedThreadWorktreePath
+      : TrevizeCloudProjection.threadWorktreePath({
+          environmentId: selectedThread.environmentId,
+          worktreePath: threadWorktree.selectedThreadWorktreePath,
+        });
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
   const threadRef = { environmentId, threadId };
   const pinnedRepositories = useThreadRepositoryPins(threadRef);

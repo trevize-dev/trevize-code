@@ -19,6 +19,7 @@ import {
   cloudRepositoryKey,
   findCloudProject,
   localProjectCloudOffer,
+  ownCloudProjectOfRepository,
 } from "./cloudProjects.ts";
 import { connectTrevizeEnvironment, findSavedTrevizeEnvironment } from "./connect.ts";
 
@@ -1299,4 +1300,49 @@ describe("Trevize cloud adapter API", () => {
         ]);
       }),
   );
+});
+
+describe("ownCloudProjectOfRepository", () => {
+  const identity = (canonicalKey: string) => ({
+    canonicalKey,
+    locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl: "x" },
+  });
+  const cloud = EnvironmentId.make("trevize-cloud");
+  const laptop = EnvironmentId.make("env-laptop");
+
+  it("finds the listed cloud project made of the repository alone", () => {
+    const own = {
+      id: "own",
+      environmentId: cloud,
+      repositoryIdentity: identity("github.com/acme/web"),
+    };
+    const projects = [
+      { id: "local", environmentId: laptop, repositoryIdentity: identity("github.com/acme/web") },
+      {
+        id: "multi",
+        environmentId: cloud,
+        repositoryIdentity: identity("github.com/acme/web"),
+        trackedFolders: [{}],
+      },
+      {
+        id: "archived",
+        environmentId: cloud,
+        archivedAt: "2026-01-01T00:00:00.000Z",
+        repositoryIdentity: identity("github.com/acme/web"),
+      },
+      {
+        id: "session",
+        environmentId: cloud,
+        repositoryIdentity: identity("github.com/acme/web"),
+        linkedProject: {},
+      },
+      own,
+    ];
+    expect(ownCloudProjectOfRepository(identity("github.com/Acme/Web"), projects)).toBe(own);
+    expect(ownCloudProjectOfRepository(identity("github.com/acme/api"), projects)).toBeNull();
+    expect(ownCloudProjectOfRepository(null, projects)).toBeNull();
+    expect(
+      ownCloudProjectOfRepository(identity("github.com/acme/web"), projects.slice(0, 4)),
+    ).toBeNull();
+  });
 });

@@ -125,6 +125,7 @@ import {
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
+  resolveSidebarThreadGitCwd,
   useSidebarRowSubscriptionLease,
   setFileDragActive,
 } from "../Sidebar.logic";
@@ -1099,7 +1100,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     discardComposerDraft(threadRef);
   };
 
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
+  const gitCwd = resolveSidebarThreadGitCwd(thread, props.project?.workspaceRoot ?? null);
   const linkedPullRequestStatus = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -1110,7 +1111,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.multiplePullRequestsSupported,
   );
   const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
+    leaseLiveStatus && gitCwd !== null
       ? { environmentId: thread.environmentId, cwd: gitCwd }
       : null;
   const gitStatus = useEnvironmentQuery(
@@ -2441,9 +2442,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     setDragNodeRef(row);
     return leaseRowRef(row);
   };
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
+  const gitCwd = resolveSidebarThreadGitCwd(thread, props.project?.workspaceRoot ?? null);
   const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
+    leaseLiveStatus && gitCwd !== null
       ? { environmentId: thread.environmentId, cwd: gitCwd }
       : null;
   const gitStatus = useEnvironmentQuery(

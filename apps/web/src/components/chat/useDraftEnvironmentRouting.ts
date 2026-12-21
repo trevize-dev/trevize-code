@@ -57,7 +57,11 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
+import {
+  draftWorkspaceOnArrival,
+  environmentsReadingEveryThread,
+  loadBalancingSendWarning,
+} from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -544,11 +548,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   /**
    * Moves the draft to `environmentId`, in the project `resolveProject` finds or makes there.
    * A null `resolveProject` only abandons a switch in flight. A newer switch, or leaving the
-   * draft, abandons this one.
+   * draft, abandons this one; `resolveProject` gets `isCurrent` to tell, before it reports.
    */
   const changeEnvironment = (
     environmentId: EnvironmentId,
-    resolveProject: (() => Promise<EnvironmentProject | null>) | null,
+    resolveProject: ((isCurrent: () => boolean) => Promise<EnvironmentProject | null>) | null,
   ) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
@@ -631,9 +635,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return retarget(destination, triagePrompt);
       }
       const workspace: Partial<Pick<DraftSessionState, "envMode" | "startFromOrigin">> =
-        currentDraft.workspaceExplicit || currentDraft.worktreePath !== null
-          ? {}
-          : defaultWorkspace;
+        draftWorkspaceOnArrival(
+          environmentId,
+          currentDraft.envMode,
+          currentDraft.workspaceExplicit || currentDraft.worktreePath !== null
+            ? {}
+            : defaultWorkspace,
+        );
       if (triagePrompt !== undefined) {
         // Read now, so text typed while the machine prepared the session is kept.
         const prompt = getComposerDraft(draftId)?.prompt ?? "";
@@ -703,7 +711,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const switchMachine = async () => {
       const triagePrompt = followsTriage ? await prepareTriagePrompt() : undefined;
       if (triagePrompt === null) return;
-      const project = await resolveProject();
+      const project = await resolveProject(() => readSwitchingDraft() !== null);
       if (project) await retarget(project, triagePrompt);
     };
     setBusyEnvironmentChange(request);
@@ -735,7 +743,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       return;
     }
     const cloudEnvironmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
-    changeEnvironment(cloudEnvironmentId, async () => {
+    changeEnvironment(cloudEnvironmentId, async (isCurrent) => {
       const added = await runAddCloudProject({
         workspaceId: offer.workspaceId,
         repositories: [offer.repository],
@@ -759,6 +767,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         scopeProjectRef(cloudEnvironmentId, ProjectId.make(project.id)),
         10_000,
       ).catch(() => null);
+      // The user may have picked another machine, or left the draft, meanwhile.
+      if (!isCurrent()) return null;
       if (listed === null) {
         toastManager.add(
           stackedThreadToast({

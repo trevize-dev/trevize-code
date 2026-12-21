@@ -181,6 +181,43 @@ describe("threadRepositorySections", () => {
     ).toHaveLength(many.length);
   });
 
+  it("reaches each repository where the thread has it, keyed by its path", () => {
+    const scoped = (path: string) => path.replace("/trevize/p/", "/trevize/p/threads/t/");
+    const sections = threadRepositorySections({
+      changed: [
+        {
+          scopeId: CheckpointScopeId.make("scope-api"),
+          repositoryPath: "/trevize/p/repos/api",
+          name: "api",
+          cwd: "/trevize/p/repos/api",
+        },
+      ],
+      pinned: [{ repositoryPath: "/trevize/p/repos/web", name: "web" }],
+      threadCwd: "/trevize/p/threads/t",
+      showAll: true,
+      repositoryCwd: scoped,
+    });
+    expect(sections.visible.map((section) => [section.key, section.cwd])).toEqual([
+      ["/trevize/p/repos/web", "/trevize/p/threads/t/repos/web"],
+      ["/trevize/p/repos/api", "/trevize/p/threads/t/repos/api"],
+    ]);
+    expect(
+      threadGitRepositories({
+        changed: [],
+        taskFolder: null,
+        folders: [{ path: "/trevize/p/repos/web", name: "web", state: "git" }],
+        threadCwd: "/trevize/p/threads/t",
+        repositoryCwd: scoped,
+      }),
+    ).toEqual([
+      {
+        repositoryPath: "/trevize/p/repos/web",
+        name: "web",
+        cwd: "/trevize/p/threads/t/repos/web",
+      },
+    ]);
+  });
+
   it("offers Git changes of every repository a thread reaches, changed ones first", () => {
     const changed = [{ repositoryPath: "/work/web", name: "web", cwd: "/work/web" }];
     const folders = [

@@ -1,4 +1,5 @@
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
@@ -385,7 +386,9 @@ export default function DiffPanel({
     visible || storedDiffSelection.kind === "tool-call" ? threadRef : null,
   );
   const tracksFolders = (activeProject?.trackedFolders?.length ?? 0) > 0;
-  const threadWorktreePath = activeThread?.worktreePath ?? null;
+  // A cloud thread's path is its sandbox, not a task folder: it lists the project's folders.
+  const threadWorktreePath =
+    activeThread == null ? null : TrevizeCloudProjection.threadWorktreePath(activeThread);
   // Unchanged repositories are listed too: work done outside a turn only shows in these scopes.
   const taskFolderScopeKey =
     tracksFolders && activeThread != null && threadWorktreePath !== null
@@ -430,6 +433,12 @@ export default function DiffPanel({
     taskFolder: taskFolderData?.taskFolder ?? null,
     folders: projectFoldersData?.folders ?? null,
     threadCwd: activeCwd ?? null,
+    ...(threadRef === null
+      ? {}
+      : {
+          repositoryCwd: (repositoryPath: string) =>
+            TrevizeCloudProjection.threadScopedPath(threadRef, repositoryPath),
+        }),
   });
   const gitRepositoryPath = useDiffPanelStore((state) =>
     selectThreadGitRepositoryPath(state, panelThreadRef),

@@ -5,6 +5,7 @@ import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
+  draftWorkspaceOnArrival,
   environmentsReadingEveryThread,
   multipleModelSendBlock,
 } from "./composerSend.logic";
@@ -125,4 +126,16 @@ describe("environmentsReadingEveryThread", () => {
     expect(readers([localThread, remoteThread], local, [])).toEqual([]);
     expect(readers([localThread, remoteThread], remote, [])).toEqual([]);
   });
+});
+
+it("leaves cloud session mode when a draft moves to the native Trevize Cloud environment", () => {
+  const cloud = EnvironmentId.make("trevize-cloud");
+  // A "New cloud agent" draft keeps its explicit workspace, so it arrives with none to apply.
+  expect(draftWorkspaceOnArrival(cloud, "cloud", {})).toEqual({ envMode: "local" });
+  expect(draftWorkspaceOnArrival(cloud, "local", { envMode: "cloud" })).toEqual({
+    envMode: "local",
+  });
+  expect(draftWorkspaceOnArrival(cloud, "worktree", {})).toEqual({});
+  // Moving to another machine keeps cloud session mode; leaving it is the picker's choice.
+  expect(draftWorkspaceOnArrival(local, "cloud", {})).toEqual({});
 });

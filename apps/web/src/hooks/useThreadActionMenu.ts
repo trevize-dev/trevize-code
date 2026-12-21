@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -280,11 +281,13 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "new-thread-on-branch": {
+          // A cloud thread's path is its own sandbox; a new thread never shares it.
+          const worktreePath = TrevizeCloudProjection.threadWorktreePath(thread);
           const result = await settlePromise(() =>
             handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId), {
               branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              envMode: thread.worktreePath ? "worktree" : "local",
+              worktreePath,
+              envMode: worktreePath ? "worktree" : "local",
               startFromOrigin: false,
             }),
           );

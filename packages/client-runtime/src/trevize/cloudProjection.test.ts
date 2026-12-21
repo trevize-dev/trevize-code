@@ -8,6 +8,7 @@ import {
   cloudProjectWorkspaceRoot,
   cloudThreadWorkspaceRoot,
   parseCloudProjectIdFromWorkspaceRoot,
+  threadScopedPath,
   threadWorktreePath,
 } from "./cloudProjection.ts";
 
@@ -49,5 +50,29 @@ describe("cloudProjection", () => {
         worktreePath: "/worktrees/task",
       }),
     ).toBe("/worktrees/task");
+  });
+
+  it("scopes project paths to a cloud thread's own sandbox", () => {
+    const cloudThread = { environmentId: TREVIZE_CLOUD_ENVIRONMENT_ID, threadId: "thread_1" };
+    expect(threadScopedPath(cloudThread, "/trevize/proj_1/repos/repo_a")).toBe(
+      "/trevize/proj_1/threads/thread_1/repos/repo_a",
+    );
+    expect(threadScopedPath(cloudThread, "/trevize/proj_1")).toBe(
+      "/trevize/proj_1/threads/thread_1",
+    );
+    expect(threadScopedPath(cloudThread, "/trevize/proj_1/")).toBe(
+      "/trevize/proj_1/threads/thread_1",
+    );
+    // Already a thread's path, a sibling project id prefix, or not a cloud path: unchanged.
+    expect(threadScopedPath(cloudThread, "/trevize/proj_1/threads/thread_2/repos/repo_a")).toBe(
+      "/trevize/proj_1/threads/thread_2/repos/repo_a",
+    );
+    expect(threadScopedPath(cloudThread, "/Users/alice/repo")).toBe("/Users/alice/repo");
+    expect(
+      threadScopedPath(
+        { environmentId: EnvironmentId.make("env-laptop"), threadId: "thread_1" },
+        "/trevize/proj_1/repos/repo_a",
+      ),
+    ).toBe("/trevize/proj_1/repos/repo_a");
   });
 });
