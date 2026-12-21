@@ -1786,12 +1786,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let replacing = false;
     // Set when an explicit retry ends a paused wait, so that one attempt runs.
     let retryWhilePaused = false;
+    // Allow one fast retry right after `retryNow` so a brief post-wake gateway/TLS race recovers quickly.
+    let fastFirstRetry = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
       if (retryRequested) {
         resetRetryLadder();
         latestFailure = null;
+        fastFirstRetry = true;
       }
       const currentIntent = yield* Ref.get(intent);
       if (!currentIntent.desired) {
@@ -1932,9 +1935,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
+      const useFastFirstRetry =
+        fastFirstRetry &&
+        !outcome.established &&
+        !awaitingApproval &&
+        error.reason !== "approval-pending";
+      fastFirstRetry = false;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : firstLoss
+        : firstLoss || useFastFirstRetry
           ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
           : error.reason === "approval-pending"
             ? Math.max(

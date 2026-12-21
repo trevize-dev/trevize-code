@@ -648,27 +648,23 @@ const requestConnect = Effect.fn("clientRuntime.trevize.requestConnect")(functio
 
 /** Long enough for a cold sandbox to clone its repositories and start T3. */
 const DEFAULT_CONNECT_MAX_WAIT_MS = 5 * 60_000;
-const MIN_START_POLL_MS = 500;
-/** Cap active wake/connect polling so a 5s server hint does not add dead wait once ready. */
-const MAX_START_POLL_MS = 2_000;
-/** Used when `wake` answers a non-final status without `retryAfterSeconds`. */
-const DEFAULT_WAKE_POLL_MS = 1_000;
+const MIN_START_POLL_MS = 250;
+/** Progressive poll intervals so waking sandboxes connect quickly without busy-polling cold starts. */
+const START_POLL_RAMP_MS = [250, 400, 600, 1_000] as const;
 
-function clampStartPollDelayMs(
-  retryAfterSeconds: number | undefined,
-  defaultMs = DEFAULT_WAKE_POLL_MS,
-): number {
-  const rawMs =
-    retryAfterSeconds === undefined || !Number.isFinite(retryAfterSeconds)
-      ? defaultMs
-      : Math.round(retryAfterSeconds * 1_000);
-  return Math.min(MAX_START_POLL_MS, Math.max(MIN_START_POLL_MS, rawMs));
+function clampStartPollDelayMs(retryAfterSeconds: number | undefined, attempt = 0): number {
+  const rampMs = START_POLL_RAMP_MS[Math.min(attempt, START_POLL_RAMP_MS.length - 1)]!;
+  if (retryAfterSeconds === undefined || !Number.isFinite(retryAfterSeconds)) {
+    return rampMs;
+  }
+  const hintedMs = Math.round(retryAfterSeconds * 1_000);
+  return Math.min(rampMs, Math.max(MIN_START_POLL_MS, hintedMs));
 }
 
 /**
- * Calls `connect` until the environment is ready, honouring `retryAfterSeconds`
- * (clamped to 0.5–2s), and fails with a `timeout` error once `maxWaitMs` would
- * be exceeded.
+ * Calls `connect` until the environment is ready, polling progressively
+ * (250ms -> 400ms -> 600ms -> 1s, clamped to server hints when shorter), and
+ * fails with a `timeout` error once `maxWaitMs` would be exceeded.
  */
 export const connectWhenReady = Effect.fn("clientRuntime.trevize.connectWhenReady")(function* (
   config: TrevizeApiConfig,
@@ -681,6 +677,7 @@ export const connectWhenReady = Effect.fn("clientRuntime.trevize.connectWhenRead
 ) {
   const maxWaitMs = options?.maxWaitMs ?? DEFAULT_CONNECT_MAX_WAIT_MS;
   const startedAt = yield* Clock.currentTimeMillis;
+  let pollAttempt = 0;
   while (true) {
     const result = yield* requestConnect(config, environmentId);
     if (result.status === "ready") {
@@ -718,7 +715,8 @@ export const connectWhenReady = Effect.fn("clientRuntime.trevize.connectWhenRead
         error: null,
       });
     }
-    const delayMs = clampStartPollDelayMs(result.retryAfterSeconds);
+    const delayMs = clampStartPollDelayMs(result.retryAfterSeconds, pollAttempt);
+    pollAttempt += 1;
     const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
     if (elapsedMs + delayMs > maxWaitMs) {
       return yield* new TrevizeApiError({
@@ -747,6 +745,7 @@ export const wakeWhenReady = Effect.fn("clientRuntime.trevize.wakeWhenReady")(fu
 ) {
   const maxWaitMs = options?.maxWaitMs ?? DEFAULT_CONNECT_MAX_WAIT_MS;
   const startedAt = yield* Clock.currentTimeMillis;
+  let pollAttempt = 0;
   while (true) {
     const result = yield* execute(
       config,
@@ -788,7 +787,8 @@ export const wakeWhenReady = Effect.fn("clientRuntime.trevize.wakeWhenReady")(fu
           : "The Trevize environment failed to start. Try waking it again in a minute.",
       });
     }
-    const delayMs = clampStartPollDelayMs(wake.retryAfterSeconds);
+    const delayMs = clampStartPollDelayMs(wake.retryAfterSeconds, pollAttempt);
+    pollAttempt += 1;
     const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
     if (elapsedMs + delayMs > maxWaitMs) {
       return yield* new TrevizeApiError({

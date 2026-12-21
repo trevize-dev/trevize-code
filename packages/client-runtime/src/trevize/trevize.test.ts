@@ -399,10 +399,10 @@ describe("Trevize API client", () => {
         ),
         Effect.forkChild,
       );
-      // Server hints above 2s are capped so waking connects promptly once ready.
-      yield* TestClock.adjust("2 seconds");
-      // A zero retry hint is clamped to 500ms rather than spinning.
-      yield* TestClock.adjust("500 millis");
+      // Progressive ramp starts at 250ms even when the server hints 5s.
+      yield* TestClock.adjust("250 millis");
+      // A zero retry hint is clamped to 250ms rather than spinning.
+      yield* TestClock.adjust("250 millis");
       const result = yield* Fiber.join(fiber);
 
       expect(result.pairingToken).toBe("pairing-token");
@@ -423,21 +423,22 @@ describe("Trevize API client", () => {
   it.effect("gives up once the bounded wait would be exceeded", () =>
     Effect.gen(function* () {
       const fiber = yield* TrevizeApi.connectWhenReady(config, "env_1", {
-        maxWaitMs: 5_000,
+        maxWaitMs: 2_000,
       }).pipe(
         Effect.flip,
         Effect.provide(
           layerTrevizeHttp(
             [],
             Array.from(
-              { length: 3 },
+              { length: 4 },
               () => () => Response.json({ status: "starting", retryAfterSeconds: 10 }),
             ),
           ),
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("4 seconds");
+      // 250 + 400 + 600 = 1250ms elapsed; next 1000ms wait exceeds maxWaitMs (2000ms).
+      yield* TestClock.adjust("2 seconds");
       const error = yield* Fiber.join(fiber);
 
       expect(error.reason).toBe("timeout");
@@ -556,9 +557,9 @@ describe("wakeWhenReady", () => {
         ),
         Effect.forkChild,
       );
-      yield* TestClock.adjust("2 seconds");
-      // An unknown status without a retry hint waits the default one second.
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("250 millis");
+      // Second poll uses the next progressive step (400ms).
+      yield* TestClock.adjust("400 millis");
       yield* Fiber.join(fiber);
 
       expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
