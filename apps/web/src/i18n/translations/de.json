@@ -11756,6 +11756,11 @@
   "1d682d16a7fd7437": "Dieses Projekt ist nicht mehr verfügbar.",
   "36a3e7febd54104c": "Rechner werden geprüft…",
   "74030afb758bbdd2": "Automatische Verteilung nicht verfügbar",
+  "03b4bf0e14fa707d": "Wechsel zu Trevize Cloud nicht möglich",
+  "d3134c3cef646f84": [
+    ["project"],
+    " wurde zu Trevize Cloud hinzugefügt, wird dort aber noch nicht angezeigt. Versuche es gleich noch einmal."
+  ],
   "c1063e828b48acfd": "Der Agent konnte nicht zwangsweise gestoppt werden",
   "ad38faa02e661207": "Runde gestoppt; der Agent wird noch beendet",
   "2340ea100bf80a50": "Runde gestoppt; der Agentenprozess läuft weiter",
@@ -23916,10 +23921,8 @@
   "d3525873a1d4f72a": "Neuer Tab",
   "644be91396b8333e": "Geöffnete Tabs",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Projekt hinzugefügt",
   "2d2764c38f83b1c4": [
     ["project"],

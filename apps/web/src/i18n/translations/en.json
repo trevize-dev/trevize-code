@@ -11457,6 +11457,11 @@
   "1d682d16a7fd7437": "This project is no longer available.",
   "36a3e7febd54104c": "Checking machines…",
   "74030afb758bbdd2": "Auto balance unavailable",
+  "03b4bf0e14fa707d": "Could not switch to Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " was added to Trevize Cloud, but it has not listed it yet. Try again in a moment."
+  ],
   "c1063e828b48acfd": "Could not force stop the agent",
   "ad38faa02e661207": "Turn stopped; the agent is still shutting down",
   "2340ea100bf80a50": "Turn stopped; the agent process kept running",
@@ -23547,10 +23552,8 @@
   "d3525873a1d4f72a": "New tab",
   "644be91396b8333e": "Open tabs",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Project added",
   "2d2764c38f83b1c4": [["project"], " appears in the sidebar once Trevize Cloud lists it."],
   "309311db29ff0909": "Repositories of your workspaces",

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import * as Schema from "effect/Schema";
 import { type M, mSource, msg } from "gt-react";
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
@@ -80,6 +81,22 @@ export function shouldShowEnvironmentIndicator(input: {
 }): boolean {
   if (input.canPickEnvironment) return true;
   return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
+}
+
+/**
+ * The "Trevize Cloud" choice for a project the cloud does not have yet: offered to a draft that
+ * can still change where it runs, unless Trevize Cloud is already one of its places to run.
+ */
+export function resolveTrevizeCloudOffer<Offer>(input: {
+  offer: Offer | null;
+  canAdd: boolean;
+  availableEnvironments: ReadonlyArray<Pick<EnvironmentOption, "environmentId">> | undefined;
+}): Offer | null {
+  if (!input.canAdd || input.offer === null) return null;
+  const onCloud = (input.availableEnvironments ?? []).some(
+    (env) => env.environmentId === TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID,
+  );
+  return onCloud ? null : input.offer;
 }
 
 /** Whether a new thread here may choose between Current checkout and New worktree. */

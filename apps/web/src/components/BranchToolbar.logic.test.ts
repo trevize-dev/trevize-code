@@ -1,5 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 import {
   isWorktreeChangeBlocked,
@@ -10,6 +11,7 @@ import {
   resolveConfirmedSelectedRef,
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
+  resolveTrevizeCloudOffer,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
@@ -322,5 +324,26 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("resolveTrevizeCloudOffer", () => {
+  const offer = { _tag: "Add" as const, repository: "acme/app" };
+  const machine = { environmentId: EnvironmentId.make("env-laptop") };
+  const cloud = { environmentId: TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID };
+
+  it("offers the cloud to a draft that can move while the cloud is not one of its machines", () => {
+    expect(
+      resolveTrevizeCloudOffer({ offer, canAdd: true, availableEnvironments: [machine] }),
+    ).toBe(offer);
+  });
+
+  it("leaves the offer out once the cloud runs the project, or when the draft cannot move", () => {
+    expect(
+      resolveTrevizeCloudOffer({ offer, canAdd: true, availableEnvironments: [machine, cloud] }),
+    ).toBeNull();
+    expect(
+      resolveTrevizeCloudOffer({ offer, canAdd: false, availableEnvironments: [machine] }),
+    ).toBeNull();
   });
 });

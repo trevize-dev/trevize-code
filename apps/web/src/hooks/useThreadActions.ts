@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import {
   markedTextEnglish,
   type MarkedText,
@@ -619,7 +620,11 @@ export function useThreadActions() {
       .get(environmentServerConfigsAtom)
       .get(threadRef.environmentId);
     const family =
-      environmentConfig?.shellThreadFamilies === true && thread.worktreePath !== null
+      environmentConfig?.shellThreadFamilies === true &&
+      TrevizeCloudProjection.threadWorktreePath({
+        environmentId: threadRef.environmentId,
+        worktreePath: thread.worktreePath,
+      }) !== null
         ? await loadThreadFamily({
             environmentId: threadRef.environmentId,
             input: { threadId: threadRef.threadId },
@@ -658,11 +663,7 @@ export function useThreadActions() {
       const archivedProjects =
         archivedThread !== null ? readArchivedProjects(threadRef.environmentId) : [];
       const knownProjects = [...liveProjects, ...archivedProjects];
-      const worktreePath = getOrphanedWorktreePathForThread(
-        candidates,
-        threadRef.threadId,
-        knownProjects,
-      );
+      const worktreePath = getOrphanedWorktreePathForThread(candidates, threadRef, knownProjects);
       if (worktreePath === null) {
         return null;
       }
@@ -700,7 +701,7 @@ export function useThreadActions() {
       );
       return getOrphanedWorktreePathForThread(
         [...candidates, ...readSurvivingLiveThreads(), ...survivingFreshArchived],
-        threadRef.threadId,
+        threadRef,
         [...knownProjects, ...currentLiveProjects, ...freshArchived.value.projects],
       );
     };

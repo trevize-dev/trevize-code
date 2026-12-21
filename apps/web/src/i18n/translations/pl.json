@@ -12701,6 +12701,11 @@
   "1d682d16a7fd7437": "Ten projekt nie jest już dostępny.",
   "36a3e7febd54104c": "Sprawdzanie komputerów…",
   "74030afb758bbdd2": "Automatyczne balansowanie niedostępne",
+  "03b4bf0e14fa707d": "Nie udało się przełączyć na Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " dodano do Trevize Cloud, ale jeszcze się tam nie pojawia. Spróbuj ponownie za chwilę."
+  ],
   "c1063e828b48acfd": "Nie udało się wymusić zatrzymania agenta",
   "ad38faa02e661207": "Tura zatrzymana; agent nadal się wyłącza",
   "2340ea100bf80a50": "Tura zatrzymana; proces agenta nadal działa",
@@ -25546,10 +25551,8 @@
   "d3525873a1d4f72a": "Nowa karta",
   "644be91396b8333e": "Otwarte karty",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Dodano projekt",
   "2d2764c38f83b1c4": [
     ["project"],

@@ -14,6 +14,7 @@ import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
+import type { LocalProjectCloudOffer } from "../../trevize/cloudProjectActions";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
@@ -89,6 +90,7 @@ interface ThreadDetailsPanelProps extends Pick<
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  onAddToCloud?: ((offer: LocalProjectCloudOffer) => void) | undefined;
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
   activeThreadBranchOverride?: string | null;
@@ -223,6 +225,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           layout: "panel",
           availableEnvironments: props.availableEnvironments,
           ...(props.onEnvironmentChange ? { onEnvironmentChange: props.onEnvironmentChange } : {}),
+          ...(props.onAddToCloud ? { onAddToCloud: props.onAddToCloud } : {}),
           autoEnvironmentLabel: props.autoEnvironmentLabel,
           onAutoEnvironment: props.onAutoEnvironment,
           ...branchToolbarProps,

@@ -1,4 +1,5 @@
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import {
   scopeProjectRef,
   scopedThreadKey,
@@ -1170,10 +1171,10 @@ export function ThreadTerminalStatusButton({
 export function ThreadWorktreeIndicator({
   thread,
 }: {
-  thread: Pick<SidebarThreadSummary, "id" | "branch" | "worktreePath">;
+  thread: Pick<SidebarThreadSummary, "id" | "environmentId" | "branch" | "worktreePath">;
 }) {
   const gt = useGT();
-  const worktreePath = thread.worktreePath?.trim();
+  const worktreePath = TrevizeCloudProjection.threadWorktreePath(thread)?.trim();
   if (!worktreePath) {
     return null;
   }

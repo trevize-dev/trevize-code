@@ -8,6 +8,7 @@ import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
+  ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   resolveReportedProviderEnabled,
@@ -39,9 +40,19 @@ import {
   useEnvironmentProviders,
 } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
-import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import {
+  readProject,
+  readProjects,
+  subscribeProjects,
+  useProjects,
+  waitForProject,
+} from "../../state/entities";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import { useCloudSessionEnvironmentIds } from "../../trevize/cloudSessions";
+import { openTrevizePage, useCloudSessionEnvironmentIds } from "../../trevize/cloudSessions";
+import type { LocalProjectCloudOffer } from "../../trevize/cloudProjectActions";
+import { addCloudProject } from "../../trevize/commands";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -144,6 +155,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   );
   const allProjects = useProjects();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
+  const runAddCloudProject = useAtomCommand(addCloudProject, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
   const needsLoadBalancing =
@@ -529,18 +541,22 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           : gt`Auto balance`
     : undefined;
 
-  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
+  /**
+   * Moves the draft to `environmentId`, in the project `resolveProject` finds or makes there.
+   * A null `resolveProject` only abandons a switch in flight. A newer switch, or leaving the
+   * draft, abandons this one.
+   */
+  const changeEnvironment = (
+    environmentId: EnvironmentId,
+    resolveProject: (() => Promise<EnvironmentProject | null>) | null,
+  ) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
-    const target = logicalProjectEnvironments.find(
-      (env) => env.environmentId === nextEnvironmentId,
-    );
-    if (!target) return;
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
-      environmentId: target.environmentId,
+      environmentId,
       scope: environmentChangeScope,
     };
     environmentChangeRef.current = request;
@@ -567,7 +583,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     ): Promise<void> => {
       const draft = readSwitchingDraft();
       if (!draft) return;
-      const projectRef = scopeProjectRef(target.environmentId, project.id);
+      const projectRef = scopeProjectRef(environmentId, project.id);
       // Use the catalog-backed list: an unpaired machine can still have a cached project snapshot.
       const findDestination = (projects: typeof allProjects) =>
         projects.find(
@@ -586,7 +602,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           : retargetDraftWorkspace(
               draft,
               projectRef,
-              AbortSignal.any([request.controller.signal, controller.signal]),
+              // A machine slow to answer leaves the draft with the destination's defaults.
+              AbortSignal.any([
+                request.controller.signal,
+                controller.signal,
+                AbortSignal.timeout(5_000),
+              ]),
             );
       const base = worktreeBase(draft);
       const [defaultWorkspace, resolvedBase] = await Promise.all([
@@ -627,7 +648,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         worktreeBase(currentDraft) === base
           ? { branch: resolvedBase }
           : {};
-      carryFanoutSelections(currentDraft, target.environmentId);
+      carryFanoutSelections(currentDraft, environmentId);
       if (activeProjectIsScratch) {
         setLogicalProjectDraftThreadId(
           deriveLogicalProjectKeyFromSettings(destination, projectGroupingSettings),
@@ -655,19 +676,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (environmentChangeRef.current === request) environmentChangeRef.current = null;
       setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
     };
-    const knownProject = allProjects.find(
-      (project) =>
-        project.environmentId === target.environmentId && project.id === target.projectId,
-    );
-    // The playbook and context files exist only on the machine that prepared them.
-    const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
-    if (target.projectId !== null && !knownProject) {
+    if (resolveProject === null) {
       finish();
       return;
     }
+    // The playbook and context files exist only on the machine that prepared them.
+    const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
     const prepareTriagePrompt = async () => {
       const prepared = await prepareTriage({
-        environmentId: target.environmentId,
+        environmentId,
         input: { client: currentClientMetadata() },
       });
       if (prepared._tag === "Success") return prepared.value.prompt;
@@ -686,15 +703,75 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const switchMachine = async () => {
       const triagePrompt = followsTriage ? await prepareTriagePrompt() : undefined;
       if (triagePrompt === null) return;
-      const project =
-        knownProject ??
-        (await openScratchProject(target.environmentId, m(msg("Could not switch machine"))));
+      const project = await resolveProject();
       if (project) await retarget(project, triagePrompt);
     };
     setBusyEnvironmentChange(request);
     void switchMachine().finally(finish);
   };
+  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
+    const target = logicalProjectEnvironments.find(
+      (env) => env.environmentId === nextEnvironmentId,
+    );
+    if (!target) return;
+    const knownProject = allProjects.find(
+      (project) =>
+        project.environmentId === target.environmentId && project.id === target.projectId,
+    );
+    changeEnvironment(
+      target.environmentId,
+      target.projectId !== null && !knownProject
+        ? null
+        : async () =>
+            knownProject ??
+            (await openScratchProject(target.environmentId, m(msg("Could not switch machine")))),
+    );
+  };
   const onEnvironmentChangeStable = useStableCallback(onEnvironmentChange);
+  // Takes up a Trevize Cloud offer: adds the project there, then moves the draft to it.
+  const onAddToCloud = (offer: LocalProjectCloudOffer) => {
+    if (offer._tag === "Connect") {
+      openTrevizePage(offer.connectUrl);
+      return;
+    }
+    const cloudEnvironmentId = TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID;
+    changeEnvironment(cloudEnvironmentId, async () => {
+      const added = await runAddCloudProject({
+        workspaceId: offer.workspaceId,
+        repositories: [offer.repository],
+      });
+      if (added._tag === "Failure") {
+        if (!isAtomCommandInterrupted(added)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not add to Trevize Cloud`,
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(added), m) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+        return null;
+      }
+      const { project } = added.value;
+      // Trevize Cloud lists a new project once Trevize tells it; that is usually at once.
+      const listed = await waitForProject(
+        scopeProjectRef(cloudEnvironmentId, ProjectId.make(project.id)),
+        10_000,
+      ).catch(() => null);
+      if (listed === null) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: gt`Could not switch to Trevize Cloud`,
+            description: gt`${{ project: project.name }} was added to Trevize Cloud, but it has not listed it yet. Try again in a moment.`,
+          }),
+        );
+      }
+      return listed;
+    });
+  };
+  const onAddToCloudStable = useStableCallback(onAddToCloud);
 
   return {
     needsLoadBalancing,
@@ -705,5 +782,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     isEnvironmentChanging,
     readPendingEnvironmentChange,
     onEnvironmentChangeStable,
+    onAddToCloudStable,
   };
 }

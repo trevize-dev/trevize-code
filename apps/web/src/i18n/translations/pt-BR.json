@@ -11667,6 +11667,11 @@
   "1d682d16a7fd7437": "Este projeto não está mais disponível.",
   "36a3e7febd54104c": "Verificando as máquinas…",
   "74030afb758bbdd2": "Balanceamento automático indisponível",
+  "03b4bf0e14fa707d": "Não foi possível mudar para o Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " foi adicionado ao Trevize Cloud, mas ainda não aparece na lista. Tente novamente em instantes."
+  ],
   "c1063e828b48acfd": "Não foi possível forçar a parada do agente",
   "ad38faa02e661207": "Turno parado; o agente ainda está encerrando",
   "2340ea100bf80a50": "Turno parado; o processo do agente continuou em execução",
@@ -23862,10 +23867,8 @@
   "d3525873a1d4f72a": "Nova aba",
   "644be91396b8333e": "Abas abertas",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Projeto adicionado",
   "2d2764c38f83b1c4": [
     ["project"],

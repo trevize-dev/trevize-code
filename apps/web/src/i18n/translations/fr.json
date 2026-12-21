@@ -11707,6 +11707,11 @@
   "1d682d16a7fd7437": "Ce projet n’est plus disponible.",
   "36a3e7febd54104c": "Vérification des machines…",
   "74030afb758bbdd2": "Répartition automatique indisponible",
+  "03b4bf0e14fa707d": "Impossible de passer à Trevize Cloud",
+  "d3134c3cef646f84": [
+    ["project"],
+    " a été ajouté à Trevize Cloud, mais n’y apparaît pas encore. Réessayez dans un instant."
+  ],
   "c1063e828b48acfd": "Impossible de forcer l’arrêt de l’agent",
   "ad38faa02e661207": "Tour arrêté ; l’agent est encore en train de s’arrêter",
   "2340ea100bf80a50": "Tour arrêté ; le processus de l’agent continue de tourner",
@@ -23961,10 +23966,8 @@
   "d3525873a1d4f72a": "Nouvel onglet",
   "644be91396b8333e": "Onglets ouverts",
   "dc2a6d999d0f1c18": "Cloud",
-  "d93427518c2eb3b7": ["Cloud · ", ["workspace"]],
   "a903852f28691b75": "Access removed",
   "b255c458687a19e8": "Connect repository",
-  "73185d1c2593a0b2": ["Cloud · ", ["detail"]],
   "cb1112229fdd0e39": "Projet ajouté",
   "2d2764c38f83b1c4": [
     ["project"],
