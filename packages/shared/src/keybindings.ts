@@ -10,6 +10,7 @@ import {
   type ResolvedKeybindingsConfig,
   TAB_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  WORKSPACE_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
 export {
@@ -192,6 +193,14 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command,
     when: "multipleTabsOpen && !modelPickerOpen && isDesktop",
   })),
+  // Option+digit types characters on a Mac (€, [, @). Elsewhere Ctrl+digit is mod+digit, which
+  // opens threads, and browsers on Linux switch their own tabs with Alt+digit.
+  ...(["workspace.showAll", ...WORKSPACE_JUMP_KEYBINDING_COMMANDS] as const).flatMap(
+    (command, digit) => [
+      { key: `ctrl+${digit}`, command, when: "!terminalFocus && isMac" },
+      { key: `alt+${digit}`, command, when: "!terminalFocus && isDesktop && !isMac" },
+    ],
+  ),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
   { key: "l", command: "usage.limits", when: "usagePageOpen" },

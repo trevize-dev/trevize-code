@@ -52,7 +52,11 @@ type WorkOwnership = typeof WorkOwnership.Type;
 const NO_OWNERSHIP: WorkOwnership = { workspaces: [], cloudProjects: {}, sandboxes: {} };
 
 const decodePersisted = Schema.decodeUnknownOption(
-  Schema.Struct({ view: Schema.String, ownership: WorkOwnership }),
+  Schema.Struct({
+    view: Schema.String,
+    ownership: WorkOwnership,
+    workspaceOrder: Schema.optional(Schema.Array(Schema.String)),
+  }),
 );
 
 export function parseWorkView(value: string): WorkView {
@@ -64,10 +68,12 @@ export function parseWorkView(value: string): WorkView {
 interface WorkViewStore {
   readonly view: WorkView;
   readonly ownership: WorkOwnership;
+  /** Workspace ids as this device arranged them. Outlives a sign-out, unlike the ownership. */
+  readonly workspaceOrder: ReadonlyArray<string>;
 }
 
 const useWorkViewStore = create<WorkViewStore>()(
-  persist((): WorkViewStore => ({ view: "all", ownership: NO_OWNERSHIP }), {
+  persist((): WorkViewStore => ({ view: "all", ownership: NO_OWNERSHIP, workspaceOrder: [] }), {
     name: "t3code:trevize:work-view:v1",
     storage: createJSONStorage(() =>
       resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
@@ -75,13 +81,41 @@ const useWorkViewStore = create<WorkViewStore>()(
     merge: (persisted, current) =>
       Option.match(decodePersisted(persisted), {
         onNone: () => current,
-        onSome: ({ view, ownership }) => ({ view: parseWorkView(view), ownership }),
+        onSome: ({ view, ownership, workspaceOrder = [] }) => ({
+          view: parseWorkView(view),
+          ownership,
+          workspaceOrder,
+        }),
       }),
   }),
 );
 
 export function setWorkView(view: WorkView): void {
   useWorkViewStore.setState({ view });
+}
+
+/** The arranged workspaces first, then any others in the account's order. */
+function arrangeWorkspaces<T extends { readonly id: string }>(
+  workspaces: ReadonlyArray<T>,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<T> {
+  const place = ({ id }: T) => {
+    const index = order.indexOf(id);
+    return index === -1 ? order.length : index;
+  };
+  return workspaces.toSorted((left, right) => place(left) - place(right));
+}
+
+/** Moves a workspace to where another one is, and remembers the arrangement on this device. */
+export function moveWorkspace(workspaceId: string, targetId: string): void {
+  const { ownership, workspaceOrder } = useWorkViewStore.getState();
+  const ids = arrangeWorkspaces(ownership.workspaces, workspaceOrder).map(({ id }) => id);
+  const from = ids.indexOf(workspaceId);
+  const to = ids.indexOf(targetId);
+  if (from === -1 || to === -1 || from === to) return;
+  useWorkViewStore.setState({
+    workspaceOrder: ids.toSpliced(from, 1).toSpliced(to, 0, workspaceId),
+  });
 }
 
 function updateOwnership(update: (current: WorkOwnership) => WorkOwnership): void {
@@ -225,10 +259,15 @@ export interface WorkViewState {
 export function resolveWorkView(input: {
   readonly stored: WorkView;
   readonly ownership: WorkOwnership;
+  readonly workspaceOrder?: ReadonlyArray<string>;
   readonly projects: ReadonlyArray<OwnableProject>;
 }): WorkViewState {
   const owners = resolveProjectOwners(input);
-  const workspaces = input.ownership.workspaces.map((workspace, tone) => ({ ...workspace, tone }));
+  // The tone comes from the account's order, so moving a workspace keeps its color.
+  const workspaces = arrangeWorkspaces(
+    input.ownership.workspaces.map((workspace, tone) => ({ ...workspace, tone })),
+    input.workspaceOrder ?? [],
+  );
   const hasPersonalWork = [...owners.values()].some((workspaceIds) => workspaceIds.size === 0);
   const pickable = workspaces.length > 0;
   const multiplePlaces = workspaces.length > 1 || (workspaces.length === 1 && hasPersonalWork);
@@ -312,10 +351,11 @@ const workViewStoreAtom = Atom.make((get) => {
 });
 
 export const workViewAtom = Atom.make((get): WorkViewState => {
-  const { view, ownership } = get(workViewStoreAtom);
+  const { view, ownership, workspaceOrder } = get(workViewStoreAtom);
   return resolveWorkView({
     stored: view,
     ownership,
+    workspaceOrder,
     projects: get(environmentProjects.projectsAtom),
   });
 }).pipe(Atom.withLabel("trevize-work-view"));

@@ -407,6 +407,7 @@ function SidebarWorkRail({
   readonly onValueChange: (view: WorkView) => void;
 }) {
   const gt = useGT();
+  const router = useRouter();
   const inboxCount = useInboxCount();
   return (
     <WorkRail
@@ -418,6 +419,8 @@ function SidebarWorkRail({
       workspaces={workspaces}
       value={value}
       onValueChange={onValueChange}
+      // Settings and Usage cover this rail, and Settings has its own.
+      shortcutsEnabled={() => !isAppModalPage(router.state.location.pathname)}
     />
   );
 }
