@@ -4,6 +4,8 @@
 
 import type { ElementContent } from "hast";
 import type { PhrasingContent } from "mdast";
+// Registers the `inlineMath` mdast node type for consumers that never load markdownMath.ts.
+import type {} from "remark-math";
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
