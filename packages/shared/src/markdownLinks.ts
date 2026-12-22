@@ -540,7 +540,10 @@ export function literalFileLinkLabel(
       label += child.value;
       continue;
     }
-    if (child.type !== "inlineMath" && !(child.type === "element" && child.tagName === "svg")) {
+    // `inlineMath` is only an mdast node type once remark-math's extension is loaded, which
+    // packages importing this file without markdownMath.ts never do; compare as a string.
+    const nodeType: string = child.type;
+    if (nodeType !== "inlineMath" && !(child.type === "element" && child.tagName === "svg")) {
       return null;
     }
     const start = child.position?.start.offset;
