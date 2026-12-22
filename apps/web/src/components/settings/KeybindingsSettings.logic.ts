@@ -560,6 +560,7 @@ export function buildKeybindingCommandOptions(
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "workspace.focusNext": msg("Focus Next Workspace Area"),
   "workspace.focusPrevious": msg("Focus Previous Workspace Area"),
+  "workspace.showAll": msg("Workspace: All Work"),
   "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
   "composer.sendBackground": msg("Composer: Start in Background"),
   "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
@@ -675,6 +676,9 @@ export function commandLabel(
   }
   if (raw.startsWith("tab.jump.")) {
     return resolve(msg`Tab: Jump: ${{ n: raw.slice("tab.jump.".length) }}`);
+  }
+  if (raw.startsWith("workspace.jump.")) {
+    return resolve(msg`Workspace: Jump: ${{ n: raw.slice("workspace.jump.".length) }}`);
   }
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(

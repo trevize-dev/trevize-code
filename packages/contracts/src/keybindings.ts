@@ -47,6 +47,18 @@ export const TAB_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type TabJumpKeybindingCommand = (typeof TAB_JUMP_KEYBINDING_COMMANDS)[number];
 
+export const WORKSPACE_JUMP_KEYBINDING_COMMANDS = [
+  "workspace.jump.1",
+  "workspace.jump.2",
+  "workspace.jump.3",
+  "workspace.jump.4",
+  "workspace.jump.5",
+  "workspace.jump.6",
+  "workspace.jump.7",
+  "workspace.jump.8",
+  "workspace.jump.9",
+] as const;
+
 const TAB_KEYBINDING_COMMANDS = [
   "tab.new",
   "tab.close",
@@ -85,6 +97,8 @@ const MODEL_PICKER_KEYBINDING_COMMANDS = [
 export const STATIC_KEYBINDING_COMMANDS = [
   "workspace.focusNext",
   "workspace.focusPrevious",
+  "workspace.showAll",
+  ...WORKSPACE_JUMP_KEYBINDING_COMMANDS,
   "sidebar.toggle",
   "navigation.back",
   "navigation.forward",

@@ -10,6 +10,7 @@ import {
   type ResolvedKeybindingsConfig,
   TAB_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  WORKSPACE_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 
 export {
@@ -192,6 +193,14 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command,
     when: "multipleTabsOpen && !modelPickerOpen && isDesktop",
   })),
+  // Two modifiers, because one is taken: a digit with Control or Option/Alt answers an agent's
+  // question from the composer, Option types characters, and Alt+numpad enters character codes.
+  ...(["workspace.showAll", ...WORKSPACE_JUMP_KEYBINDING_COMMANDS] as const).flatMap(
+    (command, digit) => [
+      { key: `ctrl+cmd+${digit}`, command, when: "!terminalFocus && isDesktop && isMac" },
+      { key: `alt+shift+${digit}`, command, when: "!terminalFocus && isDesktop && !isMac" },
+    ],
+  ),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
   { key: "l", command: "usage.limits", when: "usagePageOpen" },
