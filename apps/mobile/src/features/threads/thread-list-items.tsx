@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
@@ -2170,7 +2171,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     project: props.project,
     projectIconFallbacks,
     branch: thread.branch,
-    isWorktree: Boolean(thread.worktreePath?.trim()),
+    // A cloud thread's path is its own sandbox, not a worktree.
+    isWorktree: Boolean(TrevizeCloudProjection.threadWorktreePath(thread)?.trim()),
     issues: thread.issues,
     issueAction:
       !props.preview && !selectionMode && issueBadgeLabel

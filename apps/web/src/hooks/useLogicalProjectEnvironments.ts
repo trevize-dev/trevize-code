@@ -1,6 +1,7 @@
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { TrevizeCloudProjection, TrevizeCloudProjects } from "@t3tools/client-runtime/trevize";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -87,6 +88,15 @@ export function useLogicalProjectEnvironments(
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       seen.add(p.environmentId);
       pushEnvironment(p.environmentId, p.id);
+    }
+    // Grouping may keep the repository's own cloud project apart (e.g. "separate"), and the repo
+    // then has no cloud offer either: Trevize Cloud stays a place to run it.
+    if (!seen.has(TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID)) {
+      const cloudProject = TrevizeCloudProjects.ownCloudProjectOfRepository(
+        activeProject.repositoryIdentity,
+        allProjects,
+      );
+      if (cloudProject) pushEnvironment(cloudProject.environmentId, cloudProject.id);
     }
   }
   envs.sort((a, b) => {

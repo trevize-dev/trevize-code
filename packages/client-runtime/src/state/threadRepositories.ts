@@ -459,7 +459,10 @@ export function threadGitRepositories(input: {
   /** The project's folders, for a thread in the project folder itself; null otherwise. */
   readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
   readonly threadCwd: string | null;
+  /** As in `threadRepositorySections`: where the thread reaches a project folder's path. */
+  readonly repositoryCwd?: ((repositoryPath: string) => string) | undefined;
 }): ReadonlyArray<ThreadGitRepository> {
+  const cwdOf = input.repositoryCwd ?? ((repositoryPath: string) => repositoryPath);
   const reached: ReadonlyArray<ThreadGitRepository> =
     input.taskFolder !== null
       ? input.taskFolder.repositories.map((repository) => ({
@@ -469,7 +472,7 @@ export function threadGitRepositories(input: {
         }))
       : (input.folders ?? []).flatMap((folder) =>
           folder.state === "git" && folder.path !== input.threadCwd
-            ? [{ repositoryPath: folder.path, name: folder.name, cwd: folder.path }]
+            ? [{ repositoryPath: folder.path, name: folder.name, cwd: cwdOf(folder.path) }]
             : [],
         );
   if (reached.length === 0) return input.changed;
@@ -547,8 +550,15 @@ export function threadRepositorySections(input: {
    * single worktree. It lists what it changed, such as a submodule, and no pin.
    */
   readonly reachesTracked?: boolean | undefined;
+  /**
+   * Where the thread reaches a repository path, when that differs from the path itself: a
+   * Trevize Cloud thread reaches a project's repositories inside its own sandbox. Keys stay the
+   * repository paths, so pins and changed repositories still match.
+   */
+  readonly repositoryCwd?: ((repositoryPath: string) => string) | undefined;
 }): ThreadRepositorySections {
   const sections: ThreadRepositorySection[] = [];
+  const cwdOf = input.repositoryCwd ?? ((repositoryPath: string) => repositoryPath);
   if (input.taskFolder != null) {
     sections.push(...taskFolderSections(input.taskFolder, input.changed));
   } else {
@@ -559,10 +569,20 @@ export function threadRepositorySections(input: {
       sections.push(section);
     };
     for (const pin of input.reachesTracked === false ? [] : input.pinned) {
-      add({ key: pin.repositoryPath, name: pin.name, cwd: pin.repositoryPath, origin: "pinned" });
+      add({
+        key: pin.repositoryPath,
+        name: pin.name,
+        cwd: cwdOf(pin.repositoryPath),
+        origin: "pinned",
+      });
     }
     for (const scope of input.changed) {
-      add({ key: scope.repositoryPath, name: scope.name, cwd: scope.cwd, origin: "changed" });
+      add({
+        key: scope.repositoryPath,
+        name: scope.name,
+        cwd: cwdOf(scope.cwd),
+        origin: "changed",
+      });
     }
   }
   if (sections.length === 0) return NO_SECTIONS;

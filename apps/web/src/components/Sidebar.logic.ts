@@ -4,6 +4,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -174,6 +175,25 @@ export function useSnoozeWakeClock(
     return nextClockMs;
   }
   return clockMs;
+}
+
+/**
+ * The cwd a sidebar row reads VCS status from, or null to skip it. A Trevize Cloud thread's path is
+ * its own sandbox, and the bare project root is a draft simulation that knows nothing of the thread's
+ * branch, so cloud rows never subscribe: one live subscription per row would wake one sandbox each.
+ */
+export function resolveSidebarThreadGitCwd(
+  thread: {
+    readonly environmentId: EnvironmentId;
+    readonly branch: string | null;
+    readonly worktreePath: string | null;
+  },
+  projectWorkspaceRoot: string | null,
+): string | null {
+  if (thread.environmentId === TrevizeCloudProjection.TREVIZE_CLOUD_ENVIRONMENT_ID) return null;
+  const worktreePath = TrevizeCloudProjection.threadWorktreePath(thread);
+  if (thread.branch == null && worktreePath === null) return null;
+  return worktreePath ?? projectWorkspaceRoot;
 }
 
 // Live status that says the cwd is not a repository means the checkout was removed. A worktree

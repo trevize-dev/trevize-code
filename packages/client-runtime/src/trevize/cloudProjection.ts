@@ -25,6 +25,28 @@ export function threadWorktreePath(thread: {
   return thread.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID ? null : thread.worktreePath;
 }
 
+/**
+ * `path` as a started Trevize Cloud thread reaches it. A project path, such as a tracked
+ * repository's `/trevize/<projectId>/repos/<repoId>`, names the draft simulation; the thread's
+ * own sandbox has it below `/trevize/<projectId>/threads/<threadId>`. Paths of other machines,
+ * and paths that already name a thread, are returned as they are.
+ */
+export function threadScopedPath(
+  thread: { readonly environmentId: EnvironmentId; readonly threadId: string },
+  path: string,
+): string {
+  if (thread.environmentId !== TREVIZE_CLOUD_ENVIRONMENT_ID) return path;
+  const projectId = parseCloudProjectIdFromWorkspaceRoot(path);
+  if (projectId === null) return path;
+  const trimmed = path.trim();
+  const projectRoot = cloudProjectWorkspaceRoot(projectId);
+  if (!trimmed.startsWith(projectRoot)) return path;
+  const rest = trimmed.slice(projectRoot.length);
+  if (rest.length > 0 && !rest.startsWith("/")) return path;
+  if (rest === "/threads" || rest.startsWith("/threads/")) return path;
+  return `${cloudThreadWorkspaceRoot(projectId, thread.threadId)}${rest === "/" ? "" : rest}`;
+}
+
 export function parseCloudProjectIdFromWorkspaceRoot(cwd: string): string | null {
   const trimmed = cwd.trim();
   const prefix = `${TREVIZE_CLOUD_ROOT}/`;

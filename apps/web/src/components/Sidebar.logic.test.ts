@@ -35,6 +35,7 @@ import {
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
+  resolveSidebarThreadGitCwd,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -113,6 +114,41 @@ describe("withoutRemovedCheckout", () => {
     { why: "a removed worktree", thread: worktree, isRepo: false, project: null, to: removed },
   ])("$why", ({ thread, isRepo, project, to }) => {
     expect(withoutRemovedCheckout(thread, { isRepo }, project)).toEqual(to);
+  });
+});
+
+describe("resolveSidebarThreadGitCwd", () => {
+  const laptop = EnvironmentId.make("env-laptop");
+  const cloud = EnvironmentId.make("trevize-cloud");
+
+  it("reads a local thread's worktree, or its project folder when it has a branch", () => {
+    expect(
+      resolveSidebarThreadGitCwd(
+        { environmentId: laptop, branch: "t3/task", worktreePath: "/wt/task" },
+        "/repo",
+      ),
+    ).toBe("/wt/task");
+    expect(
+      resolveSidebarThreadGitCwd(
+        { environmentId: laptop, branch: "main", worktreePath: null },
+        "/repo",
+      ),
+    ).toBe("/repo");
+    expect(
+      resolveSidebarThreadGitCwd(
+        { environmentId: laptop, branch: null, worktreePath: null },
+        "/repo",
+      ),
+    ).toBeNull();
+  });
+
+  it("never subscribes a cloud row, which would wake its sandbox", () => {
+    expect(
+      resolveSidebarThreadGitCwd(
+        { environmentId: cloud, branch: "t3/task", worktreePath: "/trevize/p/threads/t" },
+        "/trevize/p",
+      ),
+    ).toBeNull();
   });
 });
 

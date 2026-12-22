@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -275,6 +276,8 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     showAll,
     taskFolder,
     reachesTracked: props.reachesTracked,
+    repositoryCwd: (repositoryPath) =>
+      TrevizeCloudProjection.threadScopedPath(threadRef, repositoryPath),
   });
   const addWorktree = async (repository: { repositoryPath: string; name: string }) => {
     if (addingName !== null) return;

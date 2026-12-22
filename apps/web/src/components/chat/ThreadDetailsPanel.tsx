@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import type {
   EditorId,
   EnvironmentId,
@@ -127,13 +128,19 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
+  // A cloud thread's path is its own sandbox, not a worktree: it reaches tracked repositories
+  // there, as a thread in the project folder does.
+  const worktreePath = TrevizeCloudProjection.threadWorktreePath({
+    environmentId: props.environmentId,
+    worktreePath: props.worktreePath,
+  });
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
-    props.isServerThread && props.worktreePath !== null
+    props.isServerThread && worktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
-          input: { worktreePath: props.worktreePath },
+          input: { worktreePath },
         })
       : null,
   );
@@ -315,7 +322,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               isServerThread={props.isServerThread}
               threadCwd={props.gitCwd}
               taskFolder={taskFolder}
-              reachesTracked={props.worktreePath === null ? tracksFolders : taskFolder !== null}
+              reachesTracked={worktreePath === null ? tracksFolders : taskFolder !== null}
               onTaskFolderChange={taskFolderQuery.refresh}
               explainsEmpty={!folderIsRepo}
               showActions={visible.gitActions}

@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -196,7 +197,7 @@ function useThreadActionItems(input: {
               gt({ context: "machine location" })`Remote`
             }
             branch={thread.branch}
-            worktreePath={thread.worktreePath}
+            worktreePath={TrevizeCloudProjection.threadWorktreePath(thread)}
             isCurrent={
               thread.id === activeThread?.id && thread.environmentId === activeThread.environmentId
             }

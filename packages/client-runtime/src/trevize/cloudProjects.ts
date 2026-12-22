@@ -1,6 +1,7 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { EnvironmentId, RepositoryIdentity } from "@t3tools/contracts";
 
 import type { TrevizeProject, TrevizeRepository, TrevizeWorkspace } from "./api.ts";
+import { TREVIZE_CLOUD_ENVIRONMENT_ID } from "./cloudProjection.ts";
 import { connectRepositoriesUrl, githubRepositorySlug, placeRepositories } from "./spaces.ts";
 import type { TrevizeClientSettings, TrevizeCloudSyncState } from "./sync.ts";
 
@@ -159,4 +160,36 @@ export function localProjectCloudOffer(input: {
     workspaceId: placement.workspaceId,
     workspaceName: input.sync.spaceWorkspaceIds.length > 1 ? (workspace?.name ?? null) : null,
   };
+}
+
+/** What `ownCloudProjectOfRepository` reads of a listed project. */
+export interface ListedProjectForCloudMatch {
+  readonly environmentId: EnvironmentId;
+  readonly archivedAt?: string | null | undefined;
+  readonly trackedFolders?: ReadonlyArray<unknown> | undefined;
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly linkedProject?: unknown;
+}
+
+/**
+ * The listed Trevize Cloud project made of this repository alone, if there is one: the project a
+ * draft of the repository moves to when it runs on Trevize Cloud. A multi-repo project, an archived
+ * one, or a cloud session's own sandbox checkout never counts.
+ */
+export function ownCloudProjectOfRepository<P extends ListedProjectForCloudMatch>(
+  repositoryIdentity: RepositoryIdentity | null | undefined,
+  projects: ReadonlyArray<P>,
+): P | null {
+  const key = repositoryIdentity?.canonicalKey.toLowerCase();
+  if (!key) return null;
+  return (
+    projects.find(
+      (project) =>
+        project.environmentId === TREVIZE_CLOUD_ENVIRONMENT_ID &&
+        project.archivedAt == null &&
+        (project.trackedFolders?.length ?? 0) === 0 &&
+        project.linkedProject === undefined &&
+        project.repositoryIdentity?.canonicalKey.toLowerCase() === key,
+    ) ?? null
+  );
 }

@@ -1,3 +1,4 @@
+import { TrevizeCloudProjection } from "@t3tools/client-runtime/trevize";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -184,6 +185,8 @@ export function ThreadRepositoryRows(props: {
     showAll,
     taskFolder,
     reachesTracked: props.reachesTracked,
+    repositoryCwd: (repositoryPath) =>
+      TrevizeCloudProjection.threadScopedPath(threadRef, repositoryPath),
   });
   const addWorktree = async (repository: PinnedThreadRepository) => {
     if (addingName !== null) return;
