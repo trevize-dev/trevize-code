@@ -193,12 +193,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command,
     when: "multipleTabsOpen && !modelPickerOpen && isDesktop",
   })),
-  // Option+digit types characters on a Mac (€, [, @). Elsewhere Ctrl+digit is mod+digit, which
-  // opens threads, and browsers on Linux switch their own tabs with Alt+digit.
+  // Two modifiers, because one is taken: a digit with Control or Option/Alt answers an agent's
+  // question from the composer, Option types characters, and Alt+numpad enters character codes.
   ...(["workspace.showAll", ...WORKSPACE_JUMP_KEYBINDING_COMMANDS] as const).flatMap(
     (command, digit) => [
-      { key: `ctrl+${digit}`, command, when: "!terminalFocus && isMac" },
-      { key: `alt+${digit}`, command, when: "!terminalFocus && isDesktop && !isMac" },
+      { key: `ctrl+cmd+${digit}`, command, when: "!terminalFocus && isDesktop && isMac" },
+      { key: `alt+shift+${digit}`, command, when: "!terminalFocus && isDesktop && !isMac" },
     ],
   ),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
