@@ -47,6 +47,7 @@ import {
 import { recordServerClock, toServerClock } from "../clock.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -139,6 +140,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
   readonly historyHttpClient?: HttpClient.HttpClient;
+  readonly mirror?: (typeof ClientCapabilities.ThreadEventMirror)["Service"];
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
@@ -276,6 +278,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
     ),
   );
+  if (options?.mirror !== undefined) {
+    makeThreadState = makeThreadState.pipe(
+      Effect.provideService(ClientCapabilities.ThreadEventMirror, options.mirror),
+    );
+  }
   if (options?.historyPaging !== "no-http") {
     makeThreadState = makeThreadState.pipe(
       Effect.provideService(
@@ -640,6 +647,38 @@ describe("EnvironmentThreads", () => {
       const state = yield* awaitThreadState(resumed.observed, (value) => value.status === "live");
       expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
       expect(yield* Ref.get(resumed.loaderCalls)).toBe(1);
+    }),
+  );
+
+  it.effect("catches up from the mirror while disconnected, then resumes after it", () =>
+    Effect.gen(function* () {
+      const requested: number[] = [];
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        // The sandbox went to sleep: its connection never answers.
+        completionMarker: true,
+        mirror: {
+          load: ({ afterSequence }) =>
+            Effect.sync(() => {
+              requested.push(afterSequence);
+              return afterSequence < 9
+                ? [titleUpdated("Stale", CACHED_SNAPSHOT_SEQUENCE), titleUpdated("Finished", 9)]
+                : [];
+            }),
+        },
+      });
+      const state = yield* awaitThreadState(
+        harness.observed,
+        (value) =>
+          value.status === "cached" &&
+          Option.exists(value.data, (data) => data.thread.title === "Finished"),
+      );
+      expect(state.sequence).toBe(9);
+      expect(requested).toEqual([CACHED_SNAPSHOT_SEQUENCE]);
+
+      yield* harness.replaceSession;
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(9);
     }),
   );
 

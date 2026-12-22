@@ -7,7 +7,7 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import { TrevizeSync } from "@t3tools/client-runtime/trevize";
+import { TrevizeSync, TrevizeThreadMirror } from "@t3tools/client-runtime/trevize";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -31,6 +31,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+  TrevizeThreadMirror.layer.pipe(Layer.provide(layerTrevizeSettingsStore)),
 );
 
 // The sessions' config subscription options; the server config state reuses that subscription.
