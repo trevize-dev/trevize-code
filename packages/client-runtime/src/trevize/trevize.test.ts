@@ -1,16 +1,26 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, OrchestrationV2ThreadStreamItem } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import { BearerConnectionProfile } from "../connection/catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../connection/catalog.ts";
+import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
 import * as ConnectionOnboarding from "../connection/onboarding.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
+import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import * as TrevizeApi from "./api.ts";
 import {
   cloudProjectChoices,
@@ -22,11 +32,15 @@ import {
   ownCloudProjectOfRepository,
 } from "./cloudProjects.ts";
 import { connectTrevizeEnvironment, findSavedTrevizeEnvironment } from "./connect.ts";
+import * as TrevizeSync from "./sync.ts";
+import * as TrevizeThreadMirror from "./threadMirror.ts";
 
 const config: TrevizeApi.TrevizeApiConfig = {
   baseUrl: "https://trevize.example.test/",
   apiKey: " tvz_test ",
 };
+
+const encodeStreamItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 
 interface Call {
   readonly method: string;
@@ -714,6 +728,71 @@ describe("findSavedTrevizeEnvironment", () => {
       null,
     );
   });
+
+  it.effect("reads the mirrored events of a managed environment only", () =>
+    Effect.gen(function* () {
+      const event: OrchestrationV2ThreadStreamItem = {
+        kind: "event",
+        sequence: 9,
+        event: {
+          id: EventId.make("event-title"),
+          type: "thread.metadata-updated",
+          threadId: v2ThreadId,
+          occurredAt: v2Now,
+          payload: v2Projection.thread,
+        },
+      };
+      const item = yield* encodeStreamItem(event);
+      const calls: Array<Call> = [];
+      const settings = {
+        ...TrevizeSync.defaultTrevizeClientSettings(config.baseUrl),
+        managedOrigins: ["https://env-env_1.gw.example.test"],
+      };
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(new Map([[environmentId, bearerEntry]]));
+      const layerServices = Layer.mergeAll(
+        layerTrevizeHttp(calls, [
+          () =>
+            Response.json({ protocolVersion: 2, items: [{ sequence: 9, kind: "event", item }] }),
+        ]),
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+          entries,
+        } satisfies Partial<
+          EnvironmentRegistry.EnvironmentRegistry["Service"]
+        > as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+        Layer.succeed(
+          ConnectionCredentialStore.ConnectionCredentialStore,
+          ConnectionCredentialStore.make({
+            get: () => Effect.succeedSome(new BearerConnectionCredential({ token: "tvz_test" })),
+            put: () => Effect.void,
+            remove: () => Effect.void,
+          }),
+        ),
+        Layer.succeed(
+          TrevizeSync.TrevizeSettingsStore,
+          TrevizeSync.TrevizeSettingsStore.of({
+            get: Effect.succeed(settings),
+            update: () => Effect.void,
+          }),
+        ),
+      );
+      const [managed, other] = yield* Effect.gen(function* () {
+        const mirror = yield* ClientCapabilities.ThreadEventMirror;
+        const input = { environmentId, threadId: v2ThreadId, afterSequence: 7 };
+        return [
+          yield* mirror.load(input),
+          yield* mirror.load({ ...input, environmentId: EnvironmentId.make("own-machine") }),
+        ];
+      }).pipe(Effect.provide(TrevizeThreadMirror.layer.pipe(Layer.provide(layerServices))));
+
+      expect(managed).toEqual([event]);
+      expect(other).toEqual([]);
+      expect(calls.map((call) => call.url)).toEqual([
+        `https://trevize.example.test/api/v1/threads/${encodeURIComponent(v2ThreadId)}/history?after=7`,
+      ]);
+    }),
+  );
 });
 
 const spaceJson = {

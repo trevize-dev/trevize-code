@@ -12,6 +12,7 @@ import {
   TrevizeCloudDriver,
   type TrevizeCloudSession,
   TrevizeSync,
+  TrevizeThreadMirror,
 } from "@t3tools/client-runtime/trevize";
 import type { ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -69,6 +70,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+  TrevizeThreadMirror.layer.pipe(Layer.provide(layerTrevizeSettingsStore)),
 );
 
 const layerClientState = ClientState.layer();

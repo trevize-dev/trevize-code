@@ -1789,7 +1789,9 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
-  const phase = derivePhase(activeRuntime);
+  // Nothing runs in a sleeping sandbox: a run still open there was cut off by the stop.
+  const sandboxAsleep = activeTrevizeNotice?.kind === "asleep";
+  const phase = sandboxAsleep ? "ready" : derivePhase(activeRuntime);
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -1924,7 +1926,7 @@ export default function ChatView(props: ChatViewProps) {
     phase,
     isSendBusy,
     isCompacting,
-    runlessWorkStartedAt,
+    runlessWorkStartedAt: sandboxAsleep ? null : runlessWorkStartedAt,
   });
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
@@ -2366,7 +2368,9 @@ export default function ChatView(props: ChatViewProps) {
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
   const canInterruptRunningThread =
-    canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
+    canOperateThread &&
+    !sandboxAsleep &&
+    deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
     if (
       !activeThread ||

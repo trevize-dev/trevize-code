@@ -3,6 +3,8 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  type OrchestrationV2ThreadStreamItem,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -61,6 +63,22 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
 ) {}
+
+/**
+ * Thread events kept outside the environment that ran them. While an environment is not
+ * connected, an open thread catches up from here, so a run that ended after this client lost
+ * the connection does not stay "working". Loads nothing when there is no copy.
+ */
+export class ThreadEventMirror extends Context.Reference<{
+  /** Stream items after `afterSequence`, in order, in the environment's own sequence. */
+  readonly load: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly afterSequence: number;
+  }) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadStreamItem>>;
+}>("@t3tools/client-runtime/platform/capabilities/ThreadEventMirror", {
+  defaultValue: () => ({ load: () => Effect.succeed([]) }),
+}) {}
 
 export class ClientPresentation extends Context.Service<
   ClientPresentation,

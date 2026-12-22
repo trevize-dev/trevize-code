@@ -317,6 +317,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
+  const mirror = yield* ClientCapabilities.ThreadEventMirror;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
@@ -1668,6 +1669,57 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     });
     yield* Effect.addFinalizer(() => historyController.value.unregister(registration));
   }
+
+  // Mirrored items carry the environment's own sequence, so a later connection resumes after
+  // them. One that opened meanwhile owns the thread, and the mirror's reply is dropped.
+  const catchUpFromMirror = Effect.gen(function* () {
+    if (Option.isNone((yield* SubscriptionRef.get(state)).data)) return;
+    const items = yield* mirror.load({
+      environmentId,
+      threadId,
+      afterSequence: yield* SubscriptionRef.get(lastSequence),
+    });
+    if (items.length === 0) return;
+    yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        const phase = connectionProjectionPhase(yield* SubscriptionRef.get(supervisor.state));
+        const { status } = yield* SubscriptionRef.get(state);
+        if (phase !== "disconnected" || status === "deleted") return;
+        // Mirrored data is never "live".
+        yield* Ref.set(awaitingCompletion, true);
+        for (const item of items) {
+          if (item.kind === "synchronized") continue;
+          const sequence = item.kind === "snapshot" ? item.snapshotSequence : item.sequence;
+          if (sequence > (yield* SubscriptionRef.get(lastSequence))) yield* applyItemLocked(item);
+        }
+        yield* setDisconnected;
+        yield* remember(items);
+      }).pipe(Effect.uninterruptible),
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Could not catch up from mirrored thread events.").pipe(
+            Effect.annotateLogs({
+              environmentId,
+              threadId,
+              ...safeErrorLogAttributes(Cause.squash(cause)),
+            }),
+          ),
+    ),
+  );
+  yield* SubscriptionRef.changes(supervisor.state).pipe(
+    Stream.changesWith((left, right) => left.phase === right.phase),
+    Stream.switchMap((connectionState) =>
+      connectionState.phase !== "offline" &&
+      connectionProjectionPhase(connectionState) === "disconnected"
+        ? Stream.fromEffect(catchUpFromMirror)
+        : Stream.empty,
+    ),
+    Stream.runDrain,
+    Effect.forkScoped,
+  );
 
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {
