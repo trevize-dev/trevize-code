@@ -33,6 +33,7 @@ import {
 } from "./cloudProjects.ts";
 import { connectTrevizeEnvironment, findSavedTrevizeEnvironment } from "./connect.ts";
 import * as TrevizeSync from "./sync.ts";
+import * as TrevizePullRequestStandIn from "./pullRequestStandIn.ts";
 import * as TrevizeThreadMirror from "./threadMirror.ts";
 
 const config: TrevizeApi.TrevizeApiConfig = {
@@ -728,6 +729,50 @@ describe("findSavedTrevizeEnvironment", () => {
       null,
     );
   });
+
+  it.effect("lets Trevize Cloud answer pull requests for managed environments only", () =>
+    Effect.gen(function* () {
+      const cloudId = EnvironmentId.make("trevize-cloud");
+      const find = (id: EnvironmentId, saved: ReadonlyArray<[EnvironmentId, boolean]>) =>
+        Effect.gen(function* () {
+          const entries = yield* SubscriptionRef.make<
+            ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+          >(
+            new Map([
+              [environmentId, bearerEntry],
+              ...saved.map(([key, enabled]) => [key, { ...bearerEntry, enabled }] as const),
+            ]),
+          );
+          const layerServices = Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+              entries,
+            } satisfies Partial<
+              EnvironmentRegistry.EnvironmentRegistry["Service"]
+            > as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            Layer.succeed(
+              TrevizeSync.TrevizeSettingsStore,
+              TrevizeSync.TrevizeSettingsStore.of({
+                get: Effect.succeed({
+                  ...TrevizeSync.defaultTrevizeClientSettings(config.baseUrl),
+                  managedOrigins: ["https://env-env_1.gw.example.test"],
+                }),
+                update: () => Effect.void,
+              }),
+            ),
+          );
+          return yield* Effect.flatMap(ClientCapabilities.PullRequestStandIn, (standIn) =>
+            standIn.find(id),
+          ).pipe(
+            Effect.provide(TrevizePullRequestStandIn.layer.pipe(Layer.provide(layerServices))),
+          );
+        });
+
+      expect(yield* find(environmentId, [[cloudId, true]])).toBe(cloudId);
+      expect(yield* find(EnvironmentId.make("own-machine"), [[cloudId, true]])).toBe(null);
+      expect(yield* find(environmentId, [[cloudId, false]])).toBe(null);
+      expect(yield* find(environmentId, [])).toBe(null);
+    }),
+  );
 
   it.effect("reads the mirrored events of a managed environment only", () =>
     Effect.gen(function* () {

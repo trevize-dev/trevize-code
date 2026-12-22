@@ -7,6 +7,10 @@ import {
 } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
+import {
+  readPullRequestAnsweringEnvironment,
+  usePullRequestAnsweringEnvironment,
+} from "~/state/pullRequestStandIn";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
 import { Button } from "../ui/button";
@@ -47,7 +51,15 @@ export function PullRequestMarkdownEditor({
   readonly onDraftChange?: (next: string) => void;
 }) {
   const gt = useGT();
-  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const canWriteSourceControl = useEnvironmentScope(
+    usePullRequestAnsweringEnvironment(environmentId),
+    AuthSourceControlWriteScope,
+  );
+  const canWriteNow = () =>
+    readEnvironmentScope(
+      readPullRequestAnsweringEnvironment(environmentId),
+      AuthSourceControlWriteScope,
+    );
   const [draft, setDraft] = useState(value);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
@@ -71,12 +83,7 @@ export function PullRequestMarkdownEditor({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          if (
-            !saveDisabled &&
-            !event.repeat &&
-            readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
-          )
-            onSave(draft);
+          if (!saveDisabled && !event.repeat && canWriteNow()) onSave(draft);
           return;
         }
         if (event.key !== "Escape" || saving) return;
@@ -141,12 +148,7 @@ export function PullRequestMarkdownEditor({
           variant="outline"
           disabled={!canWriteSourceControl || saving || (empty && !allowEmpty)}
           onClick={() => {
-            if (
-              !readEnvironmentScope(environmentId, AuthSourceControlWriteScope) ||
-              saving ||
-              (empty && !allowEmpty)
-            )
-              return;
+            if (!canWriteNow() || saving || (empty && !allowEmpty)) return;
             onSave(draft);
           }}
         >

@@ -34,36 +34,14 @@ import {
   type EnvironmentUnaryRpcTag,
 } from "../rpc/client.ts";
 
-const reads = new Set<string>([
-  WS_METHODS.pullRequestsSummary,
-  WS_METHODS.pullRequestsStack,
-  WS_METHODS.pullRequestsDetail,
-  WS_METHODS.pullRequestsPreview,
-  WS_METHODS.pullRequestsChecks,
-  WS_METHODS.pullRequestsActivity,
-  WS_METHODS.pullRequestsArtifacts,
-  WS_METHODS.pullRequestsThreadComments,
-  WS_METHODS.pullRequestsDiffFileContents,
-  WS_METHODS.pullRequestsFilesViewed,
-  WS_METHODS.pullRequestsChangeBreakdown,
-  WS_METHODS.pullRequestsReviewerCandidates,
-  WS_METHODS.pullRequestsLabelCandidates,
-]);
-// Review guides are not routed: each server keeps its own, so another server answering would
-// report none, or start a run nobody on the pull request's own server can see.
-const writes = new Set<string>([
-  WS_METHODS.pullRequestsSetFilesViewed,
-  WS_METHODS.pullRequestsRunAction,
-  WS_METHODS.pullRequestsUpdate,
-  WS_METHODS.pullRequestsComment,
-  WS_METHODS.pullRequestsUpdateComment,
-  WS_METHODS.pullRequestsSubmitReview,
-  WS_METHODS.pullRequestsReplyToThread,
-  WS_METHODS.pullRequestsSetReaction,
-  WS_METHODS.pullRequestsSetThreadResolution,
-  WS_METHODS.pullRequestsRequestReviewers,
-  WS_METHODS.pullRequestsSetLabels,
-]);
+import {
+  allowsPullRequestStandIn,
+  connectedPullRequestStandIn,
+  pullRequestReadMethods,
+  pullRequestWriteMethods,
+  withStandInHost,
+} from "./pullRequestStandIn.ts";
+
 const isRef = Schema.is(PullRequestRef);
 const hasState = Schema.is(
   Schema.Struct({ state: PullRequestState, isDraft: Schema.optional(Schema.Boolean) }),
@@ -303,7 +281,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       );
       return result;
     }
-    if ((!reads.has(tag) && !writes.has(tag)) || !isRef(input)) {
+    if ((!pullRequestReadMethods.has(tag) && !pullRequestWriteMethods.has(tag)) || !isRef(input)) {
       return yield* request(tag, input);
     }
     const ref = input;
@@ -321,7 +299,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       String(ref.number),
     ]);
     const invalidateReaders = Effect.suspend(() => {
-      if (!writes.has(tag) || used.size === 0) return Effect.void;
+      if (!pullRequestWriteMethods.has(tag) || used.size === 0) return Effect.void;
       const targets = new Map<EnvironmentId, PullRequestRef[]>([
         [origin.target.environmentId, [ref]],
       ]);
@@ -356,7 +334,14 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const alternatives = [];
     for (const [id, entry] of entries) {
       if (id === origin.target.environmentId) continue;
-      if (!(yield* routingAllowed(registry, origin.target.environmentId, id, writes.has(tag))))
+      if (
+        !(yield* routingAllowed(
+          registry,
+          origin.target.environmentId,
+          id,
+          pullRequestWriteMethods.has(tag),
+        ))
+      )
         continue;
       const connected = yield* registry
         .run(
@@ -387,7 +372,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(null),
       ),
     );
-    const identity = yield* reads.has(tag)
+    const identity = yield* pullRequestReadMethods.has(tag)
       ? shareMetadataRead(
           pendingRouting,
           encodeKey([ref.projectId, ref.host?.toLowerCase() ?? null, ref.repository.toLowerCase()]),
@@ -407,11 +392,11 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const remote = alternatives.filter((entry) => !entry.local);
     const sourceLocal = sourceEntry !== undefined && isLocal(sourceEntry);
     const candidates = [
-      ...(sourceLocal && writes.has(tag) ? [origin.target.environmentId] : []),
+      ...(sourceLocal && pullRequestWriteMethods.has(tag) ? [origin.target.environmentId] : []),
       ...local.map((entry) => entry.id),
-      ...(!sourceLocal && writes.has(tag) ? [origin.target.environmentId] : []),
+      ...(!sourceLocal && pullRequestWriteMethods.has(tag) ? [origin.target.environmentId] : []),
       ...remote.map((entry) => entry.id),
-      ...(reads.has(tag) ? [origin.target.environmentId] : []),
+      ...(pullRequestReadMethods.has(tag) ? [origin.target.environmentId] : []),
     ];
     const run = (id: EnvironmentId): ReturnType<typeof request<T>> =>
       (id === origin.target.environmentId
@@ -452,7 +437,14 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       if (id === undefined) return guardedSource;
       return Effect.gen(function* () {
         if (id !== origin.target.environmentId) {
-          if (!(yield* routingAllowed(registry, origin.target.environmentId, id, writes.has(tag))))
+          if (
+            !(yield* routingAllowed(
+              registry,
+              origin.target.environmentId,
+              id,
+              pullRequestWriteMethods.has(tag),
+            ))
+          )
             return yield* visit(index + 1);
           // An older server would discard expectedAccountId. Verify it implements the guard first.
           // The repository picks the account on a host that signs in per repository owner.
@@ -468,7 +460,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
           const alternate = yield* registry
             .run(
               id,
-              reads.has(tag)
+              pullRequestReadMethods.has(tag)
                 ? shareMetadataRead(
                     pendingIdentities,
                     encodeKey([identity.host.toLowerCase(), ref.repository.toLowerCase()]),
@@ -490,12 +482,21 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
           ) {
             return yield* visit(index + 1);
           }
-          if (!(yield* routingAllowed(registry, origin.target.environmentId, id, writes.has(tag))))
+          if (
+            !(yield* routingAllowed(
+              registry,
+              origin.target.environmentId,
+              id,
+              pullRequestWriteMethods.has(tag),
+            ))
+          )
             return yield* visit(index + 1);
         }
         const operation = run(id);
         const fromAlternate = id !== origin.target.environmentId;
-        const attempt = (reads.has(tag) ? operation.pipe(readTimeout(id)) : operation).pipe(
+        const attempt = (
+          pullRequestReadMethods.has(tag) ? operation.pipe(readTimeout(id)) : operation
+        ).pipe(
           Effect.map((result) =>
             fromAlternate && typeof result === "object" && result !== null && "projectId" in result
               ? {
@@ -508,7 +509,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
               : result,
           ),
           Effect.tap((result) =>
-            reads.has(tag) && fromAlternate
+            pullRequestReadMethods.has(tag) && fromAlternate
               ? Effect.sync(() =>
                   reportServingProject(origin.target.environmentId, ref, result, false),
                 )
@@ -518,7 +519,8 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         return yield* attempt.pipe(
           Effect.catchIf(
             (error) =>
-              (reads.has(tag) || rejectedBeforeDispatch(error)) && index + 1 < candidates.length,
+              (pullRequestReadMethods.has(tag) || rejectedBeforeDispatch(error)) &&
+              index + 1 < candidates.length,
             () => visit(index + 1),
           ),
         );
@@ -527,11 +529,44 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     return yield* finish(visit(0));
   });
 
+  /** Nothing was sent to the unconnected origin, so a write cannot be applied twice. */
+  const requestStandIn = Effect.fn("PullRequestRouting.requestStandIn")(function* <
+    T extends EnvironmentUnaryRpcTag,
+  >(standInId: EnvironmentId, tag: T, input: EnvironmentRpcInput<T>) {
+    const origin = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const standInInput = isRef(input)
+      ? withStandInHost(input)
+      : isInvalidation(input) && input.reference !== undefined
+        ? { ...input, reference: withStandInHost(input.reference) }
+        : input;
+    const operation = registry.run(standInId, request(tag, standInInput)).pipe(
+      Effect.mapError((error) =>
+        isUnregistered(error)
+          ? new EnvironmentRpcUnavailableError({
+              environmentId: standInId,
+              ...translatableMessage(msg("The environment was removed.")),
+            })
+          : error,
+      ),
+    );
+    const read = pullRequestReadMethods.has(tag);
+    const result = yield* read ? operation.pipe(readTimeout(standInId)) : operation;
+    if (!isRef(input) || typeof result !== "object" || result === null || !("projectId" in result))
+      return result;
+    if (read) reportServingProject(origin.target.environmentId, input, result, false);
+    return { ...result, projectId: input.projectId };
+  });
+
   return Effect.fn("PullRequestRouting.readOrWrite")(function* <T extends EnvironmentUnaryRpcTag>(
     tag: T,
     input: EnvironmentRpcInput<T>,
   ) {
-    if (!reads.has(tag) || !isRef(input)) return yield* routedRequest(tag, input);
+    if (allowsPullRequestStandIn(tag)) {
+      const standInId = yield* connectedPullRequestStandIn();
+      if (standInId !== null) return yield* requestStandIn(standInId, tag, input);
+    }
+    if (!pullRequestReadMethods.has(tag) || !isRef(input)) return yield* routedRequest(tag, input);
     const origin = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const observeOrigin = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(

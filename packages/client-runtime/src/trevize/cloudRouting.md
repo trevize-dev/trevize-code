@@ -43,6 +43,10 @@ Routing decisions (`resolveCloudRpcRoute`) are strictly driven by server capabil
 
 Shell snapshots (`GET /api/orchestration/shell`), bounded thread snapshots / history / transcripts (`GET /api/orchestration/threads/:id/{bounded,history,transcript}`), and pull request diffs (`POST /api/pull-requests/diff`) use T3's stock HTTP loaders (`ShellSnapshotLoader.layer`, `BoundedThreadSnapshotLoader.layer`, `PullRequestDiffLoader.layer`) with no Trevize-specific decorator.
 
+### Pull requests of a sleeping sandbox
+
+While a Trevize-managed sandbox is not connected, `trevize-cloud` answers its pull request reads, writes, and diffs (`TrevizePullRequestStandIn`, used by `state/pullRequestStandIn.ts`), without waking it. The request keeps the sandbox's project id, which the hosted server does not know, so it always carries the host for the server to find the repository by. Review guides stay with the sandbox that keeps them. Once the sandbox connects, it answers for itself again.
+
 ---
 
 ## Retired Adapter Paths

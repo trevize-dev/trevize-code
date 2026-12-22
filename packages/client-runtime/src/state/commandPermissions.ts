@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
+import { allowsPullRequestStandIn, pullRequestStandInAtoms } from "./pullRequestStandIn.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
 
 function makeCommandPermissions<R, E>(
@@ -17,6 +18,7 @@ function makeCommandPermissions<R, E>(
   method: string,
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
+  const standInAtom = allowsPullRequestStandIn(method) ? pullRequestStandInAtoms(runtime) : null;
   const requiredScopes = (input?: unknown) => clientRpcRequiredScopes(method, input);
   const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
     Atom.family((scopeKey: string) =>
@@ -24,7 +26,13 @@ function makeCommandPermissions<R, E>(
         if (environmentId === null) return false;
         const scopes = scopeKey.split(",").filter(Boolean) as AuthEnvironmentScope[];
         if (scopes.length === 0) return true;
-        const result = get(sessions.sessionStateAtom(environmentId));
+        // An environment that is not connected cannot say what it allows; its stand-in can.
+        const standIn = standInAtom === null ? null : get(standInAtom(environmentId));
+        const result = get(
+          sessions.sessionStateAtom(
+            standIn === null || standIn === "pending" ? environmentId : standIn,
+          ),
+        );
         const session = AsyncResult.getOrElse(result, () => null);
         return (
           result._tag !== "Failure" &&

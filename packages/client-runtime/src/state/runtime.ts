@@ -5,13 +5,17 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import {
-  connectionChanges,
-  type EnvironmentConnection,
   INITIAL_SESSION_GENERATION,
   nextSessionGeneration,
   type SessionGeneration,
 } from "./environmentSessions.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
+import {
+  allowsPullRequestStandIn,
+  connectedPullRequestStandIn,
+  environmentConnectionAtoms,
+  pullRequestStandInAtoms,
+} from "./pullRequestStandIn.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
   type ClientGuardedRpcTag,
@@ -126,6 +130,11 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
    * Cached and emitted provisional values are not answers.
    */
   readonly onAnswer?: QueryAnswerHandler<Input, A>;
+  /**
+   * `execute` can ask the environment's pull request stand-in, so the query also runs while the
+   * environment itself is not connected.
+   */
+  readonly pullRequestStandIn?: boolean;
 }
 
 export type QueryAnswerHandler<Input, A> = (
@@ -682,31 +691,6 @@ export const revalidateOnMount =
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
 
-const connectionAtomsByRuntime = new WeakMap<
-  object,
-  (
-    environmentId: EnvironmentIdType,
-  ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>
->();
-
-/**
- * One connection atom per environment for every query on a runtime, so a reader of the session
- * generation and a query it re-runs see the same connection change at once.
- */
-function environmentConnectionAtoms<R, ER>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
-) {
-  const existing = connectionAtomsByRuntime.get(runtime);
-  if (existing !== undefined) return existing;
-  const family = Atom.family((environmentId: EnvironmentIdType) =>
-    runtime.atom(connectionChanges(environmentId), { initialValue: null }),
-  ) as (
-    environmentId: EnvironmentIdType,
-  ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>;
-  connectionAtomsByRuntime.set(runtime, family);
-  return family;
-}
-
 export function environmentConnectionAtom<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   environmentId: EnvironmentIdType,
@@ -764,6 +748,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = environmentConnectionAtoms(runtime);
+  const standInAtom = options.pullRequestStandIn ? pullRequestStandInAtoms(runtime) : null;
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -777,10 +762,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
-        const connection = AsyncResult.getOrElse(
-          get(connectionAtom(target.environmentId)),
-          () => null,
-        );
+        const standIn = standInAtom === null ? null : get(standInAtom(target.environmentId));
+        const hasStandIn = standIn !== null && standIn !== "pending";
+        // A sleeping environment's connection retries over and over. Not reading it here keeps
+        // those attempts from asking the stand-in again each time.
+        const connection = hasStandIn
+          ? null
+          : AsyncResult.getOrElse(get(connectionAtom(target.environmentId)), () => null);
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>
@@ -808,7 +796,17 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           | AtomRegistry.AtomRegistry
           | Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
         > => {
-          if (connection === null) return Effect.never;
+          if (hasStandIn) {
+            return runInEnvironment(
+              target.environmentId,
+              options.execute(
+                target.input,
+                emit,
+                Option.flatMap(get.self<AsyncResult.AsyncResult<A, unknown>>(), AsyncResult.value),
+              ),
+            );
+          }
+          if (connection === null || standIn === "pending") return Effect.never;
           const [connectionState, session] = connection;
           switch (connectionState.phase) {
             case "connected":
@@ -882,6 +880,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             : yield* persistence.load(target.environmentId, cacheKey);
           if (
             Option.isSome(cached) &&
+            !hasStandIn &&
             (connection === null || connection[0].phase !== "connected")
           ) {
             return cached.value;
@@ -1070,6 +1069,7 @@ export function createEnvironmentRpcQueryAtomFamily<
 ) {
   return createEnvironmentQueryAtomFamily(runtime, {
     label: options.label,
+    pullRequestStandIn: allowsPullRequestStandIn(options.tag),
     ...(options.persistence === undefined ? {} : { persistence: options.persistence }),
     ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
@@ -1196,7 +1196,13 @@ export function createEnvironmentRpcCommand<
       let started: Started | undefined;
       // Routing requires consent on the origin as well as the actual destination.
       // The transport check below deliberately checks the destination again.
-      return permissions.authorize(registry, environmentId, input).pipe(
+      return (
+        allowsPullRequestStandIn(options.tag) ? connectedPullRequestStandIn() : Effect.succeed(null)
+      ).pipe(
+        // An environment that is not connected cannot say what it allows; its stand-in can.
+        Effect.flatMap((standInId) =>
+          permissions.authorize(registry, standInId ?? environmentId, input),
+        ),
         Effect.andThen(() => {
           started = options.onStart?.(target, registry);
           return (

@@ -59,11 +59,16 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import {
+  connectedPullRequestStandIn,
+  pullRequestStandInAtoms,
+  withStandInHost,
+} from "./pullRequestStandIn.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
-import type { EnvironmentRegistry } from "../connection/registry.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
@@ -75,6 +80,7 @@ export {
   type PullRequestDiffLoadError,
   PullRequestDiffCredentialRejectedError,
 } from "./pullRequestDiffHttp.ts";
+export { pullRequestStandInAtoms };
 export * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 export {
   appendPullRequestRefreshLog,
@@ -897,7 +903,7 @@ function actionPatchedQuery<Input, A, E>(
 }
 
 type PullRequestRefreshRuntime<R, E> = Atom.AtomRuntime<
-  EnvironmentRegistry | PullRequestRefreshes.PullRequestRefreshes | R,
+  EnvironmentRegistry.EnvironmentRegistry | PullRequestRefreshes.PullRequestRefreshes | R,
   E
 >;
 
@@ -1150,6 +1156,7 @@ type PullRequestRefreshRevisionFamily = (target: {
 }) => Atom.Atom<AsyncResult.AsyncResult<number, unknown>>;
 
 const refreshLogsByFamily = new WeakMap<object, PullRequestRefreshLogFamily>();
+const standInsByFamily = new WeakMap<object, ReturnType<typeof pullRequestStandInAtoms>>();
 const servingProjectsByFamily = new WeakMap<object, Map<string, ProjectId>>();
 const SERVING_PROJECT_CACHE_LIMIT = 512;
 
@@ -1234,6 +1241,7 @@ function createScopedRefreshAtom<Input>(
     );
     return ({ environmentId }) => fallback(environmentId);
   }
+  const standInAtom = standInsByFamily.get(refreshes);
   const states = Atom.family((key: string) => {
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, Input];
     const logAtom = refreshLog({ environmentId, input: { scoped: true } });
@@ -1250,10 +1258,15 @@ function createScopedRefreshAtom<Input>(
   });
   const revisions = Atom.family((key: string) => {
     const stateAtom = states(key);
-    return Atom.make((get) => get(stateAtom).matchingRevision).pipe(
-      Atom.setIdleTTL(5 * 60_000),
-      Atom.withLabel(`${label}:${key}`),
-    );
+    const [environmentId, input] = JSON.parse(key) as [EnvironmentId, Input];
+    return Atom.make((get) => {
+      const own = get(stateAtom).matchingRevision;
+      const standIn = standInAtom === undefined ? null : get(standInAtom(environmentId));
+      // While another environment answers, changes made through it are only announced there.
+      return standIn === null || standIn === "pending"
+        ? own
+        : own + get(states(JSON.stringify([standIn, input]))).matchingRevision;
+    }).pipe(Atom.setIdleTTL(5 * 60_000), Atom.withLabel(`${label}:${key}`));
   });
   return (target) => revisions(keyOf(target.environmentId, target.input));
 }
@@ -1342,6 +1355,7 @@ function makePullRequestRefreshAtomFamily<R, E>(runtime: PullRequestRefreshRunti
     readonly input: PullRequestSubscribeRefreshesInput;
   }) => revisionsByEnvironment(target.environmentId);
   refreshLogsByFamily.set(refreshes, refreshLog);
+  standInsByFamily.set(refreshes, pullRequestStandInAtoms(runtime));
   return refreshes;
 }
 
@@ -1800,13 +1814,25 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const loadDiff = Effect.fn("PullRequests.loadDiff")(function* (input: PullRequestDiffInput) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const loader = yield* PullRequestDiffLoader.PullRequestDiffLoader;
-    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+    const standInId = yield* connectedPullRequestStandIn();
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const prepared =
+      standInId === null
+        ? yield* SubscriptionRef.get(supervisor.prepared)
+        : yield* registry
+            .run(
+              standInId,
+              Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (standIn) =>
+                SubscriptionRef.get(standIn.prepared),
+              ),
+            )
+            .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(prepared)) {
       return yield* new EnvironmentHttpConnectionNotReadyError({
         ...translatableMessage(msg("The environment HTTP connection is not ready.")),
       });
     }
-    return yield* loader.load(prepared.value, input);
+    return yield* loader.load(prepared.value, standInId === null ? input : withStandInHost(input));
   });
 
   const runAction = Effect.fn("PullRequests.runAction")(function* (
@@ -2030,6 +2056,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }),
     diff: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:diff",
+      pullRequestStandIn: true,
       persistence: persistQuery(PullRequestDiffResult),
       staleTimeMs: 60_000,
       // A guide tied to a commit must not reuse another push's cached pages.

@@ -80,6 +80,17 @@ export class ThreadEventMirror extends Context.Reference<{
   defaultValue: () => ({ load: () => Effect.succeed([]) }),
 }) {}
 
+/**
+ * Another saved environment that reads and changes pull requests for one that is not connected,
+ * as the same person. Trevize Cloud does this for its own sandboxes while they sleep.
+ */
+export class PullRequestStandIn extends Context.Reference<{
+  /** The environment to ask instead, connected or not; null when nothing stands in. */
+  readonly find: (environmentId: EnvironmentId) => Effect.Effect<EnvironmentId | null>;
+}>("@t3tools/client-runtime/platform/capabilities/PullRequestStandIn", {
+  defaultValue: () => ({ find: () => Effect.succeed(null) }),
+}) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {

@@ -14,6 +14,7 @@ export * from "./connect.ts";
 export * from "./deviceAuth.ts";
 export * as TrevizeSync from "./sync.ts";
 export * as TrevizeThreadMirror from "./threadMirror.ts";
+export * as TrevizePullRequestStandIn from "./pullRequestStandIn.ts";
 export * as TrevizeMyTasks from "./myTasks.ts";
 export * as TrevizeSpaces from "./spaces.ts";
 export * as TrevizeAgentUpdates from "./agentUpdates.ts";

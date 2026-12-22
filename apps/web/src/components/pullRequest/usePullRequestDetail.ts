@@ -14,6 +14,7 @@ import { useState } from "react";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
+import { usePullRequestAnsweringEnvironment } from "~/state/pullRequestStandIn";
 import { useEnvironmentScope } from "~/state/session";
 import {
   newestDisplayedPullRequestSummary,
@@ -82,7 +83,10 @@ export function usePullRequestDetail(
 ) {
   const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
-  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const canWriteSourceControl = useEnvironmentScope(
+    usePullRequestAnsweringEnvironment(environmentId),
+    AuthSourceControlWriteScope,
+  );
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
